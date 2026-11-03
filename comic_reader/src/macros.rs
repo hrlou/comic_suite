@@ -1,7 +1,10 @@
 #[macro_export]
 macro_rules! comic_exts {
     () => {{
+        #[cfg(any(feature = "rar", feature = "7z"))]
         let mut v = vec!["cbz", "zip"];
+        #[cfg(not(any(feature = "rar", feature = "7z")))]
+        let v = vec!["cbz", "zip"];
         #[cfg(feature = "rar")]
         {
             v.push("cbr");

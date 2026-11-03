@@ -5,3 +5,9 @@ members = [
     "comic_reader",
     "comic_thumbgen",
 ]
+
+[profile.release]
+strip = true
+opt-level = 3
+lto = true
+codegen-units = 1

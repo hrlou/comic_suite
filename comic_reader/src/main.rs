@@ -4,6 +4,7 @@
 use comic_reader::{CBZViewerApp, NAME, WIN_HEIGHT, WIN_WIDTH};
 use std::path::PathBuf;
 
+#[cfg(any(feature = "rar", feature = "7z"))]
 fn check_bin(bin: &str, msg: &str) -> bool {
     log::info!("Checking for '{}' in PATH...", bin);
     if which::which(bin).is_err() {

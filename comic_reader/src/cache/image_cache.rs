@@ -15,6 +15,7 @@ pub enum PageImage {
         delays: Vec<u16>,
         start_time: Instant,
     },
+    #[cfg(feature = "webp_animation")]
     AnimatedWebP {
         frames: Vec<egui::TextureHandle>,
         delays: Vec<u16>,
@@ -27,7 +28,15 @@ impl PageImage {
     pub fn dimensions(&self) -> (u32, u32) {
         match self {
             PageImage::Static(img) => img.dimensions(),
-            PageImage::AnimatedGif { frames, .. } | PageImage::AnimatedWebP { frames, .. } => {
+            PageImage::AnimatedGif { frames, .. } => {
+                if let Some(frame) = frames.first() {
+                    (frame.size()[0] as u32, frame.size()[1] as u32)
+                } else {
+                    (0, 0)
+                }
+            }
+            #[cfg(feature = "webp_animation")]
+            PageImage::AnimatedWebP { frames, .. } => {
                 if let Some(frame) = frames.first() {
                     (frame.size()[0] as u32, frame.size()[1] as u32)
                 } else {

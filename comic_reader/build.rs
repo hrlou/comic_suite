@@ -6,6 +6,7 @@ use std::process::Command;
 #[cfg(windows)]
 fn generate_inno_installer() {
     let version = env!("CARGO_PKG_VERSION");
+    #[allow(unused_mut)]
     let mut iss_content = format!(
         r#"
 [Setup]

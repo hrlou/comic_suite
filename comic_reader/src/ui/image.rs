@@ -104,6 +104,7 @@ macro_rules! draw_page_at_rect {
             PageImage::AnimatedGif { .. } => {
                 draw_gif_at_rect($ui, $loaded, $rect, $zoom, $pan, $cache);
             }
+            #[cfg(feature = "webp_animation")]
             PageImage::AnimatedWebP { .. } => {
                 draw_webp_anim_at_rect($ui, $loaded, $rect, $zoom, $pan, $cache);
             }
@@ -131,6 +132,7 @@ pub fn draw_single_page(
 ) {
     match &loaded.image {
         PageImage::AnimatedGif { .. } => draw_gif(ui, loaded, area, zoom, pan, cache),
+        #[cfg(feature = "webp_animation")]
         PageImage::AnimatedWebP { .. } => draw_webp_anim(ui, loaded, area, zoom, pan, cache),
         PageImage::Static(_) => draw_static!(ui, loaded, area, zoom, pan, cache, disp_size, handle),
     }
@@ -184,6 +186,7 @@ pub fn draw_dual_page(
                 let (w, h) = (w as u32, h as u32);
                 Some((Vec2::new(w as f32 * zoom, h as f32 * zoom), None))
             }
+            #[cfg(feature = "webp_animation")]
             PageImage::AnimatedWebP { frames, .. } if !frames.is_empty() => {
                 let size = frames[0].size();
                 let (w, h) = (size[0] as u32, size[1] as u32);
@@ -318,6 +321,7 @@ pub fn draw_gif_at_rect(
 }
 
 /// Draw an animated WebP in the given area by forwarding to `draw_webp_anim_at_rect`.
+#[cfg(feature = "webp_animation")]
 pub fn draw_webp_anim(
     ui: &mut Ui,
     loaded: &LoadedPage,
@@ -344,6 +348,7 @@ pub fn draw_webp_anim(
 }
 
 /// Draw an animated WebP at the specified rect, using the macro for animation.
+#[cfg(feature = "webp_animation")]
 pub fn draw_webp_anim_at_rect(
     ui: &mut Ui,
     loaded: &LoadedPage,
