@@ -1,5 +1,5 @@
-use crate::ui::modules;
-use crate::{prelude::*, ui};
+use crate::prelude::*;
+use crate::ui::toolbar;
 
 impl CBZViewerApp {
     pub fn display_main_empty(&mut self, ctx: &egui::Context) {
@@ -47,13 +47,13 @@ impl CBZViewerApp {
                 );
             }
 
-            self.handle_input(ctx);
+            self.handle_input_image(ctx);
         }
     }
 
     pub fn display_manifest_editor(&mut self, ctx: &egui::Context) {
         if let Some(archive_mutex) = &self.archive {
-            if let Ok(mut archive) = archive_mutex.lock() {
+            if let Ok(mut archive) = archive_mutex.try_lock() {
                 if !self.loading_pages.lock().unwrap().is_empty() && self.total_pages > 0 {
                     if let Ok(mut logger) = self.ui_logger.lock() {
                         logger.warn(
@@ -98,29 +98,18 @@ impl CBZViewerApp {
         egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 egui::menu::bar(ui, |ui| {
-                    modules::ui_file(self, ui, ctx);
-                    modules::ui_edit(self, ui, ctx);
-                    modules::ui_debug(self, ui, ctx);
+                    toolbar::ui_file(self, ui);
+                    toolbar::ui_edit(self, ui);
+                    toolbar::ui_debug(self, ui);
                 });
                 ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                    modules::ui_navigation(self, ui);
+                    toolbar::ui_navigation(self, ui);
                 });
             });
         });
     }
 
     pub fn display_notification_bar(&mut self, ctx: &Context) {
-        /*if let Ok(logger) = self.ui_logger.lock() {
-            if logger.message.is_some() {
-                // You can adjust the position and width as needed
-                egui::Area::new("notification_area".into())
-                    .anchor(egui::Align2::LEFT_BOTTOM, [2.0, -24.0])
-                    .order(egui::Order::Foreground)
-                    .show(ctx, |ui| {
-                        modules::ui_log_msg(self, ui);
-                    });
-            }
-        }*/
         let ref ui_logger = self.ui_logger.lock();
         let (msg, kind) = if let Ok(logger) = ui_logger {
             if let Some((msg, kind)) = &logger.message {
@@ -135,7 +124,7 @@ impl CBZViewerApp {
             .anchor(egui::Align2::LEFT_BOTTOM, [2.0, -24.0])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                modules::ui_log_msg(ui, &msg, kind);
+                toolbar::ui_log_msg(ui, &msg, kind);
             });
     }
 
@@ -144,12 +133,12 @@ impl CBZViewerApp {
         egui::TopBottomPanel::bottom("bottom_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if self.archive_path.is_some() {
-                    modules::ui_zoom_slider(self, ui);
+                    toolbar::ui_zoom_slider(self, ui);
                     ui.separator();
-                    modules::ui_goto_page(self, ui);
+                    toolbar::ui_goto_page(self, ui);
                     ui.separator();
                     ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                        modules::ui_page_nav(self, ui, self.total_pages);
+                        toolbar::ui_page_nav(self, ui, self.total_pages);
                     });
                 }
             });

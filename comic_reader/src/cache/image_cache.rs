@@ -3,7 +3,6 @@
 use crate::prelude::*;
 use std::io::Cursor;
 
-use futures::executor::block_on;
 #[cfg(feature = "webp_animation")]
 use webp_animation::Decoder as WebpAnimDecoder;
 
@@ -131,6 +130,71 @@ fn decode_gif(buf: &[u8], ctx: &egui::Context) -> Option<(Vec<egui::TextureHandl
     }
 }
 
+fn decode_page_image(
+    buf: &[u8],
+    filename: &str,
+    ctx: &egui::Context,
+) -> Result<PageImage, image::ImageError> {
+    match image::guess_format(buf) {
+        Ok(image::ImageFormat::Gif) => {
+            if let Some((frames, delays)) = decode_gif(buf, ctx) {
+                return Ok(PageImage::AnimatedGif {
+                    frames,
+                    delays,
+                    start_time: Instant::now(),
+                });
+            }
+        }
+        #[cfg(feature = "webp_animation")]
+        Ok(image::ImageFormat::WebP) => {
+            if let Some((frames, delays)) = try_decode_animated_webp(buf, ctx) {
+                return Ok(PageImage::AnimatedWebP {
+                    frames,
+                    delays,
+                    start_time: Instant::now(),
+                });
+            }
+        }
+        _ => {}
+    }
+
+    if filename.to_lowercase().ends_with(".gif") {
+        if let Some((frames, delays)) = decode_gif(buf, ctx) {
+            return Ok(PageImage::AnimatedGif {
+                frames,
+                delays,
+                start_time: Instant::now(),
+            });
+        }
+    }
+
+    #[cfg(feature = "webp_animation")]
+    if filename.to_lowercase().ends_with(".webp") {
+        if let Some((frames, delays)) = try_decode_animated_webp(buf, ctx) {
+            return Ok(PageImage::AnimatedWebP {
+                frames,
+                delays,
+                start_time: Instant::now(),
+            });
+        }
+    }
+
+    image::load_from_memory(buf).map(PageImage::Static)
+}
+
+struct LoadingPageGuard {
+    page: usize,
+    loading_pages: Arc<Mutex<std::collections::HashSet<usize>>>,
+    ctx: egui::Context,
+}
+
+impl Drop for LoadingPageGuard {
+    fn drop(&mut self) {
+        self.loading_pages.lock().unwrap().remove(&self.page);
+        self.ctx.request_repaint();
+    }
+}
+
 /// Asynchronously load an image from the archive and insert into the cache.
 pub async fn load_image_async(
     page: usize,
@@ -138,8 +202,18 @@ pub async fn load_image_async(
     archive: Arc<Mutex<ImageArchive>>,
     image_lru: SharedImageCache,
     loading_pages: Arc<Mutex<std::collections::HashSet<usize>>>,
+    failed_pages: Arc<Mutex<std::collections::HashMap<usize, Instant>>>,
     ctx: egui::Context,
 ) -> Result<(), AppError> {
+    if failed_pages
+        .lock()
+        .unwrap()
+        .get(&page)
+        .is_some_and(|retry_after| Instant::now() < *retry_after)
+    {
+        return Ok(());
+    }
+
     {
         let mut loading = loading_pages.lock().unwrap();
         if loading.contains(&page) {
@@ -147,90 +221,91 @@ pub async fn load_image_async(
         }
         loading.insert(page);
     }
+    let _loading_guard = LoadingPageGuard {
+        page,
+        loading_pages: Arc::clone(&loading_pages),
+        ctx: ctx.clone(),
+    };
 
     if image_lru.lock().unwrap().get(&page).is_some() {
-        loading_pages.lock().unwrap().remove(&page);
         return Ok(());
     }
 
-    let filename = filenames[page].clone();
+    let filename = filenames
+        .get(page)
+        .cloned()
+        .ok_or(AppError::IndexOutOfBounds)?;
 
-    // Read the image buffer in a blocking task to avoid holding the lock across .await
+    // Archive backends provide a synchronous read for use on this blocking worker.
     let archive_clone = archive.clone();
+    let read_filename = filename.clone();
     let buf: Vec<u8> = match tokio::task::spawn_blocking(move || {
         let mut archive = archive_clone.lock().unwrap();
-        // Use block_on to run the async function synchronously in the blocking thread
-        // This must return a Vec<u8>
-        block_on(archive.read_image_by_index(page))
+        archive.backend.read_image_by_name_sync(&read_filename)
     })
     .await
     {
         Ok(Ok(data)) => data,
         Ok(Err(e)) => {
-            loading_pages.lock().unwrap().remove(&page);
-            debug!("Failed to read image: {:?}", e);
-            return Ok(());
+            warn!("Failed to read page {} ({filename}): {e}", page + 1);
+            failed_pages
+                .lock()
+                .unwrap()
+                .insert(page, Instant::now() + Duration::from_secs(10));
+            return Err(e.into());
         }
         Err(e) => {
-            loading_pages.lock().unwrap().remove(&page);
-            debug!("Failed to join blocking task: {:?}", e);
-            return Ok(());
+            warn!(
+                "Failed to start image read for page {} ({filename}): {e}",
+                page + 1
+            );
+            failed_pages
+                .lock()
+                .unwrap()
+                .insert(page, Instant::now() + Duration::from_secs(10));
+            return Err(AppError::Other(e.to_string()));
         }
     };
 
     let filename_clone = filename.clone();
     let ctx_clone = ctx.clone();
     let image_lru_clone = image_lru.clone();
-    let loading_pages_clone = loading_pages.clone();
 
-    tokio::task::spawn_blocking(move || {
-        let loaded_page = if filename_clone.to_lowercase().ends_with(".gif") {
-            if let Some((frames, delays)) = decode_gif(&buf, &ctx_clone) {
-                PageImage::AnimatedGif {
-                    frames,
-                    delays,
-                    start_time: Instant::now(),
-                }
-            } else {
-                let img = image::load_from_memory(&buf).unwrap();
-                PageImage::Static(img)
-            }
-        } else if filename_clone.to_lowercase().ends_with(".webp") {
-            #[cfg(feature = "webp_animation")]
-            {
-                if let Some((frames, delays)) = try_decode_animated_webp(&buf, &ctx_clone) {
-                    PageImage::AnimatedWebP {
-                        frames,
-                        delays,
-                        start_time: Instant::now(),
-                    }
-                } else {
-                    let img = image::load_from_memory(&buf).unwrap();
-                    PageImage::Static(img)
-                }
-            }
-            #[cfg(not(feature = "webp_animation"))]
-            {
-                let img = image::load_from_memory(&buf).unwrap();
-                PageImage::Static(img)
-            }
-        } else {
-            let img = image::load_from_memory(&buf).unwrap();
-            PageImage::Static(img)
-        };
-
+    let decoded = tokio::task::spawn_blocking(move || {
+        let image = decode_page_image(&buf, &filename_clone, &ctx_clone)?;
         let loaded_page = LoadedPage {
-            image: loaded_page,
+            image,
             index: page,
             filename: filename_clone,
         };
-
         image_lru_clone.lock().unwrap().put(page, loaded_page);
-        loading_pages_clone.lock().unwrap().remove(&page);
-        debug!("Loaded image page {} into LRU cache", page);
+        Ok::<(), image::ImageError>(())
     })
-    .await
-    .unwrap();
+    .await;
+
+    match decoded {
+        Ok(Ok(())) => debug!("Loaded image page {} into LRU cache", page),
+        Ok(Err(error)) => {
+            warn!("Failed to decode page {} ({filename}): {error}", page + 1);
+            failed_pages
+                .lock()
+                .unwrap()
+                .insert(page, Instant::now() + Duration::from_secs(10));
+            return Err(error.into());
+        }
+        Err(error) => {
+            warn!(
+                "Image decoding task failed for page {} ({filename}): {error}",
+                page + 1
+            );
+            failed_pages
+                .lock()
+                .unwrap()
+                .insert(page, Instant::now() + Duration::from_secs(10));
+            return Err(AppError::Other(error.to_string()));
+        }
+    }
+    failed_pages.lock().unwrap().remove(&page);
 
     Ok(())
 }

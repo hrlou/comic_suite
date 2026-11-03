@@ -73,16 +73,8 @@ impl<'a> ManifestEditor<'a> {
 
             ui.checkbox(&mut manifest.meta.web_archive, "Web Archive");
 
-            let mut num_pages = self.archive.list_images().len();
-
             // External Page URLs
             if manifest.meta.web_archive {
-                num_pages = manifest
-                    .external_pages
-                    .as_ref()
-                    .map(|e| e.urls.len())
-                    .unwrap_or(0);
-
                 let urls = manifest
                     .external_pages
                     .get_or_insert_with(ExternalPages::default);

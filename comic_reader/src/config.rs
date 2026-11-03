@@ -1,5 +1,52 @@
 //! Application-wide configuration constants.
 
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    pub web_cache_to_temp_files: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            web_cache_to_temp_files: true,
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn load() -> Result<Self, String> {
+        let path = Self::path()?;
+        match std::fs::read_to_string(&path) {
+            Ok(contents) => toml::from_str(&contents)
+                .map_err(|error| format!("Failed to parse {}: {error}", path.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!("Failed to read {}: {error}", path.display())),
+        }
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let path = Self::path()?;
+        let parent = path
+            .parent()
+            .ok_or_else(|| "Configuration path has no parent directory".to_string())?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("Failed to create {}: {error}", parent.display()))?;
+        let contents = toml::to_string_pretty(self)
+            .map_err(|error| format!("Failed to serialize configuration: {error}"))?;
+        std::fs::write(&path, contents)
+            .map_err(|error| format!("Failed to write {}: {error}", path.display()))
+    }
+
+    fn path() -> Result<std::path::PathBuf, String> {
+        directories::ProjectDirs::from("com", "comic-suite", "Comic Suite")
+            .map(|dirs| dirs.config_dir().join("config.toml"))
+            .ok_or_else(|| "Unable to determine application configuration directory".to_string())
+    }
+}
+
 pub const NAME: &str = concat!("Comic Reader ", env!("CARGO_PKG_VERSION"));
 /// Default window width.
 pub const WIN_WIDTH: f32 = 720.0;

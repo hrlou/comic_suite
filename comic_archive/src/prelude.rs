@@ -4,4 +4,6 @@ pub use crate::RarImageArchive;
 pub use crate::SevenZipImageArchive;
 pub use crate::error::ArchiveError;
 pub use crate::model::{ExternalPages, Manifest, Metadata};
-pub use crate::{ImageArchive, ImageArchiveTrait, WebImageArchive, ZipImageArchive};
+pub use crate::{
+    ImageArchive, ImageArchiveTrait, WebCacheMonitor, WebCacheStats, WebImageArchive, ZipImageArchive,
+};

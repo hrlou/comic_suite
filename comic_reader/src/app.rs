@@ -1,16 +1,22 @@
 //! Main application state and logic.
 
-use crate::{
-    // archive::{self, ZipImageArchive},
-    prelude::*,
-};
-use egui::{Pos2, epaint::tessellator::Path};
+use crate::prelude::*;
 use tokio::sync::Semaphore;
+
+struct ComicExportProgress {
+    completed_pages: usize,
+    total_pages: usize,
+    current_page: Option<usize>,
+    network_bytes: u64,
+    is_web_archive: bool,
+    result: Option<Result<(), String>>,
+}
 
 /// The main application struct, holding all state.
 pub struct CBZViewerApp {
     pub archive_path: Option<PathBuf>,
     pub archive: Option<Arc<Mutex<ImageArchive>>>,
+    pub web_cache_monitor: Option<WebCacheMonitor>,
     pub filenames: Option<Vec<String>>,
     pub image_lru: SharedImageCache,
     pub current_page: usize,
@@ -24,13 +30,18 @@ pub struct CBZViewerApp {
     pub right_to_left: bool,
     pub has_initialised_zoom: bool,
     pub loading_pages: Arc<Mutex<HashSet<usize>>>,
+    pub failed_pages: Arc<Mutex<std::collections::HashMap<usize, Instant>>>,
     pub page_goto_box: String,
     pub show_manifest_editor: bool,
+    pub show_settings: bool,
+    pub config: AppConfig,
     pub on_goto_page: bool,
     pub on_new_comic: bool,
     pub on_open_comic: bool,
     pub on_open_folder: bool,
     pub on_save_image: bool,
+    pub on_save_comic: bool,
+    comic_export_progress: Option<Arc<Mutex<ComicExportProgress>>>,
     pub is_web_archive: bool,
     pub total_pages: usize,
     pub show_thumbnail_grid: bool,
@@ -42,7 +53,6 @@ pub struct CBZViewerApp {
     pub slideshow_last_tick: std::time::Instant,
     pub slideshow_interval_secs: f32,
     pub show_slideshow_interval_popup: bool, // New field to control the popup
-    pub archive_view: ArchiveView,
 }
 
 impl Default for CBZViewerApp {
@@ -50,6 +60,7 @@ impl Default for CBZViewerApp {
         Self {
             archive_path: None,
             archive: None,
+            web_cache_monitor: None,
             filenames: None,
             image_lru: new_image_cache(CACHE_SIZE),
             current_page: 0,
@@ -63,13 +74,18 @@ impl Default for CBZViewerApp {
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
             has_initialised_zoom: false,
             loading_pages: Arc::new(Mutex::new(HashSet::new())),
+            failed_pages: Arc::new(Mutex::new(std::collections::HashMap::new())),
             page_goto_box: "1".to_string(),
             show_manifest_editor: false,
+            show_settings: false,
+            config: AppConfig::default(),
             on_goto_page: false,
             on_new_comic: false,
             on_open_comic: false,
             on_open_folder: false,
             on_save_image: false,
+            on_save_comic: false,
+            comic_export_progress: None,
             is_web_archive: false,
             total_pages: 0,
             show_thumbnail_grid: false,
@@ -81,7 +97,6 @@ impl Default for CBZViewerApp {
             slideshow_last_tick: std::time::Instant::now(),
             slideshow_interval_secs: 5.0, // Default slideshow interval
             show_slideshow_interval_popup: false, // Initialize the popup control field
-            archive_view: ArchiveView::default(),
         }
     }
 }
@@ -91,6 +106,14 @@ impl CBZViewerApp {
     pub fn new(cc: &CreationContext, path: Option<PathBuf>) -> Result<Self, AppError> {
         crate::ui::setup_fonts(&cc.egui_ctx);
         let mut app = Self::default();
+        match AppConfig::load() {
+            Ok(config) => app.config = config,
+            Err(error) => {
+                if let Ok(mut logger) = app.ui_logger.lock() {
+                    logger.warn(format!("Using default settings: {error}"), None);
+                }
+            }
+        }
         if let Some(path) = path {
             let _ = futures::executor::block_on(app.load_new_file(path));
         }
@@ -162,18 +185,25 @@ impl CBZViewerApp {
 
         // Optionally preserve logger or other fields if needed
         new_self.ui_logger = Arc::clone(&self.ui_logger);
+        new_self.config = self.config.clone();
+        new_self.show_settings = self.show_settings;
 
-        let archive = ImageArchive::process(&path).await?;
+        let archive =
+            ImageArchive::process_with_web_cache(&path, self.config.web_cache_to_temp_files)
+                .await?;
 
         let archive = Arc::new(Mutex::new(archive));
         if let Ok(guard) = archive.lock() {
             let filenames = guard.list_images();
             new_self.filenames = Some(filenames);
             new_self.is_web_archive = guard.manifest.meta.web_archive;
+            new_self.web_cache_monitor = guard.backend.web_cache_monitor();
         }
         new_self.archive_path = Some(path);
         new_self.total_pages = new_self.filenames.as_ref().map_or(0, |f| f.len());
         new_self.archive = Some(Arc::clone(&archive));
+        new_self.thumb_semaphore =
+            Arc::new(Semaphore::new(if new_self.is_web_archive { 2 } else { 8 }));
         new_self.image_lru = new_image_cache(CACHE_SIZE);
         new_self.current_page = 0;
 
@@ -194,7 +224,7 @@ impl CBZViewerApp {
         // Set the window title based on the archive name or path
         if let Some(archive) = self.archive.as_ref() {
             let mut title = NAME.to_string();
-            if let Ok(archive) = archive.lock() {
+            if let Ok(archive) = archive.try_lock() {
                 if !archive.manifest.meta.title.is_empty()
                     && archive.manifest.meta.title != "Unknown"
                 {
@@ -220,7 +250,7 @@ impl CBZViewerApp {
     }
 
     pub fn preload_images(&mut self, ctx: &egui::Context, archive: Arc<Mutex<ImageArchive>>) {
-        let filenames = self.filenames.clone().unwrap_or_default();
+        let filenames = Arc::new(self.filenames.clone().unwrap_or_default());
 
         // Preload images for current view and next pages
         let mut pages_to_preload = vec![self.current_page];
@@ -237,40 +267,28 @@ impl CBZViewerApp {
             }
         }
         for &page in &pages_to_preload {
-            let filenames = Arc::new(filenames.clone());
+            let filenames = Arc::clone(&filenames);
             let archive = archive.clone();
             let image_lru = self.image_lru.clone();
             let loading_pages = self.loading_pages.clone();
+            let failed_pages = self.failed_pages.clone();
             let ctx = ctx.clone();
             tokio::spawn(async move {
-                // Do NOT lock any mutex here before await!
-                let _ =
-                    load_image_async(page, filenames, archive, image_lru, loading_pages, ctx).await;
+                let _ = load_image_async(
+                    page,
+                    filenames,
+                    archive,
+                    image_lru,
+                    loading_pages,
+                    failed_pages,
+                    ctx,
+                )
+                .await;
             });
         }
     }
 
-    /// Try to get the full-size image for a page from the LRU cache.
-    pub fn get_image_from_cache(&self, page_idx: usize) -> Option<image::DynamicImage> {
-        use crate::cache::image_cache::PageImage;
-
-        // Try LRU cache first
-        if let Some(entry) = self.image_lru.lock().unwrap().get(&page_idx) {
-            if let PageImage::Static(ref dyn_img) = entry.image {
-                return Some(dyn_img.clone());
-            }
-        }
-
-        // Optionally, try thumbnail cache (not full-size)
-        if let Some(thumb) = self.thumbnail_cache.lock().unwrap().get(&page_idx) {
-            return Some(thumb.clone());
-        }
-
-        // Not found in cache
-        None
-    }
-
-    pub fn on_changes(&mut self) {
+    pub fn on_changes(&mut self, ctx: &Context) {
         // Handle goto page logic
         if self.on_goto_page {
             self.on_goto_page = false;
@@ -296,8 +314,14 @@ impl CBZViewerApp {
         if self.on_new_comic {
             self.on_new_comic = false;
             if let Some(path) = crate::comic_filters!().set_file_name("Comic").save_file() {
-                let _ = ZipImageArchive::create_from_path(&path);
-                let _ = self.load_new_file(path);
+                if let Err(error) = ZipImageArchive::create_from_path(&path) {
+                    if let Ok(mut logger) = self.ui_logger.lock() {
+                        logger.error(format!("Failed to create comic: {error}"), None);
+                    }
+                    return;
+                }
+                self.show_manifest_editor = true;
+                self.new_page = Some(path);
                 return; // Prevent further update with old state
             }
         }
@@ -397,21 +421,306 @@ impl CBZViewerApp {
                 }
             });
         }
+        if self.on_save_comic {
+            self.on_save_comic = false;
+            let (Some(archive), Some(filenames), Some(archive_path)) = (
+                self.archive.clone(),
+                self.filenames.clone(),
+                self.archive_path.clone(),
+            ) else {
+                if let Ok(mut logger) = self.ui_logger.lock() {
+                    logger.warn("No comic is loaded to save", None);
+                }
+                return;
+            };
+
+            let stem = archive_path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .unwrap_or("Comic");
+            let suffix = if self.is_web_archive { "local" } else { "copy" };
+            let output_name = format!("{stem} {suffix}.cbz");
+            if let Some(output_path) = rfd::FileDialog::new()
+                .set_title("Save Comic as CBZ")
+                .add_filter("Comic CBZ", &["cbz"])
+                .set_file_name(&output_name)
+                .save_file()
+            {
+                let ui_logger = self.ui_logger.clone();
+                let ctx = ctx.clone();
+                let progress = Arc::new(Mutex::new(ComicExportProgress {
+                    completed_pages: 0,
+                    total_pages: filenames.len(),
+                    current_page: None,
+                    network_bytes: 0,
+                    is_web_archive: self.is_web_archive,
+                    result: None,
+                }));
+                self.comic_export_progress = Some(Arc::clone(&progress));
+                let is_web_archive = self.is_web_archive;
+                tokio::task::spawn_blocking(move || {
+                    let result = export_comic_as_cbz(
+                        &archive,
+                        &filenames,
+                        &output_path,
+                        &progress,
+                        is_web_archive,
+                        &ctx,
+                    );
+
+                    if let Ok(mut progress) = progress.lock() {
+                        progress.current_page = None;
+                        progress.result = Some(result.clone());
+                    }
+                    ctx.request_repaint();
+
+                    match result {
+                        Ok(()) => {
+                            if let Ok(mut logger) = ui_logger.lock() {
+                                logger.info(
+                                    format!("Saved comic as {}", output_path.display()),
+                                    None,
+                                );
+                            }
+                        }
+                        Err(error) => {
+                            if let Ok(mut logger) = ui_logger.lock() {
+                                logger.error(format!("Failed to save comic: {error}"), None);
+                            }
+                        }
+                    }
+                });
+            }
+        }
     }
 
-    pub fn handle_input(&mut self, ctx: &egui::Context) {
+    fn show_comic_export_progress(&mut self, ctx: &Context) {
+        let Some(progress_state) = self.comic_export_progress.as_ref().cloned() else {
+            return;
+        };
+        let Ok(progress) = progress_state.lock() else {
+            if let Ok(mut logger) = self.ui_logger.lock() {
+                logger.error("Comic export progress state was poisoned", None);
+            }
+            self.comic_export_progress = None;
+            return;
+        };
+
+        let completed_pages = progress.completed_pages;
+        let total_pages = progress.total_pages;
+        let current_page = progress.current_page;
+        let network_bytes = progress.network_bytes;
+        let is_web_archive = progress.is_web_archive;
+        let result = progress.result.clone();
+        drop(progress);
+
+        let mut open = true;
+        let mut close_requested = false;
+        let draw_contents = |ui: &mut Ui| {
+            let fraction = if total_pages == 0 {
+                0.0
+            } else {
+                completed_pages as f32 / total_pages as f32
+            };
+            ui.add(
+                egui::ProgressBar::new(fraction.clamp(0.0, 1.0))
+                    .show_percentage()
+                    .text(format!("{completed_pages} / {total_pages} pages")),
+            );
+            if let Some(page) = current_page {
+                ui.label(format!("Downloading page {page} of {total_pages}..."));
+            }
+            if is_web_archive {
+                ui.label(format!("Network usage: {}", format_bytes(network_bytes)));
+            }
+            match &result {
+                Some(Ok(())) => {
+                    ui.label("Export complete");
+                    if ui.button("Close").clicked() {
+                        close_requested = true;
+                    }
+                }
+                Some(Err(error)) => {
+                    ui.label(format!("Export failed: {error}"));
+                    if ui.button("Close").clicked() {
+                        close_requested = true;
+                    }
+                }
+                None => {
+                    ui.label("Exporting comic...");
+                }
+            }
+        };
+        let window = egui::Window::new("Export Comic")
+            .collapsible(false)
+            .resizable(false);
+        if result.is_some() {
+            window.open(&mut open).show(ctx, draw_contents);
+        } else {
+            window.show(ctx, draw_contents);
+        }
+        if result.is_some() && (!open || close_requested) {
+            self.comic_export_progress = None;
+        }
+    }
+
+    fn show_settings(&mut self, ctx: &Context) {
+        egui::Window::new("Settings")
+            .open(&mut self.show_settings)
+            .show(ctx, |ui| {
+                ui.label("Web comic image cache");
+                let previous = self.config.web_cache_to_temp_files;
+                let response = ui.checkbox(
+                    &mut self.config.web_cache_to_temp_files,
+                    "Store downloaded images in temporary files",
+                );
+                response.on_hover_text(
+                    "Keeps downloaded web comic pages off the image cache in RAM. Applies to web comics opened after changing this setting.",
+                );
+                ui.label("Downloaded pages stay cached until their comic is closed.");
+                if self.config.web_cache_to_temp_files != previous {
+                    if let Err(error) = self.config.save() {
+                        self.config.web_cache_to_temp_files = previous;
+                        if let Ok(mut logger) = self.ui_logger.lock() {
+                            logger.error(format!("Failed to save settings: {error}"), None);
+                        }
+                    }
+                }
+            });
+    }
+
+    pub fn handle_input_image(&mut self, ctx: &egui::Context) {
         // Keyboard navigation
         if ctx.input(|i| i.key_pressed(egui::Key::ArrowRight)) {
-            self.archive_view.goto_next_page(self.double_page_mode);
+            self.goto_next_page();
         }
         if ctx.input(|i| i.key_pressed(egui::Key::ArrowLeft)) {
             self.goto_prev_page();
         }
+        if ctx.input(|i| i.key_pressed(egui::Key::Space) || i.key_pressed(egui::Key::Escape)) {
+            self.show_thumbnail_grid = true;
+        }
     }
+}
+
+fn export_comic_as_cbz(
+    archive: &Arc<Mutex<ImageArchive>>,
+    filenames: &[String],
+    output_path: &std::path::Path,
+    progress: &Mutex<ComicExportProgress>,
+    is_web_archive: bool,
+    ctx: &Context,
+) -> Result<(), String> {
+    use std::{io::Write, path::Path};
+    use zip::{ZipWriter, write::FileOptions};
+
+    if filenames.is_empty() {
+        return Err("No pages are available to export".to_string());
+    }
+
+    let parent = output_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temp_file =
+        tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+    let (initial_network_bytes, mut manifest) = {
+        let archive = archive
+            .lock()
+            .map_err(|_| "Comic archive lock was poisoned".to_string())?;
+        (
+            archive.backend.network_bytes_downloaded(),
+            archive.manifest.clone(),
+        )
+    };
+    {
+        let mut zip = ZipWriter::new(temp_file.as_file_mut());
+        let options = FileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .unix_permissions(0o644);
+
+        for (index, filename) in filenames.iter().enumerate() {
+            if let Ok(mut progress) = progress.lock() {
+                progress.current_page = Some(index + 1);
+            } else {
+                return Err("Comic export progress state was poisoned".to_string());
+            }
+            ctx.request_repaint();
+
+            let (image, network_bytes) = {
+                let mut archive = archive
+                    .lock()
+                    .map_err(|_| "Comic archive lock was poisoned".to_string())?;
+                let image = archive
+                    .backend
+                    .read_image_by_name_sync(filename)
+                    .map_err(|error| format!("Failed to read page {filename}: {error}"))?;
+                let network_bytes = archive.backend.network_bytes_downloaded();
+                (image, network_bytes)
+            };
+            let extension = filename
+                .split(['?', '#'])
+                .next()
+                .and_then(|name| std::path::Path::new(name).extension())
+                .and_then(|extension| extension.to_str())
+                .filter(|extension| {
+                    !extension.is_empty() && extension.chars().all(|ch| ch.is_ascii_alphanumeric())
+                })
+                .map(str::to_ascii_lowercase)
+                .or_else(|| {
+                    image::guess_format(&image).ok().and_then(|format| {
+                        format.extensions_str().first().map(|ext| ext.to_string())
+                    })
+                })
+                .unwrap_or_else(|| "img".to_string());
+            let entry_name = format!("{:04}.{extension}", index + 1);
+            zip.start_file(entry_name, options)
+                .map_err(|error| error.to_string())?;
+            zip.write_all(&image).map_err(|error| error.to_string())?;
+            let mut progress = progress
+                .lock()
+                .map_err(|_| "Comic export progress state was poisoned".to_string())?;
+            progress.completed_pages = index + 1;
+            progress.current_page = None;
+            if is_web_archive {
+                progress.network_bytes = network_bytes.saturating_sub(initial_network_bytes);
+            }
+            ctx.request_repaint();
+        }
+
+        manifest.meta.web_archive = false;
+        manifest.external_pages = None;
+        let manifest = toml::to_string_pretty(&manifest).map_err(|error| error.to_string())?;
+        zip.start_file("manifest.toml", options)
+            .map_err(|error| error.to_string())?;
+        zip.write_all(manifest.as_bytes())
+            .map_err(|error| error.to_string())?;
+        zip.finish().map_err(|error| error.to_string())?;
+    }
+
+    temp_file
+        .persist(output_path)
+        .map_err(|error| error.error.to_string())?;
+    Ok(())
+}
+
+fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut size = bytes as f64;
+    let mut unit = 0;
+    while size >= 1024.0 && unit < UNITS.len() - 1 {
+        size /= 1024.0;
+        unit += 1;
+    }
+    format!("{size:.1} {}", UNITS[unit])
 }
 
 impl eframe::App for CBZViewerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {
+            self.on_save_image = true;
+        }
+
         // Check if file is dragged and dropped
         ctx.input(|i| {
             for file in &i.raw.dropped_files {
@@ -459,14 +768,22 @@ impl eframe::App for CBZViewerApp {
             if self.current_page >= self.total_pages {
                 self.current_page = 0; // Reset to first page if out of bounds
             }
-            if now.duration_since(self.slideshow_last_tick).as_secs_f32() >= self.slideshow_interval_secs {
-                self.archive_view.goto_next_page(self.double_page_mode);
+            if now.duration_since(self.slideshow_last_tick).as_secs_f32()
+                >= self.slideshow_interval_secs
+            {
+                self.goto_next_page();
                 self.slideshow_last_tick = now;
             }
         }
 
+        if self.show_manifest_editor {
+            self.display_manifest_editor(ctx);
+        }
+
         self.display_debug_menu(ctx);
-        self.on_changes();
+        self.show_settings(ctx);
+        self.on_changes(ctx);
+        self.show_comic_export_progress(ctx);
 
         // Draw the top and bottom bars
         self.display_top_bar(ctx);
@@ -484,7 +801,10 @@ impl eframe::App for CBZViewerApp {
                 .show(ctx, |ui| {
                     ui.label("Seconds per slide:");
                     let mut interval = self.slideshow_interval_secs;
-                    if ui.add(egui::DragValue::new(&mut interval).clamp_range(1.0..=60.0)).changed() {
+                    if ui
+                        .add(egui::DragValue::new(&mut interval).range(1.0..=60.0))
+                        .changed()
+                    {
                         self.slideshow_interval_secs = interval;
                     }
                     if ui.button("OK").clicked() {

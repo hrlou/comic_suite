@@ -1,4 +1,4 @@
-use comic_archive::{ImageArchive, error::ArchiveError};
+use comic_archive::ImageArchive;
 use std::env;
 use std::fs::File;
 use std::io::Write;

@@ -1,6 +1,5 @@
 use crate::prelude::*;
 use egui::{Color32, RichText};
-use sysinfo::{RefreshKind, System};
 
 impl CBZViewerApp {
     pub fn display_debug_menu(&mut self, ctx: &egui::Context) {
@@ -16,13 +15,15 @@ impl CBZViewerApp {
             .vscroll(true)
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
+                    self.debug_network_usage(ui);
+                    ui.separator();
+                    self.debug_web_cache_storage(ui);
+                    ui.separator();
                     self.debug_thumbnail_cache(ui);
                     ui.separator();
                     self.debug_lru_cache(ui);
                     ui.separator();
                     self.debug_ram_usage(ui);
-                    // ui.separator();
-                    // self.debug_network_usage(ui);
                 });
             });
             self.show_debug_menu = show;
@@ -73,6 +74,66 @@ impl CBZViewerApp {
                     .color(Color32::from_rgb(0, 200, 0))
                     .strong(),
                 );
+            },
+        );
+    }
+
+    fn debug_network_usage(&self, ui: &mut egui::Ui) {
+        ui.collapsing(
+            RichText::new("\u{f0ac} Network Usage")
+                .color(Color32::from_rgb(100, 220, 180))
+                .strong(),
+            |ui| {
+                let Some(monitor) = self.web_cache_monitor.as_ref() else {
+                    ui.label("The current comic does not use a web image cache.");
+                    return;
+                };
+                let stats = monitor.snapshot();
+                if stats.active_requests > 0 {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(250));
+                }
+                ui.label(format!(
+                    "Image data downloaded this session: {} ({} bytes)",
+                    Self::format_size(stats.network_bytes_downloaded),
+                    stats.network_bytes_downloaded
+                ));
+                ui.label("Counts downloaded image payloads; excludes HTTP headers and cache hits.");
+                ui.label(format!("Active image requests: {}", stats.active_requests));
+                if stats.active_requests > 0 {
+                    ui.label("Usage updates as each image download completes.");
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(250));
+                }
+            },
+        );
+    }
+
+    fn debug_web_cache_storage(&self, ui: &mut egui::Ui) {
+        ui.collapsing(
+            RichText::new("\u{f0ac} Web Cache Storage")
+                .color(Color32::from_rgb(100, 220, 180))
+                .strong(),
+            |ui| {
+                let Some(monitor) = self.web_cache_monitor.as_ref() else {
+                    ui.label("The current comic does not use a web image cache.");
+                    return;
+                };
+                let stats = monitor.snapshot();
+                ui.label(format!(
+                    "Cached images: {} ({}; {} bytes)",
+                    stats.cached_images,
+                    Self::format_size(stats.cached_bytes),
+                    stats.cached_bytes
+                ));
+                if let Some(directory) = stats.cache_directory {
+                    ui.label("Storage: temporary files (removed when this comic is closed)");
+                    ui.label(format!("Cache directory: {}", directory.display()));
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(500));
+                } else {
+                    ui.label("Storage: in memory (removed when this comic is closed)");
+                }
             },
         );
     }
@@ -150,52 +211,14 @@ impl CBZViewerApp {
         }
     }
 
-    fn debug_network_usage(&self, ui: &mut egui::Ui) {
-        todo!("Network usage debugging is currently disabled due to sysinfo limitations.");
-        use egui::{Color32, RichText};
-        use sysinfo::System;
-        /*
-            ui.heading(
-                RichText::new("\u{f6ff} Network Usage")
-                    .color(Color32::from_rgb(100, 200, 255))
-                    .strong(),
-            );
-
-            let mut sys = System::new();
-            sys.refresh_networks();
-
-            let mut total_received = 0u64;
-            let mut total_transmitted = 0u64;
-
-            egui::Grid::new("network_grid")
-                .striped(true)
-                .show(ui, |ui| {
-                    ui.label(RichText::new("\u{f0ac} Interface").strong());
-                    ui.label(RichText::new("\u{f019} Received (MB)").strong());
-                    ui.label(RichText::new("\u{f093} Sent (MB)").strong());
-                    ui.end_row();
-
-                    for (name, data) in sys.networks().iter() {
-                        let received = data.received();
-                        let transmitted = data.transmitted();
-                        total_received += received;
-                        total_transmitted += transmitted;
-                        ui.label(RichText::new(name).color(Color32::YELLOW));
-                        ui.label(format!("{:.2}", received as f64 / 1024.0 / 1024.0));
-                        ui.label(format!("{:.2}", transmitted as f64 / 1024.0 / 1024.0));
-                        ui.end_row();
-                    }
-                });
-
-            ui.label(
-                RichText::new(format!(
-                    "Total: \u{f019} {:.2} MB, \u{f093} {:.2} MB",
-                    total_received as f64 / 1024.0 / 1024.0,
-                    total_transmitted as f64 / 1024.0 / 1024.0
-                ))
-                .color(Color32::from_rgb(0, 200, 255))
-                .strong(),
-            );
-        }*/
+    fn format_size(bytes: u64) -> String {
+        const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+        let mut size = bytes as f64;
+        let mut unit = 0;
+        while size >= 1024.0 && unit < UNITS.len() - 1 {
+            size /= 1024.0;
+            unit += 1;
+        }
+        format!("{size:.2} {}", UNITS[unit])
     }
 }

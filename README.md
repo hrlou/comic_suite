@@ -116,6 +116,8 @@ Comic Suite is a modular, cross-platform comic archive toolkit and reader. It pr
 ## CBW: Comic Book Web File
 
 Comic Suite supports "web archives"—CBZ files that reference images on the internet via a manifest.
+Downloaded pages are cached in a temporary directory under the operating system's standard
+application cache location and removed when the archive is closed.
 
 ```
 webcomic.web.cbz

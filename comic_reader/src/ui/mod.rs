@@ -1,15 +1,13 @@
 //! UI rendering and layout.
 
-pub mod image;
-// pub mod layout;
 pub mod debug_menu;
 pub mod display;
+pub mod image;
 pub mod log;
-pub mod modules;
 pub mod thumbnail_grid;
+pub mod toolbar;
 
 pub use image::*;
-// pub use layout::*;
 pub mod manifest_editor;
 
 use crate::prelude::*;

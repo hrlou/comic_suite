@@ -1,13 +1,182 @@
 use crate::prelude::*;
+use directories::ProjectDirs;
+use std::{
+    collections::HashMap,
+    fs,
+    io::{Read, Write},
+    path::PathBuf,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+use tempfile::{NamedTempFile, TempDir};
+
+const USER_AGENT: &str = concat!("ComicSuite/", env!("CARGO_PKG_VERSION"));
+
+fn image_referer(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+
+    Some(format!("{}/", parsed.origin().ascii_serialization()))
+}
 
 pub struct WebImageArchive<T> {
     pub inner: T,
     pub manifest: Manifest,
+    #[cfg(feature = "async")]
+    client: reqwest::Client,
+    cache_dir: Option<TempDir>,
+    cached_images: Mutex<HashMap<String, CachedImage>>,
+    monitor: WebCacheMonitor,
 }
 
-impl<T: ImageArchiveTrait> WebImageArchive<T> {
-    pub fn new(inner: T, manifest: Manifest) -> Self {
-        Self { inner, manifest }
+enum CachedImage {
+    File { path: PathBuf, size_bytes: u64 },
+    Memory(Vec<u8>),
+}
+
+struct ActiveRequestGuard(std::sync::Arc<AtomicU64>);
+
+impl ActiveRequestGuard {
+    fn new(active_requests: &std::sync::Arc<AtomicU64>) -> Self {
+        active_requests.fetch_add(1, Ordering::Relaxed);
+        Self(std::sync::Arc::clone(active_requests))
+    }
+}
+
+impl Drop for ActiveRequestGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+impl<T> WebImageArchive<T> {
+    pub fn new(inner: T, manifest: Manifest) -> Result<Self, ArchiveError> {
+        Self::new_with_temp_files(inner, manifest, true)
+    }
+
+    pub fn new_with_temp_files(
+        inner: T,
+        manifest: Manifest,
+        use_temp_files: bool,
+    ) -> Result<Self, ArchiveError> {
+        #[cfg(feature = "async")]
+        let client = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|error| ArchiveError::NetworkError(error.to_string()))?;
+        let cache_dir = if use_temp_files {
+            let project_dirs =
+                ProjectDirs::from("com", "comic-suite", "Comic Suite").ok_or_else(|| {
+                    ArchiveError::Other("Unable to determine application cache directory".into())
+                })?;
+            fs::create_dir_all(project_dirs.cache_dir())?;
+            Some(
+                tempfile::Builder::new()
+                    .prefix("web-archive-")
+                    .tempdir_in(project_dirs.cache_dir())?,
+            )
+        } else {
+            None
+        };
+        let monitor = WebCacheMonitor {
+            network_bytes_downloaded: std::sync::Arc::new(AtomicU64::new(0)),
+            active_requests: std::sync::Arc::new(AtomicU64::new(0)),
+            cached_images: std::sync::Arc::new(AtomicU64::new(0)),
+            cached_bytes: std::sync::Arc::new(AtomicU64::new(0)),
+            cache_directory: cache_dir
+                .as_ref()
+                .map(|directory| directory.path().to_path_buf()),
+        };
+
+        Ok(Self {
+            inner,
+            manifest,
+            #[cfg(feature = "async")]
+            client,
+            cache_dir,
+            cached_images: Mutex::new(HashMap::new()),
+            monitor,
+        })
+    }
+
+    fn read_cached_image(&self, url: &str) -> Result<Option<Vec<u8>>, ArchiveError> {
+        let mut cached_images = self
+            .cached_images
+            .lock()
+            .map_err(|_| ArchiveError::Other("Web image cache lock was poisoned".into()))?;
+        let Some(cached) = cached_images.get(url) else {
+            return Ok(None);
+        };
+
+        match cached {
+            CachedImage::File { path, .. } => match fs::read(path) {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    if let Some(CachedImage::File { size_bytes, .. }) = cached_images.remove(url) {
+                        self.monitor.cached_images.fetch_sub(1, Ordering::Relaxed);
+                        self.monitor
+                            .cached_bytes
+                            .fetch_sub(size_bytes, Ordering::Relaxed);
+                    }
+                    Ok(None)
+                }
+                Err(error) => Err(error.into()),
+            },
+            CachedImage::Memory(bytes) => Ok(Some(bytes.clone())),
+        }
+    }
+
+    fn cache_image(&self, url: &str, bytes: Vec<u8>) -> Result<Vec<u8>, ArchiveError> {
+        let mut cached_images = self
+            .cached_images
+            .lock()
+            .map_err(|_| ArchiveError::Other("Web image cache lock was poisoned".into()))?;
+
+        if let Some(cached) = cached_images.get(url) {
+            match cached {
+                CachedImage::File { path, .. } => match fs::read(path) {
+                    Ok(cached) => return Ok(cached),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        if let Some(CachedImage::File { size_bytes, .. }) =
+                            cached_images.remove(url)
+                        {
+                            self.monitor.cached_images.fetch_sub(1, Ordering::Relaxed);
+                            self.monitor
+                                .cached_bytes
+                                .fetch_sub(size_bytes, Ordering::Relaxed);
+                        }
+                    }
+                    Err(error) => return Err(error.into()),
+                },
+                CachedImage::Memory(cached) => return Ok(cached.clone()),
+            }
+        }
+
+        let cached = if let Some(cache_dir) = &self.cache_dir {
+            let mut cached_file = NamedTempFile::new_in(cache_dir.path())?;
+            cached_file.write_all(&bytes)?;
+            let (_, path) = cached_file.keep().map_err(|error| error.error)?;
+            CachedImage::File {
+                path,
+                size_bytes: bytes.len() as u64,
+            }
+        } else {
+            CachedImage::Memory(bytes.clone())
+        };
+        let size_bytes = bytes.len() as u64;
+        cached_images.insert(url.to_owned(), cached);
+        self.monitor.cached_images.fetch_add(1, Ordering::Relaxed);
+        self.monitor
+            .cached_bytes
+            .fetch_add(size_bytes, Ordering::Relaxed);
+
+        Ok(bytes)
     }
 }
 
@@ -22,8 +191,35 @@ impl<T: ImageArchiveTrait + Send + Sync> ImageArchiveTrait for WebImageArchive<T
         }
     }
 
+    fn network_bytes_downloaded(&self) -> u64 {
+        self.monitor.snapshot().network_bytes_downloaded
+    }
+
+    fn web_cache_stats(&self) -> Result<Option<WebCacheStats>, ArchiveError> {
+        Ok(Some(self.monitor.snapshot()))
+    }
+
+    fn web_cache_monitor(&self) -> Option<WebCacheMonitor> {
+        Some(self.monitor.clone())
+    }
+
     fn read_image_by_name_sync(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
-        let resp = reqwest::blocking::get(filename).map_err(|e| {
+        if let Some(bytes) = self.read_cached_image(filename)? {
+            return Ok(bytes);
+        }
+
+        let _active_request = ActiveRequestGuard::new(&self.monitor.active_requests);
+        let client = reqwest::blocking::Client::builder()
+            .user_agent(USER_AGENT)
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|e| ArchiveError::NetworkError(e.to_string()))?;
+        let mut request = client.get(filename);
+        if let Some(referer) = image_referer(filename) {
+            request = request.header(reqwest::header::REFERER, referer);
+        }
+        let mut resp = request.send().map_err(|e| {
             ArchiveError::NetworkError(format!("Failed to GET {}: {}", filename, e))
         })?;
 
@@ -35,15 +231,38 @@ impl<T: ImageArchiveTrait + Send + Sync> ImageArchiveTrait for WebImageArchive<T
             )));
         }
 
-        let bytes = resp.bytes().map_err(|e| {
-            ArchiveError::NetworkError(format!("Failed to read bytes from {}: {}", filename, e))
-        })?;
+        let mut bytes = Vec::new();
+        let mut chunk = [0; 16 * 1024];
+        loop {
+            let count = resp.read(&mut chunk).map_err(|e| {
+                ArchiveError::NetworkError(format!(
+                    "Failed to read bytes from {}: {}",
+                    filename, e
+                ))
+            })?;
+            if count == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk[..count]);
+            self.monitor
+                .network_bytes_downloaded
+                .fetch_add(count as u64, Ordering::Relaxed);
+        }
 
-        Ok(bytes.to_vec())
+        self.cache_image(filename, bytes)
     }
 
     async fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
-        let resp = reqwest::get(filename).await.map_err(|e| {
+        if let Some(bytes) = self.read_cached_image(filename)? {
+            return Ok(bytes);
+        }
+
+        let _active_request = ActiveRequestGuard::new(&self.monitor.active_requests);
+        let mut request = self.client.get(filename);
+        if let Some(referer) = image_referer(filename) {
+            request = request.header(reqwest::header::REFERER, referer);
+        }
+        let mut resp = request.send().await.map_err(|e| {
             ArchiveError::NetworkError(format!("Failed to GET {}: {}", filename, e))
         })?;
 
@@ -55,11 +274,24 @@ impl<T: ImageArchiveTrait + Send + Sync> ImageArchiveTrait for WebImageArchive<T
             )));
         }
 
-        let bytes = resp.bytes().await.map_err(|e| {
-            ArchiveError::NetworkError(format!("Failed to read bytes from {}: {}", filename, e))
-        })?;
+        let mut bytes = Vec::new();
+        loop {
+            let chunk = resp.chunk().await.map_err(|e| {
+                ArchiveError::NetworkError(format!(
+                    "Failed to read bytes from {}: {}",
+                    filename, e
+                ))
+            })?;
+            let Some(chunk) = chunk else {
+                break;
+            };
+            self.monitor
+                .network_bytes_downloaded
+                .fetch_add(chunk.len() as u64, Ordering::Relaxed);
+            bytes.extend_from_slice(&chunk);
+        }
 
-        Ok(bytes.to_vec())
+        self.cache_image(filename, bytes)
     }
 
     async fn read_manifest_string(&self) -> Result<String, ArchiveError> {
@@ -88,8 +320,33 @@ impl<T: ImageArchiveTrait> ImageArchiveTrait for WebImageArchive<T> {
         }
     }
 
+    fn network_bytes_downloaded(&self) -> u64 {
+        self.monitor.snapshot().network_bytes_downloaded
+    }
+
+    fn web_cache_stats(&self) -> Result<Option<WebCacheStats>, ArchiveError> {
+        Ok(Some(self.monitor.snapshot()))
+    }
+
+    fn web_cache_monitor(&self) -> Option<WebCacheMonitor> {
+        Some(self.monitor.clone())
+    }
+
     fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
-        let resp = reqwest::blocking::get(filename).map_err(|e| {
+        if let Some(bytes) = self.read_cached_image(filename)? {
+            return Ok(bytes);
+        }
+
+        let _active_request = ActiveRequestGuard::new(&self.monitor.active_requests);
+        let client = reqwest::blocking::Client::builder()
+            .user_agent(USER_AGENT)
+            .build()
+            .map_err(|e| ArchiveError::NetworkError(e.to_string()))?;
+        let mut request = client.get(filename);
+        if let Some(referer) = image_referer(filename) {
+            request = request.header(reqwest::header::REFERER, referer);
+        }
+        let mut resp = request.send().map_err(|e| {
             ArchiveError::NetworkError(format!("Failed to GET {}: {}", filename, e))
         })?;
 
@@ -101,11 +358,25 @@ impl<T: ImageArchiveTrait> ImageArchiveTrait for WebImageArchive<T> {
             )));
         }
 
-        let bytes = resp.bytes().map_err(|e| {
-            ArchiveError::NetworkError(format!("Failed to read bytes from {}: {}", filename, e))
-        })?;
+        let mut bytes = Vec::new();
+        let mut chunk = [0; 16 * 1024];
+        loop {
+            let count = resp.read(&mut chunk).map_err(|e| {
+                ArchiveError::NetworkError(format!(
+                    "Failed to read bytes from {}: {}",
+                    filename, e
+                ))
+            })?;
+            if count == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk[..count]);
+            self.monitor
+                .network_bytes_downloaded
+                .fetch_add(count as u64, Ordering::Relaxed);
+        }
 
-        Ok(bytes.to_vec())
+        self.cache_image(filename, bytes)
     }
 
     fn read_manifest_string(&self) -> Result<String, ArchiveError> {
@@ -120,5 +391,97 @@ impl<T: ImageArchiveTrait> ImageArchiveTrait for WebImageArchive<T> {
 
     fn write_manifest(&mut self, manifest: &Manifest) -> Result<(), ArchiveError> {
         self.inner.write_manifest(manifest)
+    }
+}
+
+#[cfg(all(test, feature = "async"))]
+mod tests {
+    use super::*;
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        thread,
+    };
+
+    #[tokio::test]
+    async fn downloaded_images_are_cached_in_the_session_directory() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            stream.read(&mut request).unwrap();
+            let request = String::from_utf8_lossy(&request).to_ascii_lowercase();
+            assert!(request.contains(&format!("referer: http://{address}/")));
+            let body = b"web comic page";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(body).unwrap();
+        });
+
+        let inner = crate::ZipImageArchive::new(std::path::Path::new("unused.cbz")).unwrap();
+        let mut archive = WebImageArchive::new(inner, Manifest::default()).unwrap();
+        let url = format!("http://{address}/page.png?download=1");
+
+        let downloaded = archive.read_image_by_name(&url).await.unwrap();
+        let cached = archive.read_image_by_name_sync(&url).unwrap();
+
+        assert_eq!(downloaded, b"web comic page");
+        assert_eq!(cached, downloaded);
+        assert_eq!(
+            archive.network_bytes_downloaded(),
+            b"web comic page".len() as u64
+        );
+        let stats = archive.web_cache_stats().unwrap().unwrap();
+        assert_eq!(stats.cached_images, 1);
+        assert_eq!(stats.cached_bytes, b"web comic page".len() as u64);
+        assert!(stats.cache_directory.is_some());
+        let cached_path = match archive.cached_images.lock().unwrap().get(&url).unwrap() {
+            CachedImage::File { path, .. } => path.clone(),
+            CachedImage::Memory(_) => panic!("disk-backed cache should store image paths"),
+        };
+        assert!(cached_path.starts_with(archive.cache_dir.as_ref().unwrap().path()));
+        assert_eq!(fs::read(cached_path).unwrap(), downloaded);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn in_memory_cache_keeps_downloaded_images_for_reuse() {
+        let inner = crate::ZipImageArchive::new(std::path::Path::new("unused.cbz")).unwrap();
+        let archive =
+            WebImageArchive::new_with_temp_files(inner, Manifest::default(), false).unwrap();
+        let monitor = archive.web_cache_monitor().unwrap();
+        let url = "https://example.com/page.png";
+        let bytes = b"web comic page".to_vec();
+
+        assert_eq!(archive.cache_image(url, bytes.clone()).unwrap(), bytes);
+        assert_eq!(archive.read_cached_image(url).unwrap(), Some(bytes.clone()));
+        assert!(archive.cache_dir.is_none());
+        assert!(matches!(
+            archive.cached_images.lock().unwrap().get(url),
+            Some(CachedImage::Memory(_))
+        ));
+        assert_eq!(archive.network_bytes_downloaded(), 0);
+        let stats = archive.web_cache_stats().unwrap().unwrap();
+        assert_eq!(stats.cached_images, 1);
+        assert_eq!(stats.cached_bytes, bytes.len() as u64);
+        assert!(stats.cache_directory.is_none());
+        let live_stats = monitor.snapshot();
+        assert_eq!(live_stats.network_bytes_downloaded, 0);
+        assert_eq!(live_stats.cached_images, 1);
+        assert_eq!(live_stats.cached_bytes, bytes.len() as u64);
+    }
+
+    #[test]
+    fn image_referer_uses_only_the_url_origin() {
+        assert_eq!(
+            image_referer("https://images.example.com/path/page.jpg?token=secret"),
+            Some("https://images.example.com/".to_owned())
+        );
+        assert_eq!(image_referer("file:///page.jpg"), None);
     }
 }

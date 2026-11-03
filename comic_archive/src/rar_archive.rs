@@ -26,9 +26,7 @@ impl RarImageArchive {
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        let output = cmd
-            .output()
-            .map_err(|_| ArchiveError::UnsupportedArchive)?;
+        let output = cmd.output().map_err(|_| ArchiveError::UnsupportedArchive)?;
 
         if !output.status.success() {
             return Err(ArchiveError::UnsupportedArchive);
@@ -84,9 +82,7 @@ impl RarImageArchive {
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        let status = cmd
-            .status()
-            .map_err(|_| ArchiveError::UnsupportedArchive)?;
+        let status = cmd.status().map_err(|_| ArchiveError::UnsupportedArchive)?;
 
         if !status.success() {
             return Err(ArchiveError::UnsupportedArchive);
@@ -189,21 +185,16 @@ impl ImageArchiveTrait for RarImageArchive {
                 .map_err(|_| ArchiveError::ManifestError("Failed to write temp manifest".into()))?;
 
             let mut cmd = Command::new("rar");
-            cmd.arg("u")
-                .arg("-ep1")
-                .arg(&path)
-                .arg(&manifest_path);
+            cmd.arg("u").arg("-ep1").arg(&path).arg(&manifest_path);
 
             #[cfg(windows)]
             cmd.creation_flags(CREATE_NO_WINDOW);
 
-            let status = cmd
-                .status()
-                .map_err(|_| {
-                    ArchiveError::ManifestError(
-                        "Failed to run rar.exe (WinRAR required for writing)".into(),
-                    )
-                })?;
+            let status = cmd.status().map_err(|_| {
+                ArchiveError::ManifestError(
+                    "Failed to run rar.exe (WinRAR required for writing)".into(),
+                )
+            })?;
 
             if !status.success() {
                 return Err(ArchiveError::ManifestError(
@@ -250,9 +241,7 @@ impl ImageArchiveTrait for RarImageArchive {
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        let status = cmd
-            .status()
-            .map_err(|_| ArchiveError::UnsupportedArchive)?;
+        let status = cmd.status().map_err(|_| ArchiveError::UnsupportedArchive)?;
 
         if !status.success() {
             return Err(ArchiveError::UnsupportedArchive);
@@ -353,13 +342,11 @@ impl ImageArchiveTrait for RarImageArchive {
         #[cfg(windows)]
         cmd.creation_flags(CREATE_NO_WINDOW);
 
-        let status = cmd
-            .status()
-            .map_err(|_| {
-                ArchiveError::ManifestError(
-                    "Failed to run rar.exe (WinRAR required for writing)".into(),
-                )
-            })?;
+        let status = cmd.status().map_err(|_| {
+            ArchiveError::ManifestError(
+                "Failed to run rar.exe (WinRAR required for writing)".into(),
+            )
+        })?;
 
         if !status.success() {
             log::error!("Failed to update manifest in archive (WinRAR required)");

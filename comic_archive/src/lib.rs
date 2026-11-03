@@ -43,8 +43,11 @@ macro_rules! is_supported_format {
 /// Macro to simplify archive backend instantiation and manifest extraction.
 #[macro_export]
 macro_rules! archive_case {
+    ($archive_ty:ty, $path:expr) => {
+        $crate::archive_case!($archive_ty, $path, true)
+    };
     (
-        $archive_ty:ty, $path:expr
+        $archive_ty:ty, $path:expr, $use_temp_files:expr
     ) => {{
         async {
             let archive = <$archive_ty>::new($path)?;
@@ -62,7 +65,11 @@ macro_rules! archive_case {
             let is_web = manifest.meta.web_archive;
 
             let backend: Box<dyn ImageArchiveTrait> = if is_web {
-                Box::new(WebImageArchive::new(archive, manifest.clone()))
+                Box::new(WebImageArchive::new_with_temp_files(
+                    archive,
+                    manifest.clone(),
+                    $use_temp_files,
+                )?)
             } else {
                 Box::new(archive)
             };
@@ -83,6 +90,15 @@ macro_rules! archive_case {
 #[async_trait::async_trait]
 pub trait ImageArchiveTrait: Send + Sync {
     fn list_images(&self) -> Vec<String>;
+    fn network_bytes_downloaded(&self) -> u64 {
+        0
+    }
+    fn web_cache_stats(&self) -> Result<Option<WebCacheStats>, ArchiveError> {
+        Ok(None)
+    }
+    fn web_cache_monitor(&self) -> Option<WebCacheMonitor> {
+        None
+    }
     fn read_image_by_name_sync(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError>;
     async fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError>;
     async fn read_manifest_string(&self) -> Result<String, ArchiveError>;
@@ -93,10 +109,51 @@ pub trait ImageArchiveTrait: Send + Sync {
 #[cfg(not(feature = "async"))]
 pub trait ImageArchiveTrait: Send + Sync {
     fn list_images(&self) -> Vec<String>;
+    fn network_bytes_downloaded(&self) -> u64 {
+        0
+    }
+    fn web_cache_stats(&self) -> Result<Option<WebCacheStats>, ArchiveError> {
+        Ok(None)
+    }
+    fn web_cache_monitor(&self) -> Option<WebCacheMonitor> {
+        None
+    }
     fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError>;
     fn read_manifest_string(&self) -> Result<String, ArchiveError>;
     fn read_manifest(&self) -> Result<Manifest, ArchiveError>;
     fn write_manifest(&mut self, manifest: &Manifest) -> Result<(), ArchiveError>;
+}
+
+#[derive(Debug, Clone)]
+pub struct WebCacheStats {
+    pub network_bytes_downloaded: u64,
+    pub active_requests: u64,
+    pub cached_images: usize,
+    pub cached_bytes: u64,
+    pub cache_directory: Option<PathBuf>,
+}
+
+#[derive(Clone)]
+pub struct WebCacheMonitor {
+    pub(crate) network_bytes_downloaded: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub(crate) active_requests: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub(crate) cached_images: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub(crate) cached_bytes: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub(crate) cache_directory: Option<PathBuf>,
+}
+
+impl WebCacheMonitor {
+    pub fn snapshot(&self) -> WebCacheStats {
+        use std::sync::atomic::Ordering;
+
+        WebCacheStats {
+            network_bytes_downloaded: self.network_bytes_downloaded.load(Ordering::Relaxed),
+            active_requests: self.active_requests.load(Ordering::Relaxed),
+            cached_images: self.cached_images.load(Ordering::Relaxed) as usize,
+            cached_bytes: self.cached_bytes.load(Ordering::Relaxed),
+            cache_directory: self.cache_directory.clone(),
+        }
+    }
 }
 
 /// Main archive wrapper.
@@ -110,6 +167,14 @@ impl ImageArchive {
     /// Open and process an archive at the given path.
     #[cfg(feature = "async")]
     pub async fn process(path: &Path) -> Result<Self, ArchiveError> {
+        Self::process_with_web_cache(path, true).await
+    }
+
+    #[cfg(feature = "async")]
+    pub async fn process_with_web_cache(
+        path: &Path,
+        use_temp_files: bool,
+    ) -> Result<Self, ArchiveError> {
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
@@ -117,14 +182,14 @@ impl ImageArchive {
             .to_lowercase();
 
         if path.is_dir() {
-            archive_case!(FolderImageArchive, path).await
+            archive_case!(FolderImageArchive, path, use_temp_files).await
         } else {
             match ext.as_str() {
-                "cbz" | "zip" => archive_case!(ZipImageArchive, path).await,
+                "cbz" | "zip" => archive_case!(ZipImageArchive, path, use_temp_files).await,
                 #[cfg(feature = "rar")]
-                "cbr" | "rar" => archive_case!(RarImageArchive, path).await,
+                "cbr" | "rar" => archive_case!(RarImageArchive, path, use_temp_files).await,
                 #[cfg(feature = "7z")]
-                "cb7" | "7z" => archive_case!(SevenZipImageArchive, path).await,
+                "cb7" | "7z" => archive_case!(SevenZipImageArchive, path, use_temp_files).await,
                 _ => Err(ArchiveError::UnsupportedArchive),
             }
         }
