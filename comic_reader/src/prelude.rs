@@ -30,6 +30,7 @@ pub use crate::{
     },
     config::*,
     error::AppError,
+    modes::{ImageViewMode, ReaderMode, ThumbnailMode},
     ui::{
         clamp_pan, handle_pan, handle_zoom,
         image::{draw_dual_page, draw_single_page, draw_spinner},

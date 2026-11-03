@@ -1,15 +1,7 @@
 // #![windows_subsystem = "windows"]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod app;
-mod cache;
-mod config;
-mod error;
-mod macros;
-mod prelude;
-mod ui;
-
-use crate::prelude::*;
+use comic_reader::prelude::*;
 
 fn check_bin(bin: &str, msg: &str) -> bool {
     log::info!("Checking for '{}' in PATH...", bin);

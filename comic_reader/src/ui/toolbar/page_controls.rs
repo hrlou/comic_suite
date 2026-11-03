@@ -20,17 +20,18 @@ pub fn ui_goto_page(app: &mut CBZViewerApp, ui: &mut Ui) {
         .clicked()
         || (response.has_focus() && ui.ctx().input(|i| i.key_pressed(egui::Key::Enter)));
     if app.on_goto_page {
-        app.show_thumbnail_grid = false;
+        app.mode = ReaderMode::ImageView;
     }
 }
 
 pub fn ui_zoom_slider(app: &mut CBZViewerApp, ui: &mut Ui) {
-    ui.add(egui::Slider::new(&mut app.zoom, 0.05..=10.0));
+    let image_view = &mut app.image_view_mode;
+    ui.add(egui::Slider::new(&mut image_view.zoom, 0.05..=10.0));
     if ui.button("Reset Zoom").clicked() {
-        app.zoom = 1.0;
-        app.pan_offset = Vec2::ZERO;
-        app.has_initialised_zoom = false;
-        app.texture_cache.clear();
+        image_view.zoom = 1.0;
+        image_view.pan_offset = Vec2::ZERO;
+        image_view.has_initialised_zoom = false;
+        image_view.texture_cache.clear();
     }
 }
 

@@ -1,7 +1,8 @@
 use crate::prelude::*;
 
 pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
-    let direction_label = if app.right_to_left {
+    let image_view = &mut app.image_view_mode;
+    let direction_label = if image_view.right_to_left {
         "\u{f191}"
     } else {
         "\u{f152}"
@@ -11,35 +12,38 @@ pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
         .on_hover_text("Reading direction")
         .clicked()
     {
-        app.right_to_left = !app.right_to_left;
-        app.texture_cache.clear();
+        image_view.right_to_left = !image_view.right_to_left;
+        image_view.texture_cache.clear();
     }
 
     if ui
-        .selectable_label(app.double_page_mode, "\u{f518}")
+        .selectable_label(image_view.double_page_mode, "\u{f518}")
         .on_hover_text("Dual page mode")
         .clicked()
     {
-        if app.double_page_mode {
-            app.double_page_mode = false;
+        if image_view.double_page_mode {
+            image_view.double_page_mode = false;
             app.current_page = app.current_page.min(app.total_pages.saturating_sub(1));
-            app.has_initialised_zoom = false;
-            app.texture_cache.clear();
+            image_view.has_initialised_zoom = false;
+            image_view.texture_cache.clear();
         } else {
             if app.current_page > 0 && app.current_page % 2 != 0 {
                 app.current_page -= 1;
             }
-            app.double_page_mode = true;
-            app.has_initialised_zoom = false;
-            app.texture_cache.clear();
+            image_view.double_page_mode = true;
+            image_view.has_initialised_zoom = false;
+            image_view.texture_cache.clear();
         }
     }
     if ui
-        .selectable_label(app.show_thumbnail_grid, "\u{f009}")
+        .selectable_label(app.mode == ReaderMode::ThumbnailGrid, "\u{f009}")
         .on_hover_text("Thumbnail mode")
         .clicked()
     {
-        app.show_thumbnail_grid = !app.show_thumbnail_grid;
+        app.mode = match app.mode {
+            ReaderMode::ImageView => ReaderMode::ThumbnailGrid,
+            ReaderMode::ThumbnailGrid => ReaderMode::ImageView,
+        };
     }
 
     let timer_btn = ui
@@ -52,7 +56,7 @@ pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
         app.show_slideshow_interval_popup = true;
     }
 
-    if app.double_page_mode
+    if image_view.double_page_mode
         && ui
             .button("\u{f08e}")
             .on_hover_text("Bump over a single page, use this if there is misalignment")
@@ -60,7 +64,7 @@ pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
         && app.current_page + 1 < app.total_pages
     {
         app.current_page += 1;
-        app.has_initialised_zoom = false;
-        app.texture_cache.clear();
+        image_view.has_initialised_zoom = false;
+        image_view.texture_cache.clear();
     }
 }

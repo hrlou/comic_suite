@@ -1,7 +1,7 @@
 //! Main application state and logic.
 
+use crate::modes::{ImageViewMode, ReaderMode, ThumbnailMode};
 use crate::prelude::*;
-use tokio::sync::Semaphore;
 
 struct ComicExportProgress {
     completed_pages: usize,
@@ -20,15 +20,10 @@ pub struct CBZViewerApp {
     pub filenames: Option<Vec<String>>,
     pub image_lru: SharedImageCache,
     pub current_page: usize,
-    pub texture_cache: TextureCache,
     pub ui_logger: Arc<Mutex<UiLogger>>,
-    pub zoom: f32,
-    pub pan_offset: Vec2,
-    pub original_pan_offset: Vec2,
-    pub drag_start: Option<egui::Pos2>,
-    pub double_page_mode: bool,
-    pub right_to_left: bool,
-    pub has_initialised_zoom: bool,
+    pub image_view_mode: ImageViewMode,
+    pub thumbnail_mode: ThumbnailMode,
+    pub mode: ReaderMode,
     pub loading_pages: Arc<Mutex<HashSet<usize>>>,
     pub failed_pages: Arc<Mutex<std::collections::HashMap<usize, Instant>>>,
     pub page_goto_box: String,
@@ -44,9 +39,6 @@ pub struct CBZViewerApp {
     comic_export_progress: Option<Arc<Mutex<ComicExportProgress>>>,
     pub is_web_archive: bool,
     pub total_pages: usize,
-    pub show_thumbnail_grid: bool,
-    pub thumbnail_cache: Arc<Mutex<std::collections::HashMap<usize, image::DynamicImage>>>,
-    pub thumb_semaphore: Arc<Semaphore>,
     pub new_page: Option<PathBuf>,
     pub show_debug_menu: bool,
     pub slideshow_mode: bool,
@@ -64,15 +56,10 @@ impl Default for CBZViewerApp {
             filenames: None,
             image_lru: new_image_cache(CACHE_SIZE),
             current_page: 0,
-            texture_cache: TextureCache::new(),
             ui_logger: Arc::new(Mutex::new(UiLogger::new())),
-            zoom: 1.0,
-            pan_offset: Vec2::ZERO,
-            original_pan_offset: Vec2::ZERO,
-            drag_start: None,
-            double_page_mode: DEFAULT_DUAL_PAGE_MODE,
-            right_to_left: DEFAULT_RIGHT_TO_LEFT,
-            has_initialised_zoom: false,
+            image_view_mode: ImageViewMode::new(),
+            thumbnail_mode: ThumbnailMode::new(),
+            mode: ReaderMode::ImageView,
             loading_pages: Arc::new(Mutex::new(HashSet::new())),
             failed_pages: Arc::new(Mutex::new(std::collections::HashMap::new())),
             page_goto_box: "1".to_string(),
@@ -88,9 +75,6 @@ impl Default for CBZViewerApp {
             comic_export_progress: None,
             is_web_archive: false,
             total_pages: 0,
-            show_thumbnail_grid: false,
-            thumbnail_cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
-            thumb_semaphore: Arc::new(Semaphore::new(8)), // Limit to 8 concurrent thumbnail loads
             new_page: None,
             show_debug_menu: false,
             slideshow_mode: false,
@@ -126,16 +110,6 @@ impl CBZViewerApp {
         Ok(app)
     }
 
-    pub fn reset_zoom(&mut self, area: Rect, loaded: &LoadedPage) {
-        let (w, h) = loaded.image.dimensions();
-        let avail = area.size();
-        let scale_x = avail.x / w as f32;
-        let scale_y = avail.y / h as f32;
-        self.zoom = scale_x.min(scale_y).min(1.0);
-        self.pan_offset = Vec2::ZERO;
-        self.has_initialised_zoom = true;
-    }
-
     /// Go to the previous page (with bounds checking).
     pub fn goto_prev_page(&mut self) {
         if self.current_page == 0 {
@@ -144,14 +118,22 @@ impl CBZViewerApp {
             }
             return;
         }
-        let step = if self.double_page_mode { 2 } else { 1 };
+        let step = if self.image_view_mode.double_page_mode {
+            2
+        } else {
+            1
+        };
         let new_page = self.current_page.saturating_sub(step);
         self.goto_page(new_page);
     }
 
     /// Go to the next page (with bounds checking).
     pub fn goto_next_page(&mut self) {
-        let step = if self.double_page_mode { 2 } else { 1 };
+        let step = if self.image_view_mode.double_page_mode {
+            2
+        } else {
+            1
+        };
         let new_page = self.current_page + step;
         self.goto_page(new_page);
     }
@@ -202,8 +184,12 @@ impl CBZViewerApp {
         new_self.archive_path = Some(path);
         new_self.total_pages = new_self.filenames.as_ref().map_or(0, |f| f.len());
         new_self.archive = Some(Arc::clone(&archive));
-        new_self.thumb_semaphore =
-            Arc::new(Semaphore::new(if new_self.is_web_archive { 2 } else { 8 }));
+        new_self.thumbnail_mode.thumb_semaphore =
+            Arc::new(tokio::sync::Semaphore::new(if new_self.is_web_archive {
+                2
+            } else {
+                8
+            }));
         new_self.image_lru = new_image_cache(CACHE_SIZE);
         new_self.current_page = 0;
 
@@ -213,11 +199,8 @@ impl CBZViewerApp {
         Ok(())
     }
 
-    /// Called whenever the page changes: resets zoom, pan, and clears texture cache.
     pub fn on_page_changed(&mut self) {
-        self.has_initialised_zoom = false;
-        self.texture_cache.clear();
-        self.pan_offset = Vec2::ZERO;
+        self.image_view_mode.on_page_changed();
     }
 
     fn update_window_title(&self, ctx: &egui::Context) {
@@ -598,7 +581,7 @@ impl CBZViewerApp {
             self.goto_prev_page();
         }
         if ctx.input(|i| i.key_pressed(egui::Key::Space) || i.key_pressed(egui::Key::Escape)) {
-            self.show_thumbnail_grid = true;
+            self.mode = ReaderMode::ThumbnailGrid;
         }
     }
 }
@@ -754,10 +737,9 @@ impl eframe::App for CBZViewerApp {
         }
 
         if self.total_pages > 0 {
-            if self.show_thumbnail_grid {
-                self.display_thumbnail_grid(ctx);
-            } else {
-                self.display_main_full(ctx);
+            match self.mode {
+                ReaderMode::ImageView => self.display_image_view(ctx),
+                ReaderMode::ThumbnailGrid => self.display_thumbnail_mode(ctx),
             }
         } else {
             self.display_main_empty(ctx);

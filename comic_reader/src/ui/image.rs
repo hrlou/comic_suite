@@ -357,12 +357,16 @@ pub fn draw_webp_anim_at_rect(
 
 /// Clamp the pan offset so the image stays within the viewport bounds.
 /// Uses a spring-back effect for smoothness.
-pub fn clamp_pan(app: &mut CBZViewerApp, image_dims: (u32, u32), viewport_rect: egui::Rect) {
+pub fn clamp_pan(
+    image_view: &mut crate::modes::ImageViewMode,
+    image_dims: (u32, u32),
+    viewport_rect: egui::Rect,
+) {
     let (img_w, img_h) = image_dims;
     let viewport_size = viewport_rect.size();
 
-    let scaled_w = img_w as f32 * app.zoom;
-    let scaled_h = img_h as f32 * app.zoom;
+    let scaled_w = img_w as f32 * image_view.zoom;
+    let scaled_h = img_h as f32 * image_view.zoom;
 
     // Half-size margin around the image
     let margin_x = scaled_w * 0.5;
@@ -375,12 +379,12 @@ pub fn clamp_pan(app: &mut CBZViewerApp, image_dims: (u32, u32), viewport_rect: 
     // Spring-back factor for smooth clamping
     let k = 0.2;
 
-    let target_x = app.pan_offset.x.clamp(-max_pan_x, max_pan_x);
-    let target_y = app.pan_offset.y.clamp(-max_pan_y, max_pan_y);
+    let target_x = image_view.pan_offset.x.clamp(-max_pan_x, max_pan_x);
+    let target_y = image_view.pan_offset.y.clamp(-max_pan_y, max_pan_y);
 
     // Move pan offset gently towards the clamped target
-    app.pan_offset.x += (target_x - app.pan_offset.x) * k;
-    app.pan_offset.y += (target_y - app.pan_offset.y) * k;
+    image_view.pan_offset.x += (target_x - image_view.pan_offset.x) * k;
+    image_view.pan_offset.y += (target_y - image_view.pan_offset.y) * k;
 }
 
 /// Adjust the pan offset based on drag input.

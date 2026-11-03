@@ -1,5 +1,25 @@
 use crate::prelude::*;
 
+pub struct ThumbnailMode {
+    pub(crate) thumbnail_cache: Arc<Mutex<std::collections::HashMap<usize, image::DynamicImage>>>,
+    pub(crate) thumb_semaphore: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for ThumbnailMode {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ThumbnailMode {
+    pub(crate) fn new() -> Self {
+        Self {
+            thumbnail_cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            thumb_semaphore: Arc::new(tokio::sync::Semaphore::new(8)),
+        }
+    }
+}
+
 const GRID_BORDER: f32 = 8.0;
 const GRID_EDGE_MARGIN: f32 = 24.0;
 const MIN_THUMBNAIL_SIZE: f32 = 140.0;
@@ -74,7 +94,7 @@ impl GridLayout {
 }
 
 impl CBZViewerApp {
-    pub fn display_thumbnail_grid(&mut self, ctx: &egui::Context) {
+    pub(crate) fn display_thumbnail_mode(&mut self, ctx: &egui::Context) {
         let archive_id = self
             .archive
             .as_ref()
@@ -162,7 +182,8 @@ impl CBZViewerApp {
             let last_page = (output.inner.end + 2)
                 .saturating_mul(layout.columns)
                 .min(total_pages);
-            self.thumbnail_cache
+            self.thumbnail_mode
+                .thumbnail_cache
                 .lock()
                 .unwrap()
                 .retain(|page, _| (first_page..last_page).contains(page));
@@ -187,11 +208,11 @@ impl CBZViewerApp {
         });
 
         if space {
-            self.show_thumbnail_grid = false;
+            self.mode = ReaderMode::ImageView;
             return false;
         }
         if enter {
-            self.show_thumbnail_grid = false;
+            self.mode = ReaderMode::ImageView;
             self.on_page_changed();
             return false;
         }
@@ -224,9 +245,12 @@ impl CBZViewerApp {
             self.ensure_thumbnail_loaded(page_idx, thumbnail_size, ui.ctx().clone());
         }
 
-        if let Some(texture) =
-            get_thumbnail_texture(ui.ctx(), textures, &self.thumbnail_cache, page_idx)
-        {
+        if let Some(texture) = get_thumbnail_texture(
+            ui.ctx(),
+            textures,
+            &self.thumbnail_mode.thumbnail_cache,
+            page_idx,
+        ) {
             let image_rect = fit_thumbnail_rect(
                 rect,
                 texture.width as f32,
@@ -264,7 +288,7 @@ impl CBZViewerApp {
 
         if response.clicked() {
             self.current_page = page_idx;
-            self.show_thumbnail_grid = false;
+            self.mode = ReaderMode::ImageView;
             self.on_page_changed();
         }
     }
@@ -276,7 +300,7 @@ impl CBZViewerApp {
         ctx: egui::Context,
     ) {
         {
-            let cache = self.thumbnail_cache.lock().unwrap();
+            let cache = self.thumbnail_mode.thumbnail_cache.lock().unwrap();
             if cache.get(&page_idx).is_some_and(|thumbnail| {
                 thumbnail.width().max(thumbnail.height()) >= thumbnail_size
             }) {
@@ -297,7 +321,7 @@ impl CBZViewerApp {
             if !mark_thumbnail_loading(&ctx, page_idx) {
                 return;
             }
-            let cache = self.thumbnail_cache.clone();
+            let cache = self.thumbnail_mode.thumbnail_cache.clone();
             let load_ctx = ctx.clone();
             tokio::spawn(async move {
                 let _loading_guard = ThumbnailLoadingGuard {
@@ -341,8 +365,8 @@ impl CBZViewerApp {
             return;
         }
 
-        let cache = self.thumbnail_cache.clone();
-        let semaphore = self.thumb_semaphore.clone();
+        let cache = self.thumbnail_mode.thumbnail_cache.clone();
+        let semaphore = self.thumbnail_mode.thumb_semaphore.clone();
         let image_lru = self.image_lru.clone();
         let is_web_archive = self.is_web_archive;
         let load_ctx = ctx.clone();

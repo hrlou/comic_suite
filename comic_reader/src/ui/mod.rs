@@ -4,7 +4,6 @@ pub mod debug_menu;
 pub mod display;
 pub mod image;
 pub mod log;
-pub mod thumbnail_grid;
 pub mod toolbar;
 
 pub use image::*;

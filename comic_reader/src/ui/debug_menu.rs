@@ -36,7 +36,7 @@ impl CBZViewerApp {
                 .color(Color32::from_rgb(255, 200, 0))
                 .strong(),
             |ui| {
-                let cache = self.thumbnail_cache.lock().unwrap();
+                let cache = self.thumbnail_mode.thumbnail_cache.lock().unwrap();
                 ui.label(
                     RichText::new(format!("Entries: {}", cache.len())).color(Color32::LIGHT_BLUE),
                 );
