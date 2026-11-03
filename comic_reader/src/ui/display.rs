@@ -32,8 +32,10 @@ impl CBZViewerApp {
         if self.total_pages > 0 {
             let response = self.display_central_image_area(ctx, self.total_pages);
 
-            // Check if mouse is over the zoom area and there is a scroll
-            if let Some(cursor_pos) = ctx.input(|i| i.pointer.hover_pos()) {
+            // Only zoom when the image area is the hovered UI layer.
+            if response.hovered()
+                && let Some(cursor_pos) = ctx.input(|i| i.pointer.hover_pos())
+            {
                 let _zoomed = handle_zoom(
                     &mut self.zoom,
                     &mut self.pan_offset,
