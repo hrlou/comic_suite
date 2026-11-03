@@ -1,6 +1,6 @@
-use crate::prelude::*;
+use crate::{cache::SharedImageCache, modes::ModeAction, prelude::*};
 
-pub struct ImageViewMode {
+pub(crate) struct ImageViewMode {
     pub(crate) texture_cache: TextureCache,
     pub(crate) zoom: f32,
     pub(crate) pan_offset: Vec2,
@@ -42,33 +42,56 @@ impl ImageViewMode {
     }
 }
 
-impl CBZViewerApp {
-    pub(crate) fn display_image_view(&mut self, ctx: &egui::Context) {
-        if self.total_pages > 0 {
-            let response = self.display_central_image_area(ctx, self.total_pages);
-
-            if response.hovered()
-                && let Some(cursor_pos) = ctx.input(|i| i.pointer.hover_pos())
-            {
-                let image_view = &mut self.image_view_mode;
-                let _zoomed = handle_zoom(
-                    &mut image_view.zoom,
-                    &mut image_view.pan_offset,
-                    cursor_pos,
-                    response.rect,
-                    ctx.input(|i| i.raw_scroll_delta.y),
-                    0.05,
-                    10.0,
-                    &mut image_view.texture_cache,
-                    &mut image_view.has_initialised_zoom,
-                );
-            }
-
-            self.handle_input_image(ctx);
+impl ImageViewMode {
+    pub(crate) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        image_lru: SharedImageCache,
+        current_page: usize,
+        total_pages: usize,
+    ) -> ModeAction {
+        if total_pages == 0 {
+            return ModeAction::None;
         }
+
+        let response = self.display_central_image_area(ctx, image_lru, current_page, total_pages);
+
+        if response.hovered()
+            && let Some(cursor_pos) = ctx.input(|i| i.pointer.hover_pos())
+        {
+            let _zoomed = handle_zoom(
+                &mut self.zoom,
+                &mut self.pan_offset,
+                cursor_pos,
+                response.rect,
+                ctx.input(|i| i.raw_scroll_delta.y),
+                0.05,
+                10.0,
+                &mut self.texture_cache,
+                &mut self.has_initialised_zoom,
+            );
+        }
+
+        ctx.input(|input| {
+            if input.key_pressed(egui::Key::ArrowRight) {
+                ModeAction::NextPage
+            } else if input.key_pressed(egui::Key::ArrowLeft) {
+                ModeAction::PreviousPage
+            } else if input.key_pressed(egui::Key::Space) || input.key_pressed(egui::Key::Escape) {
+                ModeAction::ShowThumbnails
+            } else {
+                ModeAction::None
+            }
+        })
     }
 
-    fn display_central_image_area(&mut self, ctx: &Context, total_pages: usize) -> egui::Response {
+    fn display_central_image_area(
+        &mut self,
+        ctx: &Context,
+        image_lru: SharedImageCache,
+        current_page: usize,
+        total_pages: usize,
+    ) -> egui::Response {
         let mut response_opt = None;
 
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -78,26 +101,25 @@ impl CBZViewerApp {
             response_opt = Some(response.clone());
 
             let (loaded1, loaded2, single_loaded) = {
-                let mut image_lru = self.image_lru.lock().unwrap();
-                let page1 = self.current_page;
-                let page2 = if page1 + 1 < total_pages {
-                    page1 + 1
+                let mut image_lru = image_lru.lock().unwrap();
+                let page2 = if current_page + 1 < total_pages {
+                    current_page + 1
                 } else {
                     usize::MAX
                 };
 
                 (
-                    image_lru.get(&page1).cloned(),
+                    image_lru.get(&current_page).cloned(),
                     if page2 != usize::MAX {
                         image_lru.get(&page2).cloned()
                     } else {
                         None
                     },
-                    image_lru.get(&page1).cloned(),
+                    image_lru.get(&current_page).cloned(),
                 )
             };
 
-            let total_size = if self.image_view_mode.double_page_mode {
+            let total_size = if self.double_page_mode {
                 if let (Some(l1), Some(l2)) = (&loaded1, &loaded2) {
                     let (w1, h1) = l1.image.dimensions();
                     let (w2, h2) = l2.image.dimensions();
@@ -113,61 +135,59 @@ impl CBZViewerApp {
                 (0, 0)
             };
 
-            let image_view = &mut self.image_view_mode;
             handle_pan(
-                &mut image_view.pan_offset,
-                &mut image_view.drag_start,
-                &mut image_view.original_pan_offset,
+                &mut self.pan_offset,
+                &mut self.drag_start,
+                &mut self.original_pan_offset,
                 &response,
             );
 
             if response.drag_stopped() {
-                clamp_pan(&mut self.image_view_mode, total_size, image_area);
+                clamp_pan(self, total_size, image_area);
             }
 
-            let image_view = &mut self.image_view_mode;
-            if image_view.double_page_mode {
+            if self.double_page_mode {
                 if let (Some(l1), Some(l2)) = (&loaded1, &loaded2) {
-                    if !image_view.has_initialised_zoom {
-                        image_view.reset_zoom(image_area, l1);
+                    if !self.has_initialised_zoom {
+                        self.reset_zoom(image_area, l1);
                     }
                     draw_dual_page(
                         ui,
                         l1,
                         Some(l2),
                         image_area,
-                        image_view.zoom,
+                        self.zoom,
                         PAGE_MARGIN_SIZE as f32,
-                        !image_view.right_to_left,
-                        image_view.pan_offset,
-                        &mut image_view.texture_cache,
+                        !self.right_to_left,
+                        self.pan_offset,
+                        &mut self.texture_cache,
                     );
                 } else if let Some(l1) = &loaded1 {
-                    if !image_view.has_initialised_zoom {
-                        image_view.reset_zoom(image_area, l1);
+                    if !self.has_initialised_zoom {
+                        self.reset_zoom(image_area, l1);
                     }
                     draw_single_page(
                         ui,
                         l1,
                         image_area,
-                        image_view.zoom,
-                        image_view.pan_offset,
-                        &mut image_view.texture_cache,
+                        self.zoom,
+                        self.pan_offset,
+                        &mut self.texture_cache,
                     );
                 } else {
                     draw_spinner(ui, image_area);
                 }
             } else if let Some(ref loaded) = single_loaded {
-                if !image_view.has_initialised_zoom {
-                    image_view.reset_zoom(image_area, loaded);
+                if !self.has_initialised_zoom {
+                    self.reset_zoom(image_area, loaded);
                 }
                 draw_single_page(
                     ui,
                     loaded,
                     image_area,
-                    image_view.zoom,
-                    image_view.pan_offset,
-                    &mut image_view.texture_cache,
+                    self.zoom,
+                    self.pan_offset,
+                    &mut self.texture_cache,
                 );
             } else {
                 draw_spinner(ui, image_area);

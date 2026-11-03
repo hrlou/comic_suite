@@ -1,0 +1,96 @@
+use super::CBZViewerApp;
+use crate::prelude::*;
+
+impl eframe::App for CBZViewerApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {
+            self.on_save_image = true;
+        }
+
+        ctx.input(|input| {
+            for file in &input.raw.dropped_files {
+                if let Some(path) = &file.path {
+                    self.new_page = Some(path.clone());
+                }
+            }
+        });
+
+        if let Some(path) = self.new_page.take() {
+            if let Err(error) = futures::executor::block_on(self.load_new_file(path)) {
+                if let Ok(mut logger) = self.ui_logger.lock() {
+                    logger.error(format!("Failed to load file: {error}"), None);
+                }
+            }
+        }
+
+        self.update_window_title(ctx);
+
+        if self.show_manifest_editor {
+            if let Ok(mut logger) = self.ui_logger.lock() {
+                logger.clear_expired();
+            }
+        } else if let Some(archive) = self.archive.clone() {
+            self.preload_images(ctx, archive);
+        }
+
+        if self.total_pages > 0 {
+            self.show_reader_mode(ctx);
+        } else {
+            self.display_main_empty(ctx);
+        }
+
+        self.update_slideshow();
+
+        if self.show_manifest_editor {
+            self.display_manifest_editor(ctx);
+        }
+        self.display_debug_menu(ctx);
+        self.show_settings(ctx);
+        self.on_changes(ctx);
+        self.show_comic_export_progress(ctx);
+        self.display_top_bar(ctx);
+        self.display_bottom_bar(ctx);
+
+        if let Ok(mut logger) = self.ui_logger.lock() {
+            logger.clear_expired();
+        }
+
+        if self.show_slideshow_interval_popup {
+            egui::Window::new("Set Slideshow Interval")
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.label("Seconds per slide:");
+                    let mut interval = self.slideshow_interval_secs;
+                    if ui
+                        .add(egui::DragValue::new(&mut interval).range(1.0..=60.0))
+                        .changed()
+                    {
+                        self.slideshow_interval_secs = interval;
+                    }
+                    if ui.button("OK").clicked() {
+                        self.show_slideshow_interval_popup = false;
+                    }
+                });
+        }
+    }
+}
+
+impl CBZViewerApp {
+    fn update_slideshow(&mut self) {
+        if !self.slideshow_mode || self.total_pages == 0 {
+            return;
+        }
+
+        let now = std::time::Instant::now();
+        if self.current_page >= self.total_pages {
+            self.current_page = 0;
+        }
+        if now.duration_since(self.slideshow_last_tick).as_secs_f32()
+            >= self.slideshow_interval_secs
+        {
+            self.goto_next_page();
+            self.slideshow_last_tick = now;
+        }
+    }
+}

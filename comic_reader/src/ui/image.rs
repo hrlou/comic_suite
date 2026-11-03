@@ -455,3 +455,86 @@ pub fn handle_zoom(
 
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{clamp_pan, handle_zoom};
+    use crate::{
+        modes::ImageViewMode,
+        prelude::{Rect, TextureCache, Vec2},
+    };
+
+    #[test]
+    fn zoom_keeps_the_cursor_point_stationary() {
+        let mut zoom = 1.0;
+        let mut pan = Vec2::ZERO;
+        let mut texture_cache = TextureCache::new();
+        let mut initialized = false;
+        let area = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(100.0, 100.0));
+
+        assert!(handle_zoom(
+            &mut zoom,
+            &mut pan,
+            egui::pos2(100.0, 50.0),
+            area,
+            1.0,
+            0.05,
+            3.0,
+            &mut texture_cache,
+            &mut initialized,
+        ));
+
+        assert!((zoom - 1.1).abs() < 0.001);
+        assert!((pan.x + 5.0).abs() < 0.001);
+        assert!(initialized);
+    }
+
+    #[test]
+    fn zoom_does_not_change_without_scroll_and_respects_limits() {
+        let mut zoom = 3.0;
+        let mut pan = Vec2::ZERO;
+        let mut texture_cache = TextureCache::new();
+        let mut initialized = false;
+        let area = Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(100.0));
+        let cursor = area.center();
+
+        assert!(!handle_zoom(
+            &mut zoom,
+            &mut pan,
+            cursor,
+            area,
+            0.0,
+            0.05,
+            3.0,
+            &mut texture_cache,
+            &mut initialized,
+        ));
+        assert!(!handle_zoom(
+            &mut zoom,
+            &mut pan,
+            cursor,
+            area,
+            10.0,
+            0.05,
+            3.0,
+            &mut texture_cache,
+            &mut initialized,
+        ));
+        assert_eq!(zoom, 3.0);
+    }
+
+    #[test]
+    fn pan_clamp_springs_toward_the_nearest_valid_offset() {
+        let mut image_view = ImageViewMode::new();
+        image_view.zoom = 2.0;
+        image_view.pan_offset = Vec2::new(1000.0, -1000.0);
+        let viewport = Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(200.0));
+
+        clamp_pan(&mut image_view, (100, 100), viewport);
+
+        assert!(image_view.pan_offset.x < 1000.0);
+        assert!(image_view.pan_offset.y > -1000.0);
+        assert!(image_view.pan_offset.x > 100.0);
+        assert!(image_view.pan_offset.y < -100.0);
+    }
+}

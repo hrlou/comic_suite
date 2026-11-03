@@ -1,10 +1,12 @@
-pub mod app;
-pub mod cache;
-pub mod config;
-pub mod error;
+mod app;
+mod cache;
+mod config;
+mod error;
 mod macros;
-pub mod modes;
-pub mod prelude;
-pub mod ui;
+mod modes;
+mod prelude;
+mod ui;
 
 pub use app::CBZViewerApp;
+pub use config::{NAME, WIN_HEIGHT, WIN_WIDTH};
+pub use error::AppError;

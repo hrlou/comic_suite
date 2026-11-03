@@ -1,0 +1,155 @@
+//! Main application state and logic.
+
+mod actions;
+mod archive;
+mod dialogs;
+mod export;
+mod runtime;
+
+use crate::modes::{ImageViewMode, ModeAction, ReaderMode, ThumbnailMode};
+use crate::prelude::*;
+
+struct ComicExportProgress {
+    completed_pages: usize,
+    total_pages: usize,
+    current_page: Option<usize>,
+    network_bytes: u64,
+    is_web_archive: bool,
+    result: Option<Result<(), String>>,
+}
+
+/// The main application struct, holding all state.
+pub struct CBZViewerApp {
+    pub(crate) archive_path: Option<PathBuf>,
+    pub(crate) archive: Option<Arc<Mutex<ImageArchive>>>,
+    pub(crate) web_cache_monitor: Option<WebCacheMonitor>,
+    pub(crate) filenames: Option<Vec<String>>,
+    pub(crate) image_lru: SharedImageCache,
+    pub(crate) current_page: usize,
+    pub(crate) ui_logger: Arc<Mutex<UiLogger>>,
+    pub(crate) image_view_mode: ImageViewMode,
+    pub(crate) thumbnail_mode: ThumbnailMode,
+    pub(crate) mode: ReaderMode,
+    pub(crate) loading_pages: Arc<Mutex<HashSet<usize>>>,
+    pub(crate) failed_pages: Arc<Mutex<std::collections::HashMap<usize, Instant>>>,
+    pub(crate) page_goto_box: String,
+    pub(crate) show_manifest_editor: bool,
+    pub(crate) show_settings: bool,
+    pub(crate) config: AppConfig,
+    pub(crate) on_goto_page: bool,
+    pub(crate) on_new_comic: bool,
+    pub(crate) on_open_comic: bool,
+    pub(crate) on_open_folder: bool,
+    pub(crate) on_save_image: bool,
+    pub(crate) on_save_comic: bool,
+    comic_export_progress: Option<Arc<Mutex<ComicExportProgress>>>,
+    pub(crate) is_web_archive: bool,
+    pub(crate) total_pages: usize,
+    pub(crate) new_page: Option<PathBuf>,
+    pub(crate) show_debug_menu: bool,
+    pub(crate) slideshow_mode: bool,
+    pub(crate) slideshow_last_tick: std::time::Instant,
+    pub(crate) slideshow_interval_secs: f32,
+    pub(crate) show_slideshow_interval_popup: bool,
+}
+
+impl Default for CBZViewerApp {
+    fn default() -> Self {
+        Self {
+            archive_path: None,
+            archive: None,
+            web_cache_monitor: None,
+            filenames: None,
+            image_lru: new_image_cache(CACHE_SIZE),
+            current_page: 0,
+            ui_logger: Arc::new(Mutex::new(UiLogger::new())),
+            image_view_mode: ImageViewMode::new(),
+            thumbnail_mode: ThumbnailMode::new(),
+            mode: ReaderMode::ImageView,
+            loading_pages: Arc::new(Mutex::new(HashSet::new())),
+            failed_pages: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            page_goto_box: "1".to_string(),
+            show_manifest_editor: false,
+            show_settings: false,
+            config: AppConfig::default(),
+            on_goto_page: false,
+            on_new_comic: false,
+            on_open_comic: false,
+            on_open_folder: false,
+            on_save_image: false,
+            on_save_comic: false,
+            comic_export_progress: None,
+            is_web_archive: false,
+            total_pages: 0,
+            new_page: None,
+            show_debug_menu: false,
+            slideshow_mode: false,
+            slideshow_last_tick: std::time::Instant::now(),
+            slideshow_interval_secs: 5.0, // Default slideshow interval
+            show_slideshow_interval_popup: false, // Initialize the popup control field
+        }
+    }
+}
+
+impl CBZViewerApp {
+    /// Create a new app instance from a given archive path.
+    pub fn new(cc: &CreationContext, path: Option<PathBuf>) -> Result<Self, AppError> {
+        crate::ui::setup_fonts(&cc.egui_ctx);
+        let mut app = Self::default();
+        match AppConfig::load() {
+            Ok(config) => app.config = config,
+            Err(error) => {
+                if let Ok(mut logger) = app.ui_logger.lock() {
+                    logger.warn(format!("Using default settings: {error}"), None);
+                }
+            }
+        }
+        if let Some(path) = path {
+            let _ = futures::executor::block_on(app.load_new_file(path));
+        }
+        #[cfg(feature = "7z")]
+        {
+            if let Ok(mut logger) = app.ui_logger.lock() {
+                logger.warn("7z archives are supported, however, it involves an external tool extracting files to a temporary directory.", Some(10));
+            }
+        }
+        Ok(app)
+    }
+
+    fn show_reader_mode(&mut self, ctx: &egui::Context) {
+        let action = match self.mode {
+            ReaderMode::ImageView => self.image_view_mode.show(
+                ctx,
+                self.image_lru.clone(),
+                self.current_page,
+                self.total_pages,
+            ),
+            ReaderMode::ThumbnailGrid => {
+                let source = crate::modes::thumbnail_mode::ThumbnailSource {
+                    archive: self.archive.clone(),
+                    filenames: self.filenames.clone().map(Arc::new),
+                    image_lru: self.image_lru.clone(),
+                    loading_pages: self.loading_pages.clone(),
+                    is_web_archive: self.is_web_archive,
+                };
+                let (selected_page, action) =
+                    self.thumbnail_mode
+                        .show(ctx, self.current_page, self.total_pages, source);
+                self.current_page = selected_page;
+                action
+            }
+        };
+
+        match action {
+            ModeAction::None => {}
+            ModeAction::PreviousPage => self.goto_prev_page(),
+            ModeAction::NextPage => self.goto_next_page(),
+            ModeAction::ShowThumbnails => self.mode = ReaderMode::ThumbnailGrid,
+            ModeAction::ShowImage => self.mode = ReaderMode::ImageView,
+            ModeAction::SelectPage(page) => {
+                self.goto_page(page);
+                self.mode = ReaderMode::ImageView;
+            }
+        }
+    }
+}

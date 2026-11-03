@@ -1,7 +1,8 @@
 // #![windows_subsystem = "windows"]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use comic_reader::prelude::*;
+use comic_reader::{CBZViewerApp, NAME, WIN_HEIGHT, WIN_WIDTH};
+use std::path::PathBuf;
 
 fn check_bin(bin: &str, msg: &str) -> bool {
     log::info!("Checking for '{}' in PATH...", bin);

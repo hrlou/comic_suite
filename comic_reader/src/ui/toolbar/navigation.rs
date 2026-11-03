@@ -1,4 +1,4 @@
-use crate::prelude::*;
+use crate::{modes::ReaderMode, prelude::*};
 
 pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
     let image_view = &mut app.image_view_mode;
@@ -40,10 +40,7 @@ pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
         .on_hover_text("Thumbnail mode")
         .clicked()
     {
-        app.mode = match app.mode {
-            ReaderMode::ImageView => ReaderMode::ThumbnailGrid,
-            ReaderMode::ThumbnailGrid => ReaderMode::ImageView,
-        };
+        app.mode = app.mode.toggle_thumbnail_grid();
     }
 
     let timer_btn = ui
