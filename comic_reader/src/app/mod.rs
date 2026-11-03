@@ -39,6 +39,7 @@ pub struct CBZViewerApp {
     pub(crate) page_goto_box: String,
     pub(crate) show_manifest_editor: bool,
     pub(crate) show_settings: bool,
+    pub(crate) show_about: bool,
     pub(crate) config: AppConfig,
     pub(crate) on_goto_page: bool,
     pub(crate) on_new_comic: bool,
@@ -75,6 +76,7 @@ impl Default for CBZViewerApp {
             page_goto_box: "1".to_string(),
             show_manifest_editor: false,
             show_settings: false,
+            show_about: false,
             config: AppConfig::default(),
             on_goto_page: false,
             on_new_comic: false,
@@ -108,6 +110,12 @@ impl CBZViewerApp {
                 }
             }
         }
+        cc.egui_ctx
+            .set_theme(app.config.appearance.theme_preference());
+        cc.egui_ctx.set_zoom_factor(app.config.ui_scale);
+        app.image_view_mode.double_page_mode = app.config.double_page_mode;
+        app.image_view_mode.right_to_left = app.config.right_to_left;
+        app.slideshow_interval_secs = app.config.slideshow_interval_secs;
         if let Some(path) = path {
             let _ = futures::executor::block_on(app.load_new_file(path));
         }
@@ -135,6 +143,7 @@ impl CBZViewerApp {
                     image_lru: self.image_lru.clone(),
                     loading_pages: self.loading_pages.clone(),
                     is_web_archive: self.is_web_archive,
+                    right_to_left: self.image_view_mode.right_to_left,
                 };
                 let (selected_page, action) =
                     self.thumbnail_mode

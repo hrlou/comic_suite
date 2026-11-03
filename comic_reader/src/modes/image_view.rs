@@ -75,11 +75,12 @@ impl ImageViewMode {
             );
         }
 
+        let right_to_left = self.right_to_left;
         ctx.input(|input| {
-            if input.key_pressed(egui::Key::ArrowRight) {
-                ModeAction::NextPage
-            } else if input.key_pressed(egui::Key::ArrowLeft) {
-                ModeAction::PreviousPage
+            let left = input.key_pressed(egui::Key::ArrowLeft);
+            let right = input.key_pressed(egui::Key::ArrowRight);
+            if let Some(action) = horizontal_page_action(left, right, right_to_left) {
+                action
             } else if input.key_pressed(egui::Key::Space) || input.key_pressed(egui::Key::Escape) {
                 ModeAction::ShowThumbnails
             } else {
@@ -198,5 +199,48 @@ impl ImageViewMode {
         });
 
         response_opt.expect("Central panel UI always provides a response")
+    }
+}
+
+fn horizontal_page_action(left: bool, right: bool, right_to_left: bool) -> Option<ModeAction> {
+    let (previous, next) = if right_to_left {
+        (right, left)
+    } else {
+        (left, right)
+    };
+
+    if next {
+        Some(ModeAction::NextPage)
+    } else if previous {
+        Some(ModeAction::PreviousPage)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::horizontal_page_action;
+    use crate::modes::ModeAction;
+
+    #[test]
+    fn horizontal_page_keys_follow_reading_direction() {
+        assert_eq!(
+            horizontal_page_action(true, false, false),
+            Some(ModeAction::PreviousPage)
+        );
+        assert_eq!(
+            horizontal_page_action(false, true, false),
+            Some(ModeAction::NextPage)
+        );
+        assert_eq!(
+            horizontal_page_action(true, false, true),
+            Some(ModeAction::NextPage)
+        );
+        assert_eq!(
+            horizontal_page_action(false, true, true),
+            Some(ModeAction::PreviousPage)
+        );
+        assert_eq!(horizontal_page_action(false, false, true), None);
     }
 }

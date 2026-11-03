@@ -1,62 +1,152 @@
-//! File, edit, and diagnostic menu actions.
+//! File, view, tools, and help menus.
 
-use crate::prelude::*;
+use crate::{modes::ReaderMode, prelude::*};
 
 pub fn ui_file(app: &mut CBZViewerApp, ui: &mut Ui) {
     ui.menu_button("File", |ui| {
-        ui.menu_button("Open", |ui| {
-            if ui.button("Comic").clicked() {
-                app.on_open_comic = true;
-                ui.close_menu();
-            }
-            if ui.button("Folder").clicked() {
-                app.on_open_folder = true;
-                ui.close_menu();
-            }
-        });
+        if ui.button("Open Comic...").clicked() {
+            app.on_open_comic = true;
+            ui.close_menu();
+        }
+        if ui.button("Open Image Folder...").clicked() {
+            app.on_open_folder = true;
+            ui.close_menu();
+        }
+        ui.separator();
         if ui.button("Create Comic...").clicked() {
             app.on_new_comic = true;
             ui.close_menu();
         }
+        ui.separator();
+        let has_comic = app.archive_path.is_some();
         if ui
-            .add(egui::Button::new("Save Image...").shortcut_text("Ctrl+S"))
+            .add_enabled(
+                has_comic,
+                egui::Button::new("Save Current Page...").shortcut_text("Ctrl+S"),
+            )
             .clicked()
         {
             app.on_save_image = true;
             ui.close_menu();
         }
-        if ui.button("Export...").clicked() {
+        if ui
+            .add_enabled(has_comic, egui::Button::new("Export Comic..."))
+            .clicked()
+        {
             app.on_save_comic = true;
             ui.close_menu();
         }
-        if ui.button("Reload...").clicked() {
+        if ui
+            .add_enabled(has_comic, egui::Button::new("Reload Comic"))
+            .clicked()
+        {
             if let Some(path) = app.archive_path.clone() {
                 app.new_page = Some(path);
-            } else if let Ok(mut logger) = app.ui_logger.lock() {
-                logger.warn("Failed to reload", None);
             }
             ui.close_menu();
         }
+        ui.separator();
+        if ui.button("Quit").clicked() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            ui.close_menu();
+        }
     });
 }
 
-pub fn ui_edit(app: &mut CBZViewerApp, ui: &mut Ui) {
-    ui.menu_button("Edit", |ui| {
-        if ui.button("Edit Manifest...").clicked() {
+pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
+    ui.menu_button("View", |ui| {
+        let has_comic = app.archive_path.is_some();
+        if ui
+            .add_enabled(
+                has_comic,
+                egui::Button::new("Image View").selected(app.mode == ReaderMode::ImageView),
+            )
+            .clicked()
+        {
+            app.mode = ReaderMode::ImageView;
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                has_comic,
+                egui::Button::new("Thumbnail Grid").selected(app.mode == ReaderMode::ThumbnailGrid),
+            )
+            .clicked()
+        {
+            app.mode = ReaderMode::ThumbnailGrid;
+            ui.close_menu();
+        }
+        ui.separator();
+        let mut double_page = app.image_view_mode.double_page_mode;
+        if ui
+            .add_enabled(
+                has_comic,
+                egui::Checkbox::new(&mut double_page, "Dual-page layout"),
+            )
+            .changed()
+        {
+            crate::ui::toolbar::set_double_page_mode(app, double_page);
+        }
+        let mut right_to_left = app.image_view_mode.right_to_left;
+        if ui
+            .add_enabled(
+                has_comic,
+                egui::Checkbox::new(&mut right_to_left, "Right-to-left reading"),
+            )
+            .changed()
+        {
+            crate::ui::toolbar::set_reading_direction(app, right_to_left);
+        }
+        ui.separator();
+        if ui
+            .add_enabled(
+                has_comic,
+                egui::Button::new(if app.slideshow_mode {
+                    "Stop Slideshow"
+                } else {
+                    "Start Slideshow"
+                }),
+            )
+            .clicked()
+        {
+            app.slideshow_mode = !app.slideshow_mode;
+            ui.close_menu();
+        }
+        if ui.button("Slideshow Interval...").clicked() {
+            app.show_slideshow_interval_popup = true;
+            ui.close_menu();
+        }
+    });
+}
+
+pub fn ui_tools(app: &mut CBZViewerApp, ui: &mut Ui) {
+    ui.menu_button("Tools", |ui| {
+        if ui
+            .add_enabled(
+                app.archive_path.is_some(),
+                egui::Button::new("Edit Comic Metadata..."),
+            )
+            .clicked()
+        {
             app.show_manifest_editor = true;
             ui.close_menu();
         }
-        if ui.button("Settings...").clicked() {
+        if ui.button("Preferences...").clicked() {
             app.show_settings = true;
+            ui.close_menu();
+        }
+        ui.separator();
+        if ui.button("Diagnostics...").clicked() {
+            app.show_debug_menu = true;
             ui.close_menu();
         }
     });
 }
 
-pub fn ui_debug(app: &mut CBZViewerApp, ui: &mut Ui) {
-    ui.menu_button("Debug", |ui| {
-        if ui.button("Show Debug Info...").clicked() {
-            app.show_debug_menu = true;
+pub fn ui_help(app: &mut CBZViewerApp, ui: &mut Ui) {
+    ui.menu_button("Help", |ui| {
+        if ui.button("About Comic Reader").clicked() {
+            app.show_about = true;
             ui.close_menu();
         }
     });

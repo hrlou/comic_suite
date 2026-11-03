@@ -76,27 +76,128 @@ impl CBZViewerApp {
     }
 
     pub(super) fn show_settings(&mut self, ctx: &Context) {
-        egui::Window::new("Settings")
-            .open(&mut self.show_settings)
+        let previous = self.config.clone();
+        let mut open = self.show_settings;
+        let mut close = false;
+        egui::Window::new("Preferences")
+            .open(&mut open)
+            .default_width(420.0)
+            .resizable(false)
             .show(ctx, |ui| {
-                ui.label("Web comic image cache");
-                let previous = self.config.web_cache_to_temp_files;
-                let response = ui.checkbox(
+                ui.heading("Appearance");
+                ui.horizontal(|ui| {
+                    ui.selectable_value(
+                        &mut self.config.appearance,
+                        crate::config::Appearance::System,
+                        "System",
+                    );
+                    ui.selectable_value(
+                        &mut self.config.appearance,
+                        crate::config::Appearance::Light,
+                        "Light",
+                    );
+                    ui.selectable_value(
+                        &mut self.config.appearance,
+                        crate::config::Appearance::Dark,
+                        "Dark",
+                    );
+                });
+                ui.add(
+                    egui::Slider::new(&mut self.config.ui_scale, 0.75..=1.5)
+                        .step_by(0.05)
+                        .text("Interface scale"),
+                );
+
+                ui.add_space(12.0);
+                ui.heading("Reading");
+                ui.checkbox(&mut self.config.double_page_mode, "Open in dual-page mode");
+                ui.checkbox(
+                    &mut self.config.right_to_left,
+                    "Read right to left by default",
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.config.slideshow_interval_secs, 1.0..=60.0)
+                        .step_by(1.0)
+                        .suffix(" sec")
+                        .text("Slideshow interval"),
+                );
+
+                ui.add_space(12.0);
+                ui.heading("Web comics");
+                let cache = ui.checkbox(
                     &mut self.config.web_cache_to_temp_files,
-                    "Store downloaded images in temporary files",
+                    "Store downloaded pages in temporary files",
                 );
-                response.on_hover_text(
-                    "Keeps downloaded web comic pages off the image cache in RAM. Applies to web comics opened after changing this setting.",
+                cache.on_hover_text(
+                    "Uses less memory for remote comics. Applies to comics opened after changing this setting.",
                 );
-                ui.label("Downloaded pages stay cached until their comic is closed.");
-                if self.config.web_cache_to_temp_files != previous {
-                    if let Err(error) = self.config.save() {
-                        self.config.web_cache_to_temp_files = previous;
-                        if let Ok(mut logger) = self.ui_logger.lock() {
-                            logger.error(format!("Failed to save settings: {error}"), None);
-                        }
+                ui.label("Cached pages are removed when the comic is closed.");
+
+                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Restore Defaults").clicked() {
+                        self.config = AppConfig::default();
                     }
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            if ui.button("Done").clicked() {
+                                close = true;
+                            }
+                        },
+                    );
+                });
+            });
+        self.show_settings = open && !close;
+
+        let mut visual_settings_changed = false;
+        if self.config != previous {
+            if let Err(error) = self.config.save() {
+                self.config = previous;
+                if let Ok(mut logger) = self.ui_logger.lock() {
+                    logger.error(format!("Failed to save settings: {error}"), None);
+                }
+            } else {
+                visual_settings_changed = true;
+            }
+        }
+
+        if self.image_view_mode.double_page_mode != self.config.double_page_mode {
+            if self.config.double_page_mode && self.current_page > 0 && self.current_page % 2 != 0 {
+                self.current_page -= 1;
+            } else if !self.config.double_page_mode {
+                self.current_page = self.current_page.min(self.total_pages.saturating_sub(1));
+            }
+            self.image_view_mode.double_page_mode = self.config.double_page_mode;
+            self.image_view_mode.has_initialised_zoom = false;
+            self.image_view_mode.texture_cache.clear();
+        }
+        self.image_view_mode.right_to_left = self.config.right_to_left;
+        self.slideshow_interval_secs = self.config.slideshow_interval_secs;
+        if visual_settings_changed {
+            ctx.set_theme(self.config.appearance.theme_preference());
+            ctx.set_zoom_factor(self.config.ui_scale);
+        }
+    }
+
+    pub(super) fn show_about(&mut self, ctx: &Context) {
+        let mut open = self.show_about;
+        let mut close = false;
+        egui::Window::new("About Comic Reader")
+            .open(&mut open)
+            .resizable(false)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                ui.heading("Comic Reader");
+                ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+                ui.add_space(8.0);
+                ui.label("A focused reader for comic archives, folders, and web comics.");
+                ui.label("Supports CBZ/ZIP and folder libraries, with optional RAR and 7z tools.");
+                ui.add_space(12.0);
+                if ui.button("Close").clicked() {
+                    close = true;
                 }
             });
+        self.show_about = open && !close;
     }
 }

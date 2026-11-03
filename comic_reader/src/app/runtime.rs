@@ -48,6 +48,7 @@ impl eframe::App for CBZViewerApp {
         }
         self.display_debug_menu(ctx);
         self.show_settings(ctx);
+        self.show_about(ctx);
         self.on_changes(ctx);
         self.show_comic_export_progress(ctx);
         self.display_top_bar(ctx);
@@ -68,7 +69,17 @@ impl eframe::App for CBZViewerApp {
                         .add(egui::DragValue::new(&mut interval).range(1.0..=60.0))
                         .changed()
                     {
-                        self.slideshow_interval_secs = interval;
+                        let previous = self.config.slideshow_interval_secs;
+                        self.config.slideshow_interval_secs = interval;
+                        match self.config.save() {
+                            Ok(()) => self.slideshow_interval_secs = interval,
+                            Err(error) => {
+                                self.config.slideshow_interval_secs = previous;
+                                if let Ok(mut logger) = self.ui_logger.lock() {
+                                    logger.error(format!("Failed to save settings: {error}"), None);
+                                }
+                            }
+                        }
                     }
                     if ui.button("OK").clicked() {
                         self.show_slideshow_interval_popup = false;

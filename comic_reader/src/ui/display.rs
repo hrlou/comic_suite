@@ -78,8 +78,9 @@ impl CBZViewerApp {
             ui.horizontal(|ui| {
                 egui::menu::bar(ui, |ui| {
                     toolbar::ui_file(self, ui);
-                    toolbar::ui_edit(self, ui);
-                    toolbar::ui_debug(self, ui);
+                    toolbar::ui_view(self, ui);
+                    toolbar::ui_tools(self, ui);
+                    toolbar::ui_help(self, ui);
                 });
                 ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
                     toolbar::ui_navigation(self, ui);

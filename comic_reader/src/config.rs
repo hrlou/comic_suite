@@ -2,18 +2,56 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+/// Appearance preference for the application window.
+pub enum Appearance {
+    /// Follow the operating system's light/dark setting.
+    #[default]
+    System,
+    /// Use a light color scheme.
+    Light,
+    /// Use a dark color scheme.
+    Dark,
+}
+
+impl Appearance {
+    pub fn theme_preference(self) -> egui::ThemePreference {
+        match self {
+            Self::System => egui::ThemePreference::System,
+            Self::Light => egui::ThemePreference::Light,
+            Self::Dark => egui::ThemePreference::Dark,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 /// Persisted reader settings.
 pub struct AppConfig {
     /// Store downloaded web-archive images as temporary files instead of memory.
     pub web_cache_to_temp_files: bool,
+    /// Application appearance; system follows the operating system.
+    pub appearance: Appearance,
+    /// UI scale factor applied to the entire interface.
+    pub ui_scale: f32,
+    /// Open comics in dual-page mode by default.
+    pub double_page_mode: bool,
+    /// Open comics in right-to-left reading order by default.
+    pub right_to_left: bool,
+    /// Default slideshow delay in seconds.
+    pub slideshow_interval_secs: f32,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
             web_cache_to_temp_files: true,
+            appearance: Appearance::System,
+            ui_scale: 1.0,
+            double_page_mode: DEFAULT_DUAL_PAGE_MODE,
+            right_to_left: DEFAULT_RIGHT_TO_LEFT,
+            slideshow_interval_secs: 5.0,
         }
     }
 }
@@ -26,8 +64,21 @@ impl AppConfig {
     pub fn load() -> Result<Self, String> {
         let path = Self::path()?;
         match std::fs::read_to_string(&path) {
-            Ok(contents) => toml::from_str(&contents)
-                .map_err(|error| format!("Failed to parse {}: {error}", path.display())),
+            Ok(contents) => {
+                let mut config: Self = toml::from_str(&contents)
+                    .map_err(|error| format!("Failed to parse {}: {error}", path.display()))?;
+                config.ui_scale = if config.ui_scale.is_finite() {
+                    config.ui_scale.clamp(0.75, 1.5)
+                } else {
+                    Self::default().ui_scale
+                };
+                config.slideshow_interval_secs = if config.slideshow_interval_secs.is_finite() {
+                    config.slideshow_interval_secs.clamp(1.0, 60.0)
+                } else {
+                    Self::default().slideshow_interval_secs
+                };
+                Ok(config)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(format!("Failed to read {}: {error}", path.display())),
         }
@@ -77,3 +128,33 @@ pub const READ_AHEAD: usize = 16;
 pub const READ_AHEAD_WEB: usize = 4;
 /// Default duration, in seconds, for transient UI log messages.
 pub const LOG_TIMEOUT: usize = 2;
+
+#[cfg(test)]
+mod tests {
+    use super::{AppConfig, Appearance};
+
+    #[test]
+    fn older_settings_load_with_defaults_for_new_options() {
+        let config: AppConfig =
+            toml::from_str("web_cache_to_temp_files = false").expect("valid legacy settings");
+
+        assert!(!config.web_cache_to_temp_files);
+        assert_eq!(config.appearance, Appearance::System);
+        assert_eq!(config.ui_scale, 1.0);
+        assert!(!config.double_page_mode);
+        assert!(!config.right_to_left);
+        assert_eq!(config.slideshow_interval_secs, 5.0);
+    }
+
+    #[test]
+    fn appearance_round_trips_as_a_readable_setting() {
+        let config = AppConfig {
+            appearance: Appearance::Dark,
+            ..AppConfig::default()
+        };
+        let serialized = toml::to_string(&config).expect("settings serialize");
+        let restored: AppConfig = toml::from_str(&serialized).expect("settings deserialize");
+
+        assert_eq!(restored.appearance, Appearance::Dark);
+    }
+}

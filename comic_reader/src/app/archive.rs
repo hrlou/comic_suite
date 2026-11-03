@@ -53,6 +53,10 @@ impl CBZViewerApp {
         new_self.ui_logger = Arc::clone(&self.ui_logger);
         new_self.config = self.config.clone();
         new_self.show_settings = self.show_settings;
+        new_self.show_about = self.show_about;
+        new_self.image_view_mode.double_page_mode = self.config.double_page_mode;
+        new_self.image_view_mode.right_to_left = self.config.right_to_left;
+        new_self.slideshow_interval_secs = self.config.slideshow_interval_secs;
 
         let archive =
             ImageArchive::process_with_web_cache(&path, self.config.web_cache_to_temp_files)

@@ -15,6 +15,7 @@ pub(crate) struct ThumbnailSource {
     pub(crate) image_lru: SharedImageCache,
     pub(crate) loading_pages: Arc<Mutex<HashSet<usize>>>,
     pub(crate) is_web_archive: bool,
+    pub(crate) right_to_left: bool,
 }
 
 /// Caches and concurrency limits owned by the thumbnail grid.
@@ -69,8 +70,13 @@ impl ThumbnailMode {
         egui::CentralPanel::default().show(ctx, |ui| {
             let (zoom, zoom_changed) = update_grid_zoom(ctx);
             let layout = GridLayout::new(ui.available_width(), zoom);
-            let (should_scroll_to_selection, input_action) =
-                handle_thumbnail_grid_input(ctx, &mut current_page, total_pages, layout.columns);
+            let (should_scroll_to_selection, input_action) = handle_thumbnail_grid_input(
+                ctx,
+                &mut current_page,
+                total_pages,
+                layout.columns,
+                source.right_to_left,
+            );
             if input_action != ModeAction::None {
                 action = input_action;
             }
@@ -114,8 +120,10 @@ impl ThumbnailMode {
                             ui.add_space(GRID_EDGE_MARGIN);
                             let row_start = row * layout.columns;
                             let row_end = (row_start + layout.columns).min(total_pages);
+                            let row_pages =
+                                row_page_order(row_start, row_end, source.right_to_left);
 
-                            for page_idx in row_start..row_end {
+                            for page_idx in row_pages {
                                 let rect = ui.allocate_space(egui::vec2(
                                     layout.thumbnail_size as f32,
                                     layout.thumbnail_size as f32,
@@ -167,11 +175,20 @@ impl ThumbnailMode {
     }
 }
 
+fn row_page_order(row_start: usize, row_end: usize, right_to_left: bool) -> Vec<usize> {
+    if right_to_left {
+        (row_start..row_end).rev().collect()
+    } else {
+        (row_start..row_end).collect()
+    }
+}
+
 fn handle_thumbnail_grid_input(
     ctx: &egui::Context,
     current_page: &mut usize,
     total_pages: usize,
     columns: usize,
+    right_to_left: bool,
 ) -> (bool, ModeAction) {
     let (left, right, up, down, enter, space) = ctx.input(|input| {
         (
@@ -192,10 +209,16 @@ fn handle_thumbnail_grid_input(
     }
 
     let previous_page = *current_page;
-    if left || up {
+    let (previous_key, next_key) = if right_to_left {
+        (right, left)
+    } else {
+        (left, right)
+    };
+
+    if previous_key || up {
         let step = if up { columns } else { 1 };
         *current_page = current_page.saturating_sub(step);
-    } else if right || down {
+    } else if next_key || down {
         let step = if down { columns } else { 1 };
         *current_page = current_page
             .saturating_add(step)
@@ -203,6 +226,40 @@ fn handle_thumbnail_grid_input(
     }
 
     (*current_page != previous_page, ModeAction::None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{handle_thumbnail_grid_input, row_page_order};
+    use crate::modes::ModeAction;
+
+    #[test]
+    fn right_to_left_thumbnail_rows_render_in_reverse_page_order() {
+        assert_eq!(row_page_order(0, 5, true), vec![4, 3, 2, 1, 0]);
+        assert_eq!(row_page_order(5, 10, true), vec![9, 8, 7, 6, 5]);
+        assert_eq!(row_page_order(0, 5, false), vec![0, 1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn left_arrow_advances_page_in_right_to_left_thumbnail_grid() {
+        let context = egui::Context::default();
+        let mut current_page = 0;
+        let mut input = egui::RawInput::default();
+        input.events.push(egui::Event::Key {
+            key: egui::Key::ArrowLeft,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        context.begin_pass(input);
+
+        let (_, action) = handle_thumbnail_grid_input(&context, &mut current_page, 10, 5, true);
+
+        assert_eq!(current_page, 1);
+        assert_eq!(action, ModeAction::None);
+        let _ = context.end_pass();
+    }
 }
 
 impl ThumbnailMode {
