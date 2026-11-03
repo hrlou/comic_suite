@@ -1,3 +1,5 @@
+//! 7z backend that extracts entries to a managed temporary directory.
+
 use crate::error::*;
 use crate::is_supported_format;
 use crate::prelude::*;
@@ -14,6 +16,7 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
+/// Reads supported images extracted by the external `7z` command.
 pub struct SevenZipImageArchive {
     #[allow(dead_code)]
     path: PathBuf,
@@ -22,6 +25,10 @@ pub struct SevenZipImageArchive {
 }
 
 impl SevenZipImageArchive {
+    /// Extract an archive to a temporary directory and index its images.
+    ///
+    /// Requires `7z` on `PATH`; extracted files are removed when this backend
+    /// is dropped.
     pub fn new(path: &Path) -> Result<Self, ArchiveError> {
         let temp_dir = tempfile::tempdir().map_err(|_| ArchiveError::NoImages)?;
         log::info!("Extracting all files from archive: {:?}", path);

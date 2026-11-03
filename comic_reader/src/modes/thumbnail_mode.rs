@@ -1,3 +1,5 @@
+//! Virtualized thumbnail grid, selection, and asynchronous preview loading.
+
 use crate::{modes::ModeAction, prelude::*};
 mod layout;
 mod loading;
@@ -6,6 +8,7 @@ mod texture_cache;
 use layout::{GRID_BORDER, GridLayout, fit_thumbnail_rect};
 use texture_cache::{GridTextureCache, get_thumbnail_texture, grid_texture_cache};
 
+/// Archive data needed by the grid without giving it ownership of app state.
 pub(crate) struct ThumbnailSource {
     pub(crate) archive: Option<Arc<Mutex<ImageArchive>>>,
     pub(crate) filenames: Option<Arc<Vec<String>>>,
@@ -14,6 +17,7 @@ pub(crate) struct ThumbnailSource {
     pub(crate) is_web_archive: bool,
 }
 
+/// Caches and concurrency limits owned by the thumbnail grid.
 pub(crate) struct ThumbnailMode {
     pub(crate) thumbnail_cache: Arc<Mutex<std::collections::HashMap<usize, image::DynamicImage>>>,
     pub(crate) thumb_semaphore: Arc<tokio::sync::Semaphore>,

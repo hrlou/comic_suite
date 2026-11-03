@@ -1,3 +1,5 @@
+//! Current-page navigation and mode switching controls.
+
 use crate::{modes::ReaderMode, prelude::*};
 
 pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {

@@ -1,3 +1,5 @@
+//! Remote-page backend wrapper with in-memory or temporary-file caching.
+
 use crate::prelude::*;
 use directories::ProjectDirs;
 use std::{
@@ -23,8 +25,11 @@ fn image_referer(url: &str) -> Option<String> {
     Some(format!("{}/", parsed.origin().ascii_serialization()))
 }
 
+/// Adds URL-backed pages, caching, and network statistics to another backend.
 pub struct WebImageArchive<T> {
+    /// Local archive backend used for manifest access and page ordering.
     pub inner: T,
+    /// Manifest that supplies external page URLs.
     pub manifest: Manifest,
     #[cfg(feature = "async")]
     client: reqwest::Client,
@@ -54,10 +59,12 @@ impl Drop for ActiveRequestGuard {
 }
 
 impl<T> WebImageArchive<T> {
+    /// Wrap a backend using the default temporary-file cache.
     pub fn new(inner: T, manifest: Manifest) -> Result<Self, ArchiveError> {
         Self::new_with_temp_files(inner, manifest, true)
     }
 
+    /// Wrap a backend and choose whether cached images use temporary files.
     pub fn new_with_temp_files(
         inner: T,
         manifest: Manifest,

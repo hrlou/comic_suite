@@ -1,3 +1,8 @@
+//! Command-line thumbnail generator.
+//!
+//! Usage: `comic_thumbgen <comic> <output.jpg> [image_name]`. If the image
+//! name is omitted, the first page in the archive is used.
+
 use comic_archive::ImageArchive;
 use std::env;
 use std::fs::File;

@@ -1,3 +1,5 @@
+//! ZIP/CBZ backend and creation helpers.
+
 use crate::error::ArchiveError;
 use crate::is_supported_format;
 use crate::prelude::*;
@@ -8,17 +10,20 @@ use std::path::{Path, PathBuf};
 
 use zip::read::ZipArchive;
 
+/// Reads images and a manifest from a ZIP-compatible comic archive.
 pub struct ZipImageArchive {
     path: PathBuf,
 }
 
 impl ZipImageArchive {
+    /// Construct a backend for an existing archive path.
     pub fn new(path: &Path) -> Result<Self, ArchiveError> {
         Ok(Self {
             path: path.to_path_buf(),
         })
     }
 
+    /// Create an empty web-comic CBZ containing a default manifest.
     pub fn create_from_path(path: &Path) -> Result<(), ArchiveError> {
         use std::io::Write;
         use zip::{ZipWriter, write::FileOptions};

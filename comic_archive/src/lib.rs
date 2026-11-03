@@ -1,4 +1,13 @@
-//! Unified image archive interface for CBZ, folders, RAR, and web archives.
+//! Archive backends and manifest handling shared by the reader and utilities.
+//!
+//! [`ImageArchive`] normalizes directory and archive access behind
+//! [`ImageArchiveTrait`]. ZIP/CBZ and folder support are built in; RAR and 7z
+//! require their matching Cargo features. Web archives use a manifest's
+//! external page URLs and can be wrapped with [`WebImageArchive`] for caching
+//! and network statistics.
+//!
+//! Enable the `async` feature for asynchronous backend operations. Without it,
+//! the same archive API is synchronous.
 
 pub mod error;
 pub mod model;
@@ -29,6 +38,7 @@ use std::path::{Path, PathBuf};
 use crate::prelude::*;
 
 #[macro_export]
+/// Test a filename suffix against the image formats accepted by the backends.
 macro_rules! is_supported_format {
     ($name:expr) => {
         $name.ends_with(".jpg")
@@ -40,7 +50,11 @@ macro_rules! is_supported_format {
     };
 }
 
-/// Macro to simplify archive backend instantiation and manifest extraction.
+/// Construct a backend, parse its manifest, and wrap web archives when needed.
+///
+/// The macro expects an archive type implementing [`ImageArchiveTrait`], a
+/// filesystem path expression, and optionally whether remote pages are cached
+/// to temporary files.
 #[macro_export]
 macro_rules! archive_case {
     ($archive_ty:ty, $path:expr) => {
@@ -88,51 +102,83 @@ macro_rules! archive_case {
 // =======================
 #[cfg(feature = "async")]
 #[async_trait::async_trait]
+/// Operations required of a comic archive backend.
+///
+/// The `async` feature makes image and manifest reads asynchronous; listing
+/// images and the explicitly synchronous read hook remain synchronous.
 pub trait ImageArchiveTrait: Send + Sync {
+    /// Return supported image paths in reading order.
     fn list_images(&self) -> Vec<String>;
+    /// Bytes downloaded over the network so far, or zero for local backends.
     fn network_bytes_downloaded(&self) -> u64 {
         0
     }
+    /// Current web-cache counters when this backend tracks them.
     fn web_cache_stats(&self) -> Result<Option<WebCacheStats>, ArchiveError> {
         Ok(None)
     }
+    /// A live monitor for cache counters, when available.
     fn web_cache_monitor(&self) -> Option<WebCacheMonitor> {
         None
     }
+    /// Read one image using a blocking backend operation.
     fn read_image_by_name_sync(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError>;
+    /// Read an image by its path as returned by [`Self::list_images`].
     async fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError>;
+    /// Read the manifest's TOML source.
     async fn read_manifest_string(&self) -> Result<String, ArchiveError>;
+    /// Parse and return the manifest.
     async fn read_manifest(&self) -> Result<Manifest, ArchiveError>;
+    /// Serialize and store the manifest.
     async fn write_manifest(&mut self, manifest: &Manifest) -> Result<(), ArchiveError>;
 }
 
 #[cfg(not(feature = "async"))]
+/// Operations required of a comic archive backend.
+///
+/// The `async` feature switches image and manifest reads to asynchronous
+/// methods; the synchronous build exposes the same operations directly.
 pub trait ImageArchiveTrait: Send + Sync {
+    /// Return supported image paths in reading order.
     fn list_images(&self) -> Vec<String>;
+    /// Bytes downloaded over the network so far, or zero for local backends.
     fn network_bytes_downloaded(&self) -> u64 {
         0
     }
+    /// Current web-cache counters when this backend tracks them.
     fn web_cache_stats(&self) -> Result<Option<WebCacheStats>, ArchiveError> {
         Ok(None)
     }
+    /// A live monitor for cache counters, when available.
     fn web_cache_monitor(&self) -> Option<WebCacheMonitor> {
         None
     }
+    /// Read an image by its path as returned by [`Self::list_images`].
     fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError>;
+    /// Read the manifest's TOML source.
     fn read_manifest_string(&self) -> Result<String, ArchiveError>;
+    /// Parse and return the manifest.
     fn read_manifest(&self) -> Result<Manifest, ArchiveError>;
+    /// Serialize and store the manifest.
     fn write_manifest(&mut self, manifest: &Manifest) -> Result<(), ArchiveError>;
 }
 
+/// Snapshot of bytes, requests, and images currently held by a web cache.
 #[derive(Debug, Clone)]
 pub struct WebCacheStats {
+    /// Total bytes fetched from remote image URLs.
     pub network_bytes_downloaded: u64,
+    /// Remote image requests currently in progress.
     pub active_requests: u64,
+    /// Number of images retained in the cache.
     pub cached_images: usize,
+    /// Approximate total size of cached image bytes.
     pub cached_bytes: u64,
+    /// Temporary directory used for file-backed cache entries, if enabled.
     pub cache_directory: Option<PathBuf>,
 }
 
+/// Shared counters that can be sampled while a web archive is being read.
 #[derive(Clone)]
 pub struct WebCacheMonitor {
     pub(crate) network_bytes_downloaded: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -143,6 +189,7 @@ pub struct WebCacheMonitor {
 }
 
 impl WebCacheMonitor {
+    /// Read the current counters into a detached snapshot.
     pub fn snapshot(&self) -> WebCacheStats {
         use std::sync::atomic::Ordering;
 
@@ -156,21 +203,25 @@ impl WebCacheMonitor {
     }
 }
 
-/// Main archive wrapper.
+/// Open archive, its parsed manifest, and the backend that serves its pages.
 pub struct ImageArchive {
+    /// Original path passed to [`ImageArchive::process`].
     pub path: PathBuf,
+    /// Parsed comic metadata and optional external page list.
     pub manifest: Manifest,
+    /// Concrete archive implementation behind the common interface.
     pub backend: Box<dyn ImageArchiveTrait>,
 }
 
 impl ImageArchive {
-    /// Open and process an archive at the given path.
+    /// Open a directory or supported archive and load its manifest.
     #[cfg(feature = "async")]
     pub async fn process(path: &Path) -> Result<Self, ArchiveError> {
         Self::process_with_web_cache(path, true).await
     }
 
     #[cfg(feature = "async")]
+    /// Open an archive, optionally keeping downloaded web images in temp files.
     pub async fn process_with_web_cache(
         path: &Path,
         use_temp_files: bool,
@@ -196,6 +247,7 @@ impl ImageArchive {
     }
 
     #[cfg(not(feature = "async"))]
+    /// Open a directory or supported archive using the synchronous API.
     pub fn process(path: &Path) -> Result<Self, ArchiveError> {
         let ext = path
             .extension()
@@ -287,6 +339,7 @@ impl ImageArchive {
 
     /// Generate a JPEG thumbnail for the given image in the archive.
     #[cfg(feature = "async")]
+    /// Generate a 200-by-200-bounded JPEG preview at quality 80.
     pub async fn generate_thumbnail(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
         let image_data = self.read_image_by_name(filename).await?;
         let img = image::load_from_memory(&image_data).map_err(|e| {
@@ -306,6 +359,7 @@ impl ImageArchive {
     }
 
     #[cfg(not(feature = "async"))]
+    /// Generate a 200-by-200-bounded JPEG preview at quality 80.
     pub fn generate_thumbnail(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
         let image_data = self.read_image_by_name(filename)?;
         let img = image::load_from_memory(&image_data).map_err(|e| {
@@ -324,21 +378,25 @@ impl ImageArchive {
         Ok(buffer)
     }
 
+    /// List image paths in archive reading order.
     pub fn list_images(&self) -> Vec<String> {
         self.backend.list_images()
     }
 
     #[cfg(feature = "async")]
+    /// Read an image by its archive-relative path.
     pub async fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
         self.backend.read_image_by_name(filename).await
     }
 
     #[cfg(not(feature = "async"))]
+    /// Read an image by its archive-relative path.
     pub fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
         self.backend.read_image_by_name(filename)
     }
 
     #[cfg(feature = "async")]
+    /// Read the image at a zero-based position in [`Self::list_images`].
     pub async fn read_image_by_index(&mut self, index: usize) -> Result<Vec<u8>, ArchiveError> {
         let filenames = self.list_images();
         if index < filenames.len() {
@@ -349,6 +407,7 @@ impl ImageArchive {
     }
 
     #[cfg(not(feature = "async"))]
+    /// Read the image at a zero-based position in [`Self::list_images`].
     pub fn read_image_by_index(&mut self, index: usize) -> Result<Vec<u8>, ArchiveError> {
         let filenames = self.list_images();
         if index < filenames.len() {
@@ -358,44 +417,53 @@ impl ImageArchive {
         }
     }
 
+    /// Access the backend for operations not provided by this wrapper.
     pub fn as_trait_mut(&mut self) -> &mut dyn ImageArchiveTrait {
         self.backend.as_mut()
     }
 
+    /// Mutably access the parsed manifest.
     pub fn manifest_mut(&mut self) -> &mut Manifest {
         &mut self.manifest
     }
 
     #[cfg(feature = "async")]
+    /// Read the raw TOML manifest text.
     pub async fn read_manifest_string(&self) -> Result<String, ArchiveError> {
         self.backend.read_manifest_string().await
     }
 
     #[cfg(not(feature = "async"))]
+    /// Read the raw TOML manifest text.
     pub fn read_manifest_string(&self) -> Result<String, ArchiveError> {
         self.backend.read_manifest_string()
     }
 
     #[cfg(feature = "async")]
+    /// Read and parse the current manifest from the backend.
     pub async fn read_manifest(&self) -> Result<Manifest, ArchiveError> {
         self.backend.read_manifest().await
     }
 
     #[cfg(not(feature = "async"))]
+    /// Read and parse the current manifest from the backend.
     pub fn read_manifest(&self) -> Result<Manifest, ArchiveError> {
         self.backend.read_manifest()
     }
 
     #[cfg(feature = "async")]
+    /// Serialize and write a manifest through the backend.
     pub async fn write_manifest(&mut self, manifest: &Manifest) -> Result<(), ArchiveError> {
         self.backend.write_manifest(manifest).await
     }
 
     #[cfg(not(feature = "async"))]
+    /// Serialize and write a manifest through the backend.
     pub fn write_manifest(&mut self, manifest: &Manifest) -> Result<(), ArchiveError> {
         self.backend.write_manifest(manifest)
     }
 
+    /// Return the original filesystem path.
     pub fn path(&self) -> &Path {
         self.path.as_path()
     }

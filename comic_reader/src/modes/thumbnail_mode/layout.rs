@@ -1,3 +1,5 @@
+//! Column sizing and aspect-ratio-preserving thumbnail placement.
+
 pub(super) const GRID_BORDER: f32 = 8.0;
 const GRID_EDGE_MARGIN: f32 = 24.0;
 const MIN_THUMBNAIL_SIZE: f32 = 140.0;

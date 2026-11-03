@@ -1,3 +1,5 @@
+//! Page selection, stepping, and zoom controls.
+
 use crate::{modes::ReaderMode, prelude::*};
 
 pub fn ui_goto_page(app: &mut CBZViewerApp, ui: &mut Ui) {

@@ -1,3 +1,5 @@
+//! On-demand diagnostics for caches, memory, and web archive activity.
+
 use crate::prelude::*;
 use egui::{Color32, RichText};
 

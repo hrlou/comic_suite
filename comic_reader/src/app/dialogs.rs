@@ -1,3 +1,5 @@
+//! Handles file selection and settings dialogs.
+
 use super::CBZViewerApp;
 use super::export::format_bytes;
 use crate::prelude::*;

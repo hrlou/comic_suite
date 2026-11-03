@@ -1,3 +1,6 @@
+//! Native desktop entry point: initializes logging, checks optional tools,
+//! and starts the eframe window.
+
 // #![windows_subsystem = "windows"]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 

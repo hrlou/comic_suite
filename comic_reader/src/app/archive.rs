@@ -1,3 +1,5 @@
+//! Opens archives, navigates pages, and schedules page loading.
+
 use super::CBZViewerApp;
 use crate::prelude::*;
 

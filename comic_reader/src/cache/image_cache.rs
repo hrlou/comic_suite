@@ -1,4 +1,4 @@
-//! LRU cache for decoded images and async image loading.
+//! Decoded page representations, the LRU image cache, and asynchronous loading.
 
 use crate::prelude::*;
 use std::io::Cursor;
@@ -9,12 +9,15 @@ use webp_animation::Decoder as WebpAnimDecoder;
 /// Represents a decoded page image (static or animated).
 #[derive(Clone)]
 pub enum PageImage {
+    /// A single decoded image.
     Static(DynamicImage),
+    /// Frames and delays for an animated GIF.
     AnimatedGif {
         frames: Vec<egui::TextureHandle>,
         delays: Vec<u16>,
         start_time: Instant,
     },
+    /// Frames and delays for an animated WebP (enabled by `webp_animation`).
     #[cfg(feature = "webp_animation")]
     AnimatedWebP {
         frames: Vec<egui::TextureHandle>,
@@ -50,8 +53,11 @@ impl PageImage {
 /// A loaded page, ready for display.
 #[derive(Clone)]
 pub struct LoadedPage {
+    /// Decoded source image or animation.
     pub image: PageImage,
+    /// Zero-based position in the archive's page list.
     pub index: usize,
+    /// Archive-relative path used to load this page.
     pub filename: String,
 }
 

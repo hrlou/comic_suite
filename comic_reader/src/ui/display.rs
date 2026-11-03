@@ -1,3 +1,5 @@
+//! Main reader panels, status bars, and auxiliary windows.
+
 use crate::prelude::*;
 use crate::ui::toolbar;
 

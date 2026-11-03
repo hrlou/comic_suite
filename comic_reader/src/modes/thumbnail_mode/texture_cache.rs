@@ -1,3 +1,5 @@
+//! egui texture handles and loading guards used by the virtualized grid.
+
 use crate::prelude::*;
 
 const GRID_LOADING_ID: &str = "thumbnail_grid_loading";

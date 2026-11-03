@@ -1,10 +1,12 @@
-//! Application-wide configuration constants.
+//! Persisted settings and defaults used across the reader UI.
 
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
+/// Persisted reader settings.
 pub struct AppConfig {
+    /// Store downloaded web-archive images as temporary files instead of memory.
     pub web_cache_to_temp_files: bool,
 }
 
@@ -17,6 +19,10 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Load settings from the platform configuration directory.
+    ///
+    /// A missing file uses defaults; invalid contents or other I/O failures
+    /// are returned as an error.
     pub fn load() -> Result<Self, String> {
         let path = Self::path()?;
         match std::fs::read_to_string(&path) {
@@ -27,6 +33,7 @@ impl AppConfig {
         }
     }
 
+    /// Create the configuration directory and write the current settings.
     pub fn save(&self) -> Result<(), String> {
         let path = Self::path()?;
         let parent = path
@@ -66,5 +73,7 @@ pub const DEFAULT_RIGHT_TO_LEFT: bool = false;
 // pub const READING_DIRECTION_AFFECTS_ARROWS: bool = true;
 /// How many pages ahead to pre-cache.
 pub const READ_AHEAD: usize = 16;
+/// Pages to pre-cache for remote archives.
 pub const READ_AHEAD_WEB: usize = 4;
+/// Default duration, in seconds, for transient UI log messages.
 pub const LOG_TIMEOUT: usize = 2;

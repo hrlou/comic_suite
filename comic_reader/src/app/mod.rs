@@ -1,4 +1,8 @@
-//! Main application state and logic.
+//! Application orchestration: owns reader state, draws the shared UI, and
+//! applies actions returned by the reader modes.
+//!
+//! Archive operations, dialogs, export, and frame/runtime behavior are split
+//! into sibling modules so mode rendering does not own application workflows.
 
 mod actions;
 mod archive;

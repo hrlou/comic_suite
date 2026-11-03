@@ -1,4 +1,4 @@
-//! Texture cache for egui.
+//! Per-reader-mode egui texture handles, separate from decoded image data.
 
 use crate::prelude::*;
 use std::collections::HashMap;

@@ -1,3 +1,5 @@
+//! Eframe update loop and time-based reader behavior.
+
 use super::CBZViewerApp;
 use crate::prelude::*;
 

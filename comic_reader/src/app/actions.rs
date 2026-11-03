@@ -1,3 +1,5 @@
+//! Dispatches user actions from the UI to reader and archive operations.
+
 use super::export::export_comic_as_cbz;
 use super::{CBZViewerApp, ComicExportProgress};
 use crate::prelude::*;

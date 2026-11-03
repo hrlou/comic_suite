@@ -1,5 +1,8 @@
+//! Single- and double-page presentation, zoom/pan state, and image-area input.
+
 use crate::{cache::SharedImageCache, modes::ModeAction, prelude::*};
 
+/// State local to the image-reading mode.
 pub(crate) struct ImageViewMode {
     pub(crate) texture_cache: TextureCache,
     pub(crate) zoom: f32,

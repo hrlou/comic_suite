@@ -1,3 +1,5 @@
+//! UI for viewing and editing the archive's TOML manifest.
+
 use crate::prelude::*;
 
 macro_rules! editable_list {

@@ -1,3 +1,5 @@
+//! Backend for comics stored as image files in a directory.
+
 #[cfg(not(feature = "async"))]
 use std::fs;
 use std::io::Read;
@@ -7,11 +9,13 @@ use crate::error::ArchiveError;
 use crate::model::Manifest;
 use crate::{ImageArchiveTrait, is_supported_format};
 
+/// Reads supported image files and `manifest.toml` from a folder.
 pub struct FolderImageArchive {
     pub path: PathBuf,
 }
 
 impl FolderImageArchive {
+    /// Construct a backend after verifying that `path` is a directory.
     pub fn new(path: &Path) -> Result<Self, ArchiveError> {
         if !path.is_dir() {
             return Err(ArchiveError::UnsupportedArchive);

@@ -1,3 +1,5 @@
+//! RAR/CBR backend using the external `unrar` and `rar` command-line tools.
+
 use crate::is_supported_format;
 use crate::prelude::*;
 use std::fs;
@@ -19,6 +21,10 @@ pub struct RarImageArchive {
 }
 
 impl RarImageArchive {
+    /// Inspect a RAR archive and collect supported image entries.
+    ///
+    /// Requires `unrar` on `PATH`; extracting images also uses the external
+    /// RAR utilities.
     pub fn new(path: &Path) -> Result<Self, ArchiveError> {
         let mut cmd = Command::new("unrar");
         cmd.arg("l").arg("-c-").arg(path);

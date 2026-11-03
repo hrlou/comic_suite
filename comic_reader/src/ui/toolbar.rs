@@ -1,3 +1,5 @@
+//! Top-level toolbar composed from file, navigation, and page-control menus.
+
 mod feedback;
 mod menus;
 mod navigation;

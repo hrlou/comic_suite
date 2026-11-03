@@ -3,6 +3,7 @@
 use crate::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+/// Severity used to style transient messages in the reader UI.
 pub enum UiLogLevel {
     Warning,
     Error,

@@ -1,3 +1,5 @@
+//! Exports loaded pages or a complete comic archive.
+
 use super::ComicExportProgress;
 use crate::prelude::*;
 

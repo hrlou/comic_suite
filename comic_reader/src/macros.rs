@@ -1,4 +1,7 @@
+//! Compile-time helpers for archive format feature selection.
+
 #[macro_export]
+/// File extensions supported by the enabled archive features.
 macro_rules! comic_exts {
     () => {{
         #[cfg(any(feature = "rar", feature = "7z"))]

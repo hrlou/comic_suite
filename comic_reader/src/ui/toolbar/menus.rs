@@ -1,3 +1,5 @@
+//! File, edit, and diagnostic menu actions.
+
 use crate::prelude::*;
 
 pub fn ui_file(app: &mut CBZViewerApp, ui: &mut Ui) {

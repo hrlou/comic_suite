@@ -1,3 +1,5 @@
+//! Background thumbnail decoding and handoff from loaded-page cache entries.
+
 use super::{
     ThumbnailSource, decode_thumbnail_image,
     texture_cache::{ThumbnailLoadingGuard, mark_thumbnail_loading},

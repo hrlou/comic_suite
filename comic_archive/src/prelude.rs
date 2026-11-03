@@ -1,3 +1,5 @@
+//! Common archive types for downstream crates.
+
 #[cfg(feature = "rar")]
 pub use crate::RarImageArchive;
 #[cfg(feature = "7z")]
