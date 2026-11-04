@@ -69,22 +69,16 @@ impl CBZViewerApp {
                     ui.label("Comics you open will appear here.");
                 } else {
                     ui.add_space(12.0);
-                    egui::Grid::new("recent_comics_grid")
-                        .num_columns(3)
-                        .spacing(egui::vec2(12.0, 12.0))
-                        .show(ui, |ui| {
-                            for (index, recent) in recent_paths.iter().enumerate() {
-                                let path = PathBuf::from(recent);
-                                self.ensure_recent_cover(&path, ctx);
-                                let clicked = self.draw_recent_card(ui, &path, ctx);
-                                if clicked {
-                                    self.new_page = Some(path);
-                                }
-                                if index % 3 == 2 {
-                                    ui.end_row();
-                                }
+                    ui.horizontal_wrapped(|ui| {
+                        for recent in &recent_paths {
+                            let path = PathBuf::from(recent);
+                            self.ensure_recent_cover(&path, ctx);
+                            if self.draw_recent_card(ui, &path, ctx) {
+                                self.new_page = Some(path);
                             }
-                        });
+                            ui.add_space(12.0);
+                        }
+                    });
                 }
             });
         });
@@ -191,44 +185,61 @@ impl CBZViewerApp {
             RecentCover::Failed(error) => format!("Cover unavailable: {error}"),
             _ => format!("Open {}", path.display()),
         };
-        let response = egui::Frame::group(ui.style())
-            .show(ui, |ui| {
-                ui.set_min_width((ui.available_width() / 3.0).max(170.0));
-                ui.set_min_height(210.0);
-                ui.vertical_centered(|ui| {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), 170.0),
-                        egui::Layout::centered_and_justified(egui::Direction::TopDown),
-                        |ui| match &cover {
-                            RecentCover::Ready { .. } => {
-                                if let Some(texture) = self.recent_cover_textures.get(path) {
-                                    ui.add(
-                                        egui::Image::new(texture)
-                                            .max_size(egui::vec2(180.0, 160.0)),
-                                    );
+        let card_size = egui::vec2(220.0, 258.0);
+        let card = ui.allocate_ui_with_layout(
+            card_size,
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ui.set_min_size(card_size - ui.spacing().item_spacing);
+                    ui.vertical_centered(|ui| {
+                        let cover_area = egui::vec2(188.0, 174.0);
+                        ui.allocate_ui_with_layout(
+                            cover_area,
+                            egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                            |ui| match &cover {
+                                RecentCover::Ready { .. } => {
+                                    if let Some(texture) = self.recent_cover_textures.get(path) {
+                                        ui.add(
+                                            egui::Image::new(texture)
+                                                .max_size(egui::vec2(180.0, 166.0)),
+                                        );
+                                    }
                                 }
-                            }
-                            RecentCover::Loading => {
-                                ui.spinner();
-                            }
-                            RecentCover::Failed(_) => {
-                                ui.label(
-                                    egui::RichText::new("\u{f1c6}")
-                                        .font(egui::FontId::proportional(44.0)),
-                                );
-                                ui.label("Cover unavailable");
-                            }
-                        },
-                    );
-                    ui.label(egui::RichText::new(title).strong());
-                    ui.label(egui::RichText::new(recent.as_ref()).small());
+                                RecentCover::Loading => {
+                                    ui.spinner();
+                                }
+                                RecentCover::Failed(_) => {
+                                    ui.label(
+                                        egui::RichText::new("\u{f1c6}")
+                                            .font(egui::FontId::proportional(44.0)),
+                                    );
+                                    ui.label("Cover unavailable");
+                                }
+                            },
+                        );
+                        ui.add_space(4.0);
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(title).strong())
+                                .truncate()
+                                .wrap_mode(egui::TextWrapMode::Truncate),
+                        );
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(recent.as_ref()).small())
+                                .truncate()
+                                .wrap_mode(egui::TextWrapMode::Truncate),
+                        );
+                    });
                 });
-            })
-            .response
-            .interact(egui::Sense::click())
-            .on_hover_text(hover_text);
-
-        response.clicked()
+            },
+        );
+        ui.interact(
+            card.response.rect,
+            egui::Id::new(("recent_comic_card", path)),
+            egui::Sense::click(),
+        )
+        .on_hover_text(hover_text)
+        .clicked()
     }
 }
 

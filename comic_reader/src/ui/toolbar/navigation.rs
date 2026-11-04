@@ -10,27 +10,19 @@ pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
             "\u{f152}"
         };
         if ui
-            .button(direction_label)
-            .on_hover_text("Reading direction")
-            .clicked()
-        {
-            set_reading_direction(app, !app.image_view_mode.right_to_left);
-        }
-
-        if ui
-            .selectable_label(app.image_view_mode.double_page_mode, "\u{f518}")
-            .on_hover_text("Dual page mode")
-            .clicked()
-        {
-            set_double_page_mode(app, !app.image_view_mode.double_page_mode);
-        }
-
-        if ui
             .selectable_label(app.mode == ReaderMode::ThumbnailGrid, "\u{f009}")
             .on_hover_text("Thumbnail mode")
             .clicked()
         {
             app.mode = app.mode.toggle_thumbnail_grid();
+        }
+
+        if ui
+            .button(direction_label)
+            .on_hover_text("Reading direction")
+            .clicked()
+        {
+            set_reading_direction(app, !app.image_view_mode.right_to_left);
         }
 
         let timer_btn = ui
@@ -41,6 +33,14 @@ pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
         }
         if timer_btn.secondary_clicked() {
             app.show_slideshow_interval_popup = true;
+        }
+
+        if ui
+            .selectable_label(app.image_view_mode.double_page_mode, "\u{f518}")
+            .on_hover_text("Dual page mode")
+            .clicked()
+        {
+            set_double_page_mode(app, !app.image_view_mode.double_page_mode);
         }
 
         if app.image_view_mode.double_page_mode
