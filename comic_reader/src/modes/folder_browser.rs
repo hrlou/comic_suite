@@ -1,7 +1,12 @@
 //! Browses local folders and supported comic archives.
 
-use super::CBZViewerApp;
-use crate::prelude::*;
+use crate::{
+    CBZViewerApp,
+    modes::grid::{
+        GridLayout, move_grid_selection, selection_scroll_offset, show_grid_rows, update_grid_zoom,
+    },
+    prelude::*,
+};
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
@@ -174,7 +179,7 @@ fn is_image(path: &Path) -> bool {
 }
 
 impl CBZViewerApp {
-    pub(super) fn persist_folder_browser_directory(&mut self) {
+    pub(crate) fn persist_folder_browser_directory(&mut self) {
         let path = self
             .folder_browser
             .current_dir
@@ -248,90 +253,103 @@ impl CBZViewerApp {
             let entries = self.folder_browser.entries.clone();
             let mut requested_directory = None;
             let mut requested_comic = None;
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.label(self.folder_browser.current_dir.display().to_string());
-                    let spacing = ui.spacing().item_spacing.x;
-                    let columns = ((ui.available_width() + spacing) / (232.0 + spacing))
-                        .floor()
-                        .max(1.0) as usize;
-                    let right_to_left = self.config.right_to_left;
-                    let mut selected = self.folder_browser.selected_entry;
-                    if !ctx.wants_keyboard_input() {
-                        let (left, right, up, down, enter, back, escape) = ctx.input(|input| {
-                            (
-                                input.key_pressed(egui::Key::ArrowLeft),
-                                input.key_pressed(egui::Key::ArrowRight),
-                                input.key_pressed(egui::Key::ArrowUp),
-                                input.key_pressed(egui::Key::ArrowDown),
-                                input.key_pressed(egui::Key::Enter),
-                                input.key_pressed(egui::Key::Backspace),
-                                input.key_pressed(egui::Key::Escape),
-                            )
-                        });
-                        selected = move_folder_selection(
-                            selected,
-                            entries.len(),
-                            columns,
-                            left,
-                            right,
-                            up,
-                            down,
-                            right_to_left,
-                        );
-                        if enter && let Some(entry) = entries.get(selected) {
-                            match entry {
-                                FolderEntry::Directory { path, .. } => {
-                                    requested_directory = Some(path.clone())
-                                }
-                                FolderEntry::Archive { path }
-                                | FolderEntry::ComicFolder { path } => {
-                                    requested_comic = Some(path.clone())
-                                }
-                            }
-                        }
-                        if back && let Some(parent) = self.folder_browser.current_dir.parent() {
-                            requested_directory = Some(parent.to_path_buf());
-                        }
-                        if escape {
-                            self.mode = crate::modes::ReaderMode::Home;
-                        }
-                    }
+            ui.label(self.folder_browser.current_dir.display().to_string());
 
-                    let display_order = folder_grid_order(entries.len(), columns, right_to_left);
-                    self.folder_browser.selected_entry = selected;
-                    if entries.is_empty() {
-                        ui.add_space(12.0);
-                        ui.label("No subfolders or comics in this directory.");
-                    }
-
-                    ui.horizontal_wrapped(|ui| {
-                        for index in display_order {
-                            let entry = &entries[index];
-                            let selected = index == self.folder_browser.selected_entry;
-                            match entry {
-                                FolderEntry::Directory { path, name } => {
-                                    let response = draw_folder_card(ui, path, name, selected);
-                                    if response.clicked() {
-                                        self.folder_browser.selected_entry = index;
-                                    }
-                                    if response.double_clicked() {
-                                        requested_directory = Some(path.clone());
-                                    }
-                                }
-                                FolderEntry::Archive { path }
-                                | FolderEntry::ComicFolder { path } => {
-                                    self.ensure_recent_cover(path, ctx);
-                                    if self.draw_recent_card(ui, path, ctx, selected) {
-                                        requested_comic = Some(path.clone());
-                                    }
-                                }
-                            }
-                            ui.add_space(12.0);
-                        }
-                    });
+            let (zoom, zoom_changed) = update_grid_zoom(ctx);
+            let layout = GridLayout::new(ui.available_width(), zoom);
+            let mut selected = self
+                .folder_browser
+                .selected_entry
+                .min(entries.len().saturating_sub(1));
+            let previous_selection = selected;
+            if !ctx.wants_keyboard_input() {
+                let (left, right, up, down, enter, back, escape) = ctx.input(|input| {
+                    (
+                        input.key_pressed(egui::Key::ArrowLeft),
+                        input.key_pressed(egui::Key::ArrowRight),
+                        input.key_pressed(egui::Key::ArrowUp),
+                        input.key_pressed(egui::Key::ArrowDown),
+                        input.key_pressed(egui::Key::Enter),
+                        input.key_pressed(egui::Key::Backspace),
+                        input.key_pressed(egui::Key::Escape),
+                    )
                 });
+                selected = move_grid_selection(
+                    selected,
+                    entries.len(),
+                    layout.columns,
+                    left,
+                    right,
+                    up,
+                    down,
+                    false,
+                );
+                if enter && let Some(entry) = entries.get(selected) {
+                    match entry {
+                        FolderEntry::Directory { path, .. } => {
+                            requested_directory = Some(path.clone())
+                        }
+                        FolderEntry::Archive { path } | FolderEntry::ComicFolder { path } => {
+                            requested_comic = Some(path.clone())
+                        }
+                    }
+                }
+                if back && let Some(parent) = self.folder_browser.current_dir.parent() {
+                    requested_directory = Some(parent.to_path_buf());
+                }
+                if escape {
+                    if let Some(parent) = self.folder_browser.current_dir.parent() {
+                        requested_directory = Some(parent.to_path_buf());
+                    } else {
+                        self.mode = crate::modes::ReaderMode::Home;
+                    }
+                }
+            }
+            self.folder_browser.selected_entry = selected;
+            if entries.is_empty() {
+                ui.add_space(12.0);
+                ui.label("No subfolders or comics in this directory.");
+            }
+
+            let scroll_offset = (selected != previous_selection || zoom_changed)
+                .then(|| selection_scroll_offset(selected, &layout, ui.available_height()));
+            let pointer_moved = ctx.input(|input| input.pointer.delta() != egui::Vec2::ZERO);
+            show_grid_rows(
+                ui,
+                entries.len(),
+                &layout,
+                "folder_browser_grid",
+                false,
+                scroll_offset,
+                |ui, index, rect| {
+                    let entry = &entries[index];
+                    let is_selected = index == self.folder_browser.selected_entry;
+                    match entry {
+                        FolderEntry::Directory { path, name } => {
+                            let response = draw_folder_tile(ui, path, name, rect, is_selected);
+                            if pointer_moved && response.hovered() {
+                                self.folder_browser.selected_entry = index;
+                            }
+                            if response.clicked() {
+                                self.folder_browser.selected_entry = index;
+                            }
+                            if response.double_clicked() {
+                                requested_directory = Some(path.clone());
+                            }
+                        }
+                        FolderEntry::Archive { path } | FolderEntry::ComicFolder { path } => {
+                            self.ensure_recent_cover(path, ctx);
+                            if pointer_moved && ui.rect_contains_pointer(rect) {
+                                self.folder_browser.selected_entry = index;
+                            }
+                            if self.draw_recent_grid_tile(ui, path, ctx, rect, is_selected) {
+                                self.folder_browser.selected_entry = index;
+                                requested_comic = Some(path.clone());
+                            }
+                        }
+                    }
+                },
+            );
 
             if let Some(path) = requested_directory {
                 self.navigate_folder_browser_to(path);
@@ -343,99 +361,46 @@ impl CBZViewerApp {
     }
 }
 
-fn move_folder_selection(
-    selected: usize,
-    count: usize,
-    columns: usize,
-    left: bool,
-    right: bool,
-    up: bool,
-    down: bool,
-    right_to_left: bool,
-) -> usize {
-    if count == 0 {
-        return 0;
-    }
-
-    let columns = columns.max(1);
-    let selected = selected.min(count - 1);
-    let (previous, next) = if right_to_left {
-        (right, left)
+fn draw_folder_tile(
+    ui: &mut egui::Ui,
+    path: &Path,
+    name: &str,
+    rect: egui::Rect,
+    selected: bool,
+) -> egui::Response {
+    let fill = if selected {
+        ui.visuals().selection.bg_fill
     } else {
-        (left, right)
+        ui.visuals().widgets.noninteractive.bg_fill
     };
-
-    if previous {
-        selected.saturating_sub(1)
-    } else if next {
-        selected.saturating_add(1).min(count - 1)
-    } else if up {
-        selected.saturating_sub(columns)
-    } else if down {
-        selected.saturating_add(columns).min(count - 1)
+    let outline = if selected {
+        ui.visuals().selection.stroke.color
     } else {
-        selected
-    }
-}
-
-fn folder_grid_order(count: usize, columns: usize, right_to_left: bool) -> Vec<usize> {
-    let columns = columns.max(1);
-    let mut order = Vec::with_capacity(count);
-    for row_start in (0..count).step_by(columns) {
-        let row_end = (row_start + columns).min(count);
-        if right_to_left {
-            order.extend((row_start..row_end).rev());
-        } else {
-            order.extend(row_start..row_end);
-        }
-    }
-    order
-}
-
-fn draw_folder_card(ui: &mut egui::Ui, path: &Path, name: &str, selected: bool) -> egui::Response {
-    let card_size = egui::vec2(220.0, 258.0);
-    let card = ui.allocate_ui_with_layout(
-        card_size,
-        egui::Layout::top_down(egui::Align::Center),
-        |ui| {
-            egui::Frame::group(ui.style())
-                .fill(if selected {
-                    ui.visuals().selection.bg_fill
-                } else {
-                    ui.visuals().widgets.noninteractive.bg_fill
-                })
-                .show(ui, |ui| {
-                    ui.set_min_size(card_size - ui.spacing().item_spacing);
-                    ui.vertical_centered(|ui| {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(188.0, 174.0),
-                            egui::Layout::centered_and_justified(egui::Direction::TopDown),
-                            |ui| {
-                                ui.label(
-                                    egui::RichText::new("\u{f07b}")
-                                        .font(egui::FontId::proportional(76.0)),
-                                );
-                            },
-                        );
-                        ui.add_space(4.0);
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(name).strong())
-                                .truncate()
-                                .wrap_mode(egui::TextWrapMode::Truncate),
-                        );
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(path.display().to_string()).small(),
-                            )
-                            .truncate()
-                            .wrap_mode(egui::TextWrapMode::Truncate),
-                        );
-                    });
-                });
-        },
+        ui.visuals().widgets.noninteractive.bg_stroke.color
+    };
+    ui.painter().rect_filled(rect, 5.0, fill);
+    ui.painter().rect_stroke(
+        rect,
+        5.0,
+        egui::Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, outline),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        egui::pos2(rect.center().x, rect.center().y - 8.0),
+        egui::Align2::CENTER_CENTER,
+        "\u{f07b}",
+        egui::FontId::proportional((rect.width() * 0.38).clamp(36.0, 76.0)),
+        ui.visuals().text_color(),
+    );
+    ui.painter().with_clip_rect(rect.shrink(6.0)).text(
+        egui::pos2(rect.center().x, rect.max.y - 6.0),
+        egui::Align2::CENTER_BOTTOM,
+        name,
+        egui::FontId::proportional(14.0),
+        ui.visuals().text_color(),
     );
     ui.interact(
-        card.response.rect,
+        rect,
         egui::Id::new(("folder_browser_directory", path)),
         egui::Sense::click(),
     )
@@ -444,9 +409,8 @@ fn draw_folder_card(ui: &mut egui::Ui, path: &Path, name: &str, selected: bool) 
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        FolderBrowserMode, FolderEntry, folder_grid_order, move_folder_selection, scan_directory,
-    };
+    use super::{FolderBrowserMode, FolderEntry, scan_directory};
+    use crate::modes::grid::{grid_item_order, move_grid_selection};
 
     #[test]
     fn directory_scan_lists_subfolders_and_only_enabled_archive_types() {
@@ -498,32 +462,28 @@ mod tests {
     }
 
     #[test]
-    fn folder_selection_moves_by_columns_and_reverses_horizontal_keys_for_rtl() {
+    fn folder_selection_uses_left_to_right_shared_grid_navigation() {
         assert_eq!(
-            move_folder_selection(0, 10, 5, false, true, false, false, false),
+            move_grid_selection(0, 10, 5, false, true, false, false, false),
             1
         );
         assert_eq!(
-            move_folder_selection(0, 10, 5, true, false, false, false, true),
-            1
+            move_grid_selection(0, 10, 5, true, false, false, false, false),
+            0
         );
         assert_eq!(
-            move_folder_selection(2, 10, 5, false, false, false, true, false),
+            move_grid_selection(2, 10, 5, false, false, false, true, false),
             7
         );
         assert_eq!(
-            move_folder_selection(9, 10, 5, false, true, false, false, false),
+            move_grid_selection(9, 10, 5, false, true, false, false, false),
             9
         );
     }
 
     #[test]
-    fn right_to_left_grid_order_reverses_items_within_each_row() {
-        assert_eq!(
-            folder_grid_order(10, 5, true),
-            vec![4, 3, 2, 1, 0, 9, 8, 7, 6, 5]
-        );
-        assert_eq!(folder_grid_order(7, 5, false), vec![0, 1, 2, 3, 4, 5, 6]);
+    fn folder_grid_uses_left_to_right_order() {
+        assert_eq!(grid_item_order(0, 5, false), vec![0, 1, 2, 3, 4]);
     }
 
     #[test]

@@ -1,11 +1,18 @@
 //! Virtualized thumbnail grid, selection, and asynchronous preview loading.
 
-use crate::{modes::ModeAction, prelude::*};
-mod layout;
+use crate::{
+    modes::{
+        ModeAction,
+        grid::{
+            GRID_BORDER, GridLayout, fit_thumbnail_rect, move_grid_selection, row_scroll_offset,
+            selection_scroll_offset, show_grid_rows, update_grid_zoom,
+        },
+    },
+    prelude::*,
+};
 mod loading;
 mod texture_cache;
 
-use layout::{GRID_BORDER, GridLayout, fit_thumbnail_rect};
 use texture_cache::{GridTextureCache, get_thumbnail_texture, grid_texture_cache};
 
 /// Archive data needed by the grid without giving it ownership of app state.
@@ -39,11 +46,6 @@ impl ThumbnailMode {
     }
 }
 
-const GRID_EDGE_MARGIN: f32 = 24.0;
-const MIN_GRID_ZOOM: f32 = 0.5;
-const MAX_GRID_ZOOM: f32 = 3.0;
-const GRID_ZOOM_STEP: f32 = 1.2;
-const GRID_ZOOM_ID: &str = "thumbnail_grid_zoom";
 const GRID_SCROLL_ANCHOR_ID: &str = "thumbnail_grid_scroll_anchor";
 
 #[derive(Clone, Copy)]
@@ -82,83 +84,55 @@ impl ThumbnailMode {
             }
             let pointer_moved = ctx.input(|input| input.pointer.delta() != egui::Vec2::ZERO);
             let row_height = layout.thumbnail_size as f32 + GRID_BORDER;
-            let row_height_without_spacing = row_height - ui.spacing().item_spacing.y;
-            let row_count = total_pages.div_ceil(layout.columns);
             let previous_anchor = ctx.data(|data| {
                 data.get_temp::<GridScrollAnchor>(egui::Id::new(GRID_SCROLL_ANCHOR_ID))
             });
             let scroll_offset = if should_scroll_to_selection {
-                Some(
-                    (current_page / layout.columns) as f32 * row_height
-                        - (ui.available_height() - row_height) * 0.5,
-                )
+                Some(selection_scroll_offset(
+                    current_page,
+                    &layout,
+                    ui.available_height(),
+                ))
             } else if zoom_changed {
                 previous_anchor
                     .filter(|anchor| anchor.page_idx == current_page)
-                    .map(|anchor| {
-                        (current_page / layout.columns) as f32 * row_height - anchor.top_in_viewport
-                    })
+                    .map(|anchor| row_scroll_offset(current_page, &layout) - anchor.top_in_viewport)
             } else {
                 None
             };
 
-            ui.add_space(GRID_EDGE_MARGIN);
-            let scroll_area = egui::ScrollArea::vertical().id_salt("thumbnail_grid");
-            let scroll_area = if let Some(offset) = scroll_offset {
-                scroll_area.vertical_scroll_offset(offset.max(0.0))
-            } else {
-                scroll_area
-            };
-            let output = scroll_area.show_rows(
+            let output = show_grid_rows(
                 ui,
-                row_height_without_spacing,
-                row_count,
-                |ui, visible_rows| {
-                    let visible_range = visible_rows.clone();
-                    for row in visible_rows {
-                        ui.horizontal(|ui| {
-                            ui.add_space(GRID_EDGE_MARGIN);
-                            let row_start = row * layout.columns;
-                            let row_end = (row_start + layout.columns).min(total_pages);
-                            let row_pages =
-                                row_page_order(row_start, row_end, source.right_to_left);
-
-                            for page_idx in row_pages {
-                                let rect = ui.allocate_space(egui::vec2(
-                                    layout.thumbnail_size as f32,
-                                    layout.thumbnail_size as f32,
-                                ));
-                                if self.draw_thumbnail(
-                                    ui,
-                                    page_idx,
-                                    &mut current_page,
-                                    rect.1,
-                                    layout.thumbnail_size,
-                                    pointer_moved,
-                                    &textures,
-                                    &source,
-                                ) {
-                                    action = ModeAction::SelectPage(current_page);
-                                }
-                                ui.add_space(GRID_BORDER);
-                            }
-
-                            ui.add_space(GRID_EDGE_MARGIN);
-                        });
+                total_pages,
+                &layout,
+                "thumbnail_grid",
+                source.right_to_left,
+                scroll_offset,
+                |ui, page_idx, rect| {
+                    if self.draw_thumbnail(
+                        ui,
+                        page_idx,
+                        &mut current_page,
+                        rect,
+                        layout.thumbnail_size,
+                        pointer_moved,
+                        &textures,
+                        &source,
+                    ) {
+                        action = ModeAction::SelectPage(current_page);
                     }
-                    visible_range
                 },
             );
             let anchor = GridScrollAnchor {
                 page_idx: current_page,
                 top_in_viewport: (current_page / layout.columns) as f32 * row_height
-                    - output.state.offset.y,
+                    - output.scroll_offset,
             };
             ctx.data_mut(|data| {
                 data.insert_temp(egui::Id::new(GRID_SCROLL_ANCHOR_ID), anchor);
             });
-            let first_page = output.inner.start.saturating_sub(2) * layout.columns;
-            let last_page = (output.inner.end + 2)
+            let first_page = output.visible_rows.start.saturating_sub(2) * layout.columns;
+            let last_page = (output.visible_rows.end + 2)
                 .saturating_mul(layout.columns)
                 .min(total_pages);
             self.thumbnail_cache
@@ -172,14 +146,6 @@ impl ThumbnailMode {
                 .retain(|page, _| (first_page..last_page).contains(page));
         });
         (current_page, action)
-    }
-}
-
-fn row_page_order(row_start: usize, row_end: usize, right_to_left: bool) -> Vec<usize> {
-    if right_to_left {
-        (row_start..row_end).rev().collect()
-    } else {
-        (row_start..row_end).collect()
     }
 }
 
@@ -213,35 +179,30 @@ fn handle_thumbnail_grid_input(
     }
 
     let previous_page = *current_page;
-    let (previous_key, next_key) = if right_to_left {
-        (right, left)
-    } else {
-        (left, right)
-    };
-
-    if previous_key || up {
-        let step = if up { columns } else { 1 };
-        *current_page = current_page.saturating_sub(step);
-    } else if next_key || down {
-        let step = if down { columns } else { 1 };
-        *current_page = current_page
-            .saturating_add(step)
-            .min(total_pages.saturating_sub(1));
-    }
+    *current_page = move_grid_selection(
+        *current_page,
+        total_pages,
+        columns,
+        left,
+        right,
+        up,
+        down,
+        right_to_left,
+    );
 
     (*current_page != previous_page, ModeAction::None)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{handle_thumbnail_grid_input, row_page_order};
-    use crate::modes::ModeAction;
+    use super::handle_thumbnail_grid_input;
+    use crate::modes::{ModeAction, grid::grid_item_order};
 
     #[test]
     fn right_to_left_thumbnail_rows_render_in_reverse_page_order() {
-        assert_eq!(row_page_order(0, 5, true), vec![4, 3, 2, 1, 0]);
-        assert_eq!(row_page_order(5, 10, true), vec![9, 8, 7, 6, 5]);
-        assert_eq!(row_page_order(0, 5, false), vec![0, 1, 2, 3, 4]);
+        assert_eq!(grid_item_order(0, 5, true), vec![4, 3, 2, 1, 0]);
+        assert_eq!(grid_item_order(5, 10, true), vec![9, 8, 7, 6, 5]);
+        assert_eq!(grid_item_order(0, 5, false), vec![0, 1, 2, 3, 4]);
     }
 
     #[test]
@@ -353,30 +314,6 @@ impl ThumbnailMode {
         }
         false
     }
-}
-
-fn update_grid_zoom(ctx: &egui::Context) -> (f32, bool) {
-    let zoom_id = egui::Id::new(GRID_ZOOM_ID);
-    let current_zoom = ctx
-        .data(|data| data.get_temp::<f32>(zoom_id))
-        .unwrap_or(1.0);
-    let (zoom_in, zoom_out) = ctx.input(|input| {
-        (
-            input.key_pressed(egui::Key::Equals) || input.key_pressed(egui::Key::Plus),
-            input.key_pressed(egui::Key::Minus),
-        )
-    });
-
-    let zoom = if zoom_in {
-        (current_zoom * GRID_ZOOM_STEP).min(MAX_GRID_ZOOM)
-    } else if zoom_out {
-        (current_zoom / GRID_ZOOM_STEP).max(MIN_GRID_ZOOM)
-    } else {
-        current_zoom.clamp(MIN_GRID_ZOOM, MAX_GRID_ZOOM)
-    };
-    let changed = (zoom - current_zoom).abs() > f32::EPSILON;
-    ctx.data_mut(|data| data.insert_temp(zoom_id, zoom));
-    (zoom, changed)
 }
 
 fn decode_thumbnail_image(data: &[u8]) -> Option<image::DynamicImage> {

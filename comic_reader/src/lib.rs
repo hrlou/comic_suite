@@ -1,9 +1,8 @@
-//! Desktop comic reader built around two independent reading modes.
+//! Desktop comic reader with separate image, thumbnail, and folder modes.
 //!
-//! [`CBZViewerApp`] owns archive state and coordinates the UI. Image viewing
-//! and thumbnail browsing live in separate mode modules; each reports actions
-//! for the app to apply. Image decoding/caching is under `cache`, while
-//! `comic_archive` supplies archive backends and manifest handling.
+//! [`CBZViewerApp`] owns archive state and coordinates the UI. Presentation
+//! modes and shared grid behavior live under `modes`; image decoding/caching
+//! is under `cache`, while `comic_archive` supplies archive backends.
 //!
 //! The `rar`, `7z`, and `webp_animation` Cargo features enable optional
 //! formats. The binary entry point is in `main`.

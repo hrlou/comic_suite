@@ -1,11 +1,11 @@
-//! Reader modes and their handoff to application orchestration.
-//!
-//! Each mode owns its presentation state and returns a [`ModeAction`] rather
-//! than directly changing archive or application state.
+//! Image, thumbnail, and folder presentation modes with shared grid behavior.
 
+pub(crate) mod folder_browser;
+pub(crate) mod grid;
 mod image_view;
 pub(crate) mod thumbnail_mode;
 
+pub(crate) use folder_browser::FolderBrowserMode;
 pub(crate) use image_view::ImageViewMode;
 pub(crate) use thumbnail_mode::ThumbnailMode;
 

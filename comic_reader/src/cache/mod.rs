@@ -5,4 +5,5 @@
 
 pub mod image_cache;
 pub mod texture_cache;
+pub(crate) mod thumbnail_cache;
 pub use image_cache::*;

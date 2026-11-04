@@ -1,0 +1,228 @@
+//! Shared layout, row rendering, and navigation for reader grids.
+
+use egui::{self, Ui};
+use std::ops::Range;
+
+pub(crate) const GRID_BORDER: f32 = 8.0;
+const GRID_EDGE_MARGIN: f32 = 24.0;
+const MIN_THUMBNAIL_SIZE: f32 = 140.0;
+const MIN_GRID_ZOOM: f32 = 0.5;
+const MAX_GRID_ZOOM: f32 = 3.0;
+const GRID_ZOOM_STEP: f32 = 1.2;
+const GRID_ZOOM_ID: &str = "thumbnail_grid_zoom";
+
+pub(crate) struct GridLayout {
+    pub(crate) columns: usize,
+    pub(crate) thumbnail_size: u32,
+}
+
+impl GridLayout {
+    pub(crate) fn new(available_width: f32, zoom: f32) -> Self {
+        let min_thumbnail_size = MIN_THUMBNAIL_SIZE * zoom;
+        let columns = ((available_width - 2.0 * GRID_EDGE_MARGIN - GRID_BORDER)
+            / (min_thumbnail_size + GRID_BORDER))
+            .floor()
+            .max(1.0) as usize;
+        let thumbnail_size =
+            ((available_width - (columns as f32 + 1.0) * GRID_BORDER - 2.0 * GRID_EDGE_MARGIN)
+                / columns as f32)
+                .floor()
+                .max(1.0) as u32;
+
+        Self {
+            columns,
+            thumbnail_size,
+        }
+    }
+}
+
+pub(crate) fn update_grid_zoom(ctx: &egui::Context) -> (f32, bool) {
+    let zoom_id = egui::Id::new(GRID_ZOOM_ID);
+    let current_zoom = ctx
+        .data(|data| data.get_temp::<f32>(zoom_id))
+        .unwrap_or(1.0);
+    let (zoom_in, zoom_out) = ctx.input(|input| {
+        (
+            input.key_pressed(egui::Key::Equals) || input.key_pressed(egui::Key::Plus),
+            input.key_pressed(egui::Key::Minus),
+        )
+    });
+
+    let zoom = if zoom_in {
+        (current_zoom * GRID_ZOOM_STEP).min(MAX_GRID_ZOOM)
+    } else if zoom_out {
+        (current_zoom / GRID_ZOOM_STEP).max(MIN_GRID_ZOOM)
+    } else {
+        current_zoom.clamp(MIN_GRID_ZOOM, MAX_GRID_ZOOM)
+    };
+    let changed = (zoom - current_zoom).abs() > f32::EPSILON;
+    ctx.data_mut(|data| data.insert_temp(zoom_id, zoom));
+    (zoom, changed)
+}
+
+pub(crate) fn selection_scroll_offset(
+    index: usize,
+    layout: &GridLayout,
+    viewport_height: f32,
+) -> f32 {
+    let row_height = layout.thumbnail_size as f32 + GRID_BORDER;
+    row_scroll_offset(index, layout) - (viewport_height - row_height) * 0.5
+}
+
+pub(crate) fn row_scroll_offset(index: usize, layout: &GridLayout) -> f32 {
+    (index / layout.columns) as f32 * (layout.thumbnail_size as f32 + GRID_BORDER)
+}
+
+pub(crate) fn fit_thumbnail_rect(
+    bounds: egui::Rect,
+    width: f32,
+    height: f32,
+    max_size: f32,
+) -> egui::Rect {
+    let scale = (max_size / width).min(max_size / height);
+    let size = egui::vec2(width * scale, height * scale);
+    egui::Rect::from_center_size(bounds.center(), size)
+}
+
+pub(crate) struct GridRowsOutput {
+    pub(crate) visible_rows: Range<usize>,
+    pub(crate) scroll_offset: f32,
+}
+
+pub(crate) fn show_grid_rows(
+    ui: &mut Ui,
+    item_count: usize,
+    layout: &GridLayout,
+    id_salt: &'static str,
+    right_to_left: bool,
+    scroll_offset: Option<f32>,
+    mut draw_item: impl FnMut(&mut Ui, usize, egui::Rect),
+) -> GridRowsOutput {
+    let row_height = layout.thumbnail_size as f32 + GRID_BORDER;
+    let row_height_without_spacing = row_height - ui.spacing().item_spacing.y;
+    let row_count = item_count.div_ceil(layout.columns);
+    ui.add_space(GRID_EDGE_MARGIN);
+    let scroll_area = egui::ScrollArea::vertical()
+        .id_salt(id_salt)
+        .auto_shrink([false, false]);
+    let scroll_area = if let Some(offset) = scroll_offset {
+        scroll_area.vertical_scroll_offset(offset.max(0.0))
+    } else {
+        scroll_area
+    };
+
+    let output = scroll_area.show_rows(
+        ui,
+        row_height_without_spacing,
+        row_count,
+        |ui, visible_rows| {
+            let visible_range = visible_rows.clone();
+            for row in visible_rows {
+                ui.horizontal(|ui| {
+                    ui.add_space(GRID_EDGE_MARGIN);
+                    let row_start = row * layout.columns;
+                    let row_end = (row_start + layout.columns).min(item_count);
+                    for index in grid_item_order(row_start, row_end, right_to_left) {
+                        let rect = ui
+                            .allocate_space(egui::vec2(
+                                layout.thumbnail_size as f32,
+                                layout.thumbnail_size as f32,
+                            ))
+                            .1;
+                        draw_item(ui, index, rect);
+                        ui.add_space(GRID_BORDER);
+                    }
+                    ui.add_space(GRID_EDGE_MARGIN);
+                });
+            }
+            visible_range
+        },
+    );
+
+    GridRowsOutput {
+        visible_rows: output.inner,
+        scroll_offset: output.state.offset.y,
+    }
+}
+
+pub(crate) fn grid_item_order(row_start: usize, row_end: usize, right_to_left: bool) -> Vec<usize> {
+    if right_to_left {
+        (row_start..row_end).rev().collect()
+    } else {
+        (row_start..row_end).collect()
+    }
+}
+
+pub(crate) fn move_grid_selection(
+    selected: usize,
+    count: usize,
+    columns: usize,
+    left: bool,
+    right: bool,
+    up: bool,
+    down: bool,
+    right_to_left: bool,
+) -> usize {
+    if count == 0 {
+        return 0;
+    }
+
+    let selected = selected.min(count - 1);
+    let (previous, next) = if right_to_left {
+        (right, left)
+    } else {
+        (left, right)
+    };
+
+    if previous {
+        selected.saturating_sub(1)
+    } else if next {
+        selected.saturating_add(1).min(count - 1)
+    } else if up {
+        selected.saturating_sub(columns.max(1))
+    } else if down {
+        selected.saturating_add(columns.max(1)).min(count - 1)
+    } else {
+        selected
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_grid_layout_keeps_at_least_one_column_for_narrow_viewports() {
+        let layout = GridLayout::new(1.0, 1.0);
+        assert_eq!(layout.columns, 1);
+        assert!(layout.thumbnail_size >= 1);
+    }
+
+    #[test]
+    fn shared_grid_layout_fits_four_default_items_at_standard_width() {
+        let layout = GridLayout::new(720.0, 1.0);
+        assert_eq!(layout.columns, 4);
+        assert_eq!(layout.thumbnail_size, 158);
+    }
+
+    #[test]
+    fn shared_grid_rows_and_navigation_support_rtl_when_requested() {
+        assert_eq!(grid_item_order(0, 5, true), vec![4, 3, 2, 1, 0]);
+        assert_eq!(
+            move_grid_selection(0, 10, 5, true, false, false, false, true),
+            1
+        );
+        assert_eq!(
+            move_grid_selection(0, 10, 5, true, false, false, false, false),
+            0
+        );
+    }
+
+    #[test]
+    fn thumbnail_fitting_preserves_aspect_ratio_and_centers() {
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 200.0));
+        let fitted = fit_thumbnail_rect(bounds, 400.0, 200.0, 100.0);
+        assert_eq!(fitted.size(), egui::vec2(100.0, 50.0));
+        assert_eq!(fitted.center(), bounds.center());
+    }
+}

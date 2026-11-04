@@ -13,6 +13,8 @@ pub enum Appearance {
     Light,
     /// Use a dark color scheme.
     Dark,
+    /// Use a pure-black color scheme for OLED displays.
+    Oled,
 }
 
 impl Appearance {
@@ -20,7 +22,33 @@ impl Appearance {
         match self {
             Self::System => egui::ThemePreference::System,
             Self::Light => egui::ThemePreference::Light,
-            Self::Dark => egui::ThemePreference::Dark,
+            Self::Dark | Self::Oled => egui::ThemePreference::Dark,
+        }
+    }
+
+    pub fn apply(self, ctx: &egui::Context) {
+        ctx.set_theme(self.theme_preference());
+        match self {
+            Self::System => {}
+            Self::Light => ctx.set_visuals(egui::Visuals::light()),
+            Self::Dark => ctx.set_visuals(egui::Visuals::dark()),
+            Self::Oled => {
+                let mut visuals = egui::Visuals::dark();
+                visuals.panel_fill = egui::Color32::BLACK;
+                visuals.window_fill = egui::Color32::BLACK;
+                visuals.extreme_bg_color = egui::Color32::BLACK;
+                visuals.code_bg_color = egui::Color32::BLACK;
+                visuals.faint_bg_color = egui::Color32::from_gray(8);
+                visuals.widgets.noninteractive.bg_fill = egui::Color32::BLACK;
+                visuals.widgets.inactive.bg_fill = egui::Color32::from_gray(8);
+                visuals.widgets.inactive.weak_bg_fill = egui::Color32::from_gray(12);
+                visuals.widgets.hovered.bg_fill = egui::Color32::from_gray(20);
+                visuals.widgets.hovered.weak_bg_fill = egui::Color32::from_gray(24);
+                visuals.widgets.active.bg_fill = egui::Color32::from_gray(32);
+                visuals.widgets.active.weak_bg_fill = egui::Color32::from_gray(40);
+                visuals.window_stroke.color = egui::Color32::from_gray(32);
+                ctx.set_visuals(visuals);
+            }
         }
     }
 }
@@ -172,6 +200,36 @@ mod tests {
         let restored: AppConfig = toml::from_str(&serialized).expect("settings deserialize");
 
         assert_eq!(restored.appearance, Appearance::Dark);
+    }
+
+    #[test]
+    fn oled_appearance_round_trips_and_uses_dark_theme_preference() {
+        let config = AppConfig {
+            appearance: Appearance::Oled,
+            ..AppConfig::default()
+        };
+        let serialized = toml::to_string(&config).expect("settings serialize");
+        let restored: AppConfig = toml::from_str(&serialized).expect("settings deserialize");
+
+        assert_eq!(restored.appearance, Appearance::Oled);
+        assert_eq!(
+            restored.appearance.theme_preference(),
+            egui::ThemePreference::Dark
+        );
+    }
+
+    #[test]
+    fn oled_and_dark_apply_distinct_visuals_and_dark_restores_after_oled() {
+        let context = egui::Context::default();
+        Appearance::Oled.apply(&context);
+        let oled = context.style().visuals.clone();
+        assert_eq!(oled.panel_fill, egui::Color32::BLACK);
+        assert_eq!(oled.window_fill, egui::Color32::BLACK);
+
+        Appearance::Dark.apply(&context);
+        let dark = context.style().visuals.clone();
+        assert_eq!(dark, egui::Visuals::dark());
+        assert_ne!(oled.panel_fill, dark.panel_fill);
     }
 
     #[test]

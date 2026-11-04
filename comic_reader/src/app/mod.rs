@@ -8,13 +8,11 @@ mod actions;
 mod archive;
 mod dialogs;
 mod export;
-mod folder_browser;
 mod home;
 mod runtime;
 
-use crate::modes::{ImageViewMode, ModeAction, ReaderMode, ThumbnailMode};
+use crate::modes::{FolderBrowserMode, ImageViewMode, ModeAction, ReaderMode, ThumbnailMode};
 use crate::prelude::*;
-use folder_browser::FolderBrowserMode;
 use home::RecentCover;
 use std::collections::HashMap;
 
@@ -123,8 +121,7 @@ impl CBZViewerApp {
                 }
             }
         }
-        cc.egui_ctx
-            .set_theme(app.config.appearance.theme_preference());
+        app.config.appearance.apply(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(app.config.ui_scale);
         app.image_view_mode.double_page_mode = app.config.double_page_mode;
         app.image_view_mode.right_to_left = app.config.right_to_left;

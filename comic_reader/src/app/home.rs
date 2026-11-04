@@ -92,7 +92,7 @@ impl CBZViewerApp {
         });
     }
 
-    pub(super) fn ensure_recent_cover(&self, path: &PathBuf, ctx: &egui::Context) {
+    pub(crate) fn ensure_recent_cover(&self, path: &PathBuf, ctx: &egui::Context) {
         {
             let mut covers = self.recent_cover_images.lock().unwrap();
             if covers.contains_key(path) {
@@ -114,15 +114,21 @@ impl CBZViewerApp {
                     .map_err(|error| format!("Cover loader stopped: {error}"))?;
                 let cover_path = path.clone();
                 tokio::task::spawn_blocking(move || {
-                    let thumbnail = generate_recent_thumbnail(&cover_path)?;
-                    let image = image::load_from_memory(&thumbnail)
+                    let cached =
+                        crate::cache::thumbnail_cache::load_or_generate(&cover_path, || {
+                            generate_recent_thumbnail(&cover_path)
+                        })?;
+                    let image = image::load_from_memory(&cached.bytes)
                         .map_err(|error| error.to_string())?
                         .thumbnail(240, 180)
                         .to_rgba8();
-                    Ok::<_, String>(RecentCover::Ready {
-                        size: [image.width() as usize, image.height() as usize],
-                        rgba: image.into_raw(),
-                    })
+                    Ok::<_, String>((
+                        RecentCover::Ready {
+                            size: [image.width() as usize, image.height() as usize],
+                            rgba: image.into_raw(),
+                        },
+                        cached.warning,
+                    ))
                 })
                 .await
                 .map_err(|error| format!("Cover image worker failed: {error}"))?
@@ -130,7 +136,12 @@ impl CBZViewerApp {
             .await;
 
             match result {
-                Ok(cover) => {
+                Ok((cover, warning)) => {
+                    if let Some(warning) = warning
+                        && let Ok(mut logger) = logger.lock()
+                    {
+                        logger.warn(warning, None);
+                    }
                     covers.lock().unwrap().insert(path, cover);
                 }
                 Err(error) => {
@@ -147,32 +158,14 @@ impl CBZViewerApp {
         });
     }
 
-    pub(super) fn draw_recent_card(
+    pub(crate) fn draw_recent_card(
         &mut self,
         ui: &mut egui::Ui,
         path: &PathBuf,
         ctx: &egui::Context,
         selected: bool,
     ) -> bool {
-        let cover = self
-            .recent_cover_images
-            .lock()
-            .unwrap()
-            .get(path)
-            .cloned()
-            .unwrap_or(RecentCover::Loading);
-
-        if let RecentCover::Ready { size, rgba } = &cover
-            && !self.recent_cover_textures.contains_key(path)
-        {
-            let image = egui::ColorImage::from_rgba_unmultiplied(*size, rgba);
-            let texture = ctx.load_texture(
-                format!("recent-cover-{}", path.display()),
-                image,
-                egui::TextureOptions::default(),
-            );
-            self.recent_cover_textures.insert(path.clone(), texture);
-        }
+        let cover = self.recent_cover_for(path, ctx);
 
         let recent = path.to_string_lossy();
         let title = path
@@ -250,6 +243,133 @@ impl CBZViewerApp {
         )
         .on_hover_text(hover_text)
         .clicked()
+    }
+
+    pub(crate) fn draw_recent_grid_tile(
+        &mut self,
+        ui: &mut egui::Ui,
+        path: &PathBuf,
+        ctx: &egui::Context,
+        rect: egui::Rect,
+        selected: bool,
+    ) -> bool {
+        let cover = self.recent_cover_for(path, ctx);
+        let title = path.file_stem().or_else(|| path.file_name()).map_or_else(
+            || path.display().to_string(),
+            |name| name.to_string_lossy().into(),
+        );
+        let fill = if selected {
+            ui.visuals().selection.bg_fill
+        } else {
+            ui.visuals().widgets.noninteractive.bg_fill
+        };
+        ui.painter().rect_filled(rect, 5.0, fill);
+        ui.painter().rect_stroke(
+            rect,
+            5.0,
+            egui::Stroke::new(
+                if selected { 2.0_f32 } else { 1.0_f32 },
+                if selected {
+                    ui.visuals().selection.stroke.color
+                } else {
+                    ui.visuals().widgets.noninteractive.bg_stroke.color
+                },
+            ),
+            egui::StrokeKind::Inside,
+        );
+
+        let image_area = egui::Rect::from_min_max(
+            rect.min + egui::vec2(8.0, 8.0),
+            egui::pos2(rect.max.x - 8.0, rect.max.y - 36.0),
+        );
+        match cover {
+            RecentCover::Ready { .. } => {
+                if let Some(texture) = self.recent_cover_textures.get(path) {
+                    let fitted = crate::modes::grid::fit_thumbnail_rect(
+                        image_area,
+                        texture.size()[0] as f32,
+                        texture.size()[1] as f32,
+                        image_area.width().min(image_area.height()),
+                    );
+                    ui.painter().image(
+                        texture.id(),
+                        fitted,
+                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                }
+            }
+            RecentCover::Loading => {
+                ui.painter().rect_filled(
+                    image_area,
+                    4.0,
+                    ui.visuals().widgets.noninteractive.bg_fill,
+                );
+                let placeholder_painter = ui.painter().with_clip_rect(image_area);
+                placeholder_painter.text(
+                    egui::pos2(image_area.center().x, image_area.center().y - 10.0),
+                    egui::Align2::CENTER_CENTER,
+                    "\u{f1c6}",
+                    egui::FontId::proportional(36.0),
+                    ui.visuals().weak_text_color(),
+                );
+                placeholder_painter.text(
+                    egui::pos2(image_area.center().x, image_area.center().y + 22.0),
+                    egui::Align2::CENTER_CENTER,
+                    "Loading cover",
+                    egui::FontId::proportional(12.0),
+                    ui.visuals().weak_text_color(),
+                );
+            }
+            RecentCover::Failed(_) => {
+                ui.painter().text(
+                    image_area.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "\u{f1c6}",
+                    egui::FontId::proportional(42.0),
+                    ui.visuals().text_color(),
+                );
+            }
+        }
+        ui.painter().with_clip_rect(rect.shrink(6.0)).text(
+            egui::pos2(rect.center().x, rect.max.y - 6.0),
+            egui::Align2::CENTER_BOTTOM,
+            title,
+            egui::FontId::proportional(14.0),
+            ui.visuals().text_color(),
+        );
+
+        ui.interact(
+            rect,
+            egui::Id::new(("recent_comic_grid_tile", path)),
+            egui::Sense::click(),
+        )
+        .on_hover_text(format!("Open {}", path.display()))
+        .clicked()
+    }
+
+    fn recent_cover_for(&mut self, path: &PathBuf, ctx: &egui::Context) -> RecentCover {
+        let cover = self
+            .recent_cover_images
+            .lock()
+            .unwrap()
+            .get(path)
+            .cloned()
+            .unwrap_or(RecentCover::Loading);
+
+        if let RecentCover::Ready { size, rgba } = &cover
+            && !self.recent_cover_textures.contains_key(path)
+        {
+            let image = egui::ColorImage::from_rgba_unmultiplied(*size, rgba);
+            let texture = ctx.load_texture(
+                format!("recent-cover-{}", path.display()),
+                image,
+                egui::TextureOptions::default(),
+            );
+            self.recent_cover_textures.insert(path.clone(), texture);
+        }
+
+        cover
     }
 }
 
