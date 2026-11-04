@@ -723,13 +723,17 @@ pub(crate) fn draw_bookmark_toggle(
         })
         .clicked()
     {
-        let previous = config.bookmarks.clone();
-        config.toggle_bookmark(path);
-        if let Err(error) = config.save() {
-            config.bookmarks = previous;
-            if let Ok(mut logger) = logger.lock() {
-                logger.error(format!("Could not save bookmark: {error}"), None);
-            }
+        toggle_bookmark(config, path, logger);
+    }
+}
+
+pub(crate) fn toggle_bookmark(config: &mut AppConfig, path: &Path, logger: Arc<Mutex<UiLogger>>) {
+    let previous = config.bookmarks.clone();
+    config.toggle_bookmark(path);
+    if let Err(error) = config.save() {
+        config.bookmarks = previous;
+        if let Ok(mut logger) = logger.lock() {
+            logger.error(format!("Could not save bookmark: {error}"), None);
         }
     }
 }

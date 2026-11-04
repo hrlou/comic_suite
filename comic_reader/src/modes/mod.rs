@@ -3,7 +3,7 @@
 pub(crate) mod folder_browser;
 pub(crate) mod grid;
 pub(crate) mod home_mode;
-mod image_view;
+pub(crate) mod image_view;
 pub(crate) mod thumbnail_mode;
 
 pub(crate) use folder_browser::FolderBrowserMode;

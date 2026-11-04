@@ -11,19 +11,34 @@ impl CBZViewerApp {
             }
             return;
         }
-        let step = page_step(self.image_view_mode.double_page_mode);
-        let new_page = self.current_page.saturating_sub(step);
+        let new_page = if self.image_view_mode.double_page_mode {
+            previous_spread_start(&self.image_lru, self.current_page)
+        } else {
+            self.current_page - 1
+        };
         self.goto_page(new_page);
     }
 
     pub(crate) fn goto_next_page(&mut self) {
-        let step = page_step(self.image_view_mode.double_page_mode);
+        let step = if self.image_view_mode.double_page_mode
+            && has_matching_next_page(&self.image_lru, self.current_page, self.total_pages)
+        {
+            2
+        } else {
+            1
+        };
         let new_page = self.current_page + step;
         self.goto_page(new_page);
     }
 
+    pub(crate) fn bump_page(&mut self) {
+        let next_page = self.current_page.saturating_add(1);
+        if next_page < self.total_pages {
+            self.goto_page(next_page);
+        }
+    }
+
     pub(crate) fn goto_page(&mut self, page: usize) -> bool {
-        self.on_page_changed();
         if let Some(filenames) = &self.filenames {
             if page >= filenames.len() {
                 if let Ok(mut logger) = self.ui_logger.lock() {
@@ -36,6 +51,13 @@ impl CBZViewerApp {
                 return false;
             }
             self.current_page = page;
+            self.on_page_changed();
+            if let Some(path) = &self.archive_path
+                && let Err(error) = crate::cache::resume_cache::save(path, page)
+                && let Ok(mut logger) = self.ui_logger.lock()
+            {
+                logger.warn(format!("Could not save reading position: {error}"), None);
+            }
             true
         } else {
             if let Ok(mut logger) = self.ui_logger.lock() {
@@ -82,7 +104,16 @@ impl CBZViewerApp {
                 8
             }));
         new_self.image_lru = new_image_cache(CACHE_SIZE);
-        new_self.current_page = 0;
+        new_self.current_page = match crate::cache::resume_cache::load(&path) {
+            Ok(Some(page)) if new_self.total_pages > 0 => page.min(new_self.total_pages - 1),
+            Ok(Some(_)) | Ok(None) => 0,
+            Err(error) => {
+                if let Ok(mut logger) = new_self.ui_logger.lock() {
+                    logger.warn(format!("Could not restore reading position: {error}"), None);
+                }
+                0
+            }
+        };
         new_self.mode = crate::modes::ReaderMode::ImageView;
         new_self.config.record_recent_comic(&path);
         if let Err(error) = new_self.config.save() {
@@ -177,17 +208,75 @@ impl CBZViewerApp {
     }
 }
 
-fn page_step(double_page_mode: bool) -> usize {
-    if double_page_mode { 2 } else { 1 }
+fn has_matching_next_page(
+    image_lru: &SharedImageCache,
+    current_page: usize,
+    total_pages: usize,
+) -> bool {
+    if current_page + 1 >= total_pages {
+        return false;
+    }
+    let image_lru = image_lru.lock().unwrap();
+    matches!(
+        (image_lru.peek(&current_page), image_lru.peek(&(current_page + 1))),
+        (Some(first), Some(second)) if crate::modes::image_view::same_resolution(first, second)
+    )
+}
+
+fn previous_spread_start(image_lru: &SharedImageCache, current_page: usize) -> usize {
+    let image_lru = image_lru.lock().unwrap();
+    let mut page = 0;
+    let mut previous = 0;
+    while page < current_page {
+        previous = page;
+        if page + 1 < current_page
+            && matches!(
+                (image_lru.peek(&page), image_lru.peek(&(page + 1))),
+                (Some(first), Some(second))
+                    if crate::modes::image_view::same_resolution(first, second)
+            )
+        {
+            page += 2;
+        } else {
+            page += 1;
+        }
+    }
+    if page == current_page {
+        previous
+    } else {
+        current_page.saturating_sub(1)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::page_step;
+    use super::{has_matching_next_page, previous_spread_start};
+    use crate::{cache::new_image_cache, prelude::LoadedPage};
+    use image::{DynamicImage, RgbaImage};
 
     #[test]
-    fn page_step_matches_single_and_double_page_modes() {
-        assert_eq!(page_step(false), 1);
-        assert_eq!(page_step(true), 2);
+    fn dual_page_navigation_pairs_only_matching_resolutions() {
+        let cache = new_image_cache(8);
+        {
+            let mut cache = cache.lock().unwrap();
+            cache.put(0, test_page(0, 100, 100));
+            cache.put(1, test_page(1, 200, 100));
+            cache.put(2, test_page(2, 200, 100));
+            cache.put(3, test_page(3, 300, 100));
+        }
+        assert!(!has_matching_next_page(&cache, 0, 4));
+        assert!(has_matching_next_page(&cache, 1, 4));
+        assert_eq!(previous_spread_start(&cache, 1), 0);
+        assert_eq!(previous_spread_start(&cache, 3), 1);
+    }
+
+    fn test_page(index: usize, width: u32, height: u32) -> LoadedPage {
+        LoadedPage {
+            image: crate::cache::image_cache::PageImage::Static(DynamicImage::ImageRgba8(
+                RgbaImage::new(width, height),
+            )),
+            index,
+            filename: format!("{index}.png"),
+        }
     }
 }

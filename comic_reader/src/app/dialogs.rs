@@ -187,11 +187,6 @@ impl CBZViewerApp {
         }
 
         if self.image_view_mode.double_page_mode != self.config.double_page_mode {
-            if self.config.double_page_mode && self.current_page > 0 && self.current_page % 2 != 0 {
-                self.current_page -= 1;
-            } else if !self.config.double_page_mode {
-                self.current_page = self.current_page.min(self.total_pages.saturating_sub(1));
-            }
             self.image_view_mode.double_page_mode = self.config.double_page_mode;
             self.image_view_mode.has_initialised_zoom = false;
             self.image_view_mode.texture_cache.clear();
@@ -217,6 +212,42 @@ impl CBZViewerApp {
                 ui.add_space(8.0);
                 ui.label("A focused reader for comic archives, folders, and web comics.");
                 ui.label("Supports CBZ/ZIP and folder libraries, with optional RAR and 7z tools.");
+                ui.add_space(12.0);
+                ui.heading("Keyboard controls");
+                egui::ScrollArea::vertical()
+                    .max_height(380.0)
+                    .show(ui, |ui| {
+                        egui::Grid::new("about_keyboard_controls")
+                            .num_columns(2)
+                            .spacing([12.0, 5.0])
+                            .show(ui, |ui| {
+                                for (keys, description) in [
+                                    ("H", "Go to Home from any mode"),
+                                    ("T", "Open Traverse (folder browser) from any mode"),
+                                    ("Y", "Return to the current comic's Image View"),
+                                    ("Arrow keys", "Navigate pages or move the selection"),
+                                    ("F", "Toggle dual-page mode"),
+                                    ("B", "Bump the current page forward to realign a spread"),
+                                    ("Space / Esc (Image View)", "Switch to Thumbnail Grid"),
+                                    ("Esc (Thumbnail Grid)", "Return to Folder Browser"),
+                                    ("Enter", "Open the selected Home, folder, or thumbnail item"),
+                                    ("Esc (Folder View)", "Go up; at the root, return Home"),
+                                    ("Backspace (Folder View)", "Go to the parent folder"),
+                                    ("+ / =", "Increase grid thumbnail size"),
+                                    ("-", "Decrease grid thumbnail size"),
+                                    ("Ctrl + S", "Save the current page"),
+                                ] {
+                                    ui.label(egui::RichText::new(keys).strong());
+                                    ui.label(description);
+                                    ui.end_row();
+                                }
+                            });
+                        ui.add_space(6.0);
+                        ui.label(
+                            "In Image View, left/right follows the selected reading direction. \
+                             In grid and folder views, arrow keys move the selection.",
+                        );
+                    });
                 ui.add_space(12.0);
                 if ui.button("Close").clicked() {
                     close = true;

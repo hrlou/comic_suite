@@ -6,6 +6,33 @@ use crate::prelude::*;
 
 impl eframe::App for CBZViewerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if !ctx.wants_keyboard_input() {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::H)) {
+                self.mode = ReaderMode::Home;
+            } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::T))
+            {
+                self.mode = ReaderMode::FolderBrowser;
+            } else if self.archive_path.is_some()
+                && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Y))
+            {
+                self.mode = ReaderMode::ImageView;
+            }
+        }
+
+        if self.archive_path.is_some() && !ctx.wants_keyboard_input() {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F)) {
+                crate::ui::toolbar::set_double_page_mode(
+                    self,
+                    !self.image_view_mode.double_page_mode,
+                );
+            }
+            if self.image_view_mode.double_page_mode
+                && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::B))
+            {
+                self.bump_page();
+            }
+        }
+
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {
             self.on_save_image = true;
         }

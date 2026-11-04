@@ -123,7 +123,12 @@ impl ImageViewMode {
                 )
             };
 
-            let total_size = if self.double_page_mode {
+            let should_pair = self.double_page_mode
+                && matches!(
+                    (&loaded1, &loaded2),
+                    (Some(first), Some(second)) if same_resolution(first, second)
+                );
+            let total_size = if should_pair {
                 if let (Some(l1), Some(l2)) = (&loaded1, &loaded2) {
                     let (w1, h1) = l1.image.dimensions();
                     let (w2, h2) = l2.image.dimensions();
@@ -151,7 +156,7 @@ impl ImageViewMode {
             }
 
             if self.double_page_mode {
-                if let (Some(l1), Some(l2)) = (&loaded1, &loaded2) {
+                if should_pair && let (Some(l1), Some(l2)) = (&loaded1, &loaded2) {
                     if !self.has_initialised_zoom {
                         self.reset_zoom(image_area, l1);
                     }
@@ -200,6 +205,10 @@ impl ImageViewMode {
 
         response_opt.expect("Central panel UI always provides a response")
     }
+}
+
+pub(crate) fn same_resolution(first: &LoadedPage, second: &LoadedPage) -> bool {
+    first.image.dimensions() == second.image.dimensions()
 }
 
 fn horizontal_page_action(left: bool, right: bool, right_to_left: bool) -> Option<ModeAction> {

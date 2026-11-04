@@ -275,7 +275,7 @@ impl CBZViewerApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             let row_width = ui.available_width();
             let spacing = ui.spacing().item_spacing.x;
-            let path_width = (row_width - 32.0 - 52.0 - spacing * 2.0).max(0.0);
+            let path_width = (row_width - 32.0 - 52.0 - 32.0 - spacing * 3.0).max(0.0);
             ui.horizontal(|ui| {
                 let can_go_up = parent_directory(&self.folder_browser.current_dir).is_some();
                 if ui
@@ -306,6 +306,31 @@ impl CBZViewerApp {
                         Ok(path) => self.navigate_folder_browser_to(path),
                         Err(error) => self.folder_browser.error = Some(error),
                     }
+                }
+
+                let current_directory = self.folder_browser.current_dir.clone();
+                let is_bookmarked = self
+                    .config
+                    .bookmarks
+                    .iter()
+                    .any(|bookmark| bookmark == current_directory.to_string_lossy().as_ref());
+                if ui
+                    .add_sized(
+                        [32.0, 28.0],
+                        egui::Button::new(if is_bookmarked { "★" } else { "☆" }),
+                    )
+                    .on_hover_text(if is_bookmarked {
+                        "Remove current directory bookmark"
+                    } else {
+                        "Bookmark current directory"
+                    })
+                    .clicked()
+                {
+                    super::home_mode::toggle_bookmark(
+                        &mut self.config,
+                        &current_directory,
+                        Arc::clone(&self.ui_logger),
+                    );
                 }
             });
 

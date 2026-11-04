@@ -62,13 +62,10 @@ pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
         if app.image_view_mode.double_page_mode
             && ui
                 .button("\u{f08e}")
-                .on_hover_text("Advance one page to correct a spread alignment")
+                .on_hover_text("Bump spread alignment forward one page (B)")
                 .clicked()
-            && app.current_page + 1 < app.total_pages
         {
-            app.current_page += 1;
-            app.image_view_mode.has_initialised_zoom = false;
-            app.image_view_mode.texture_cache.clear();
+            app.bump_page();
         }
     });
 }
@@ -85,12 +82,6 @@ pub(crate) fn set_double_page_mode(app: &mut CBZViewerApp, enabled: bool) {
             logger.error(format!("Failed to save settings: {error}"), None);
         }
         return;
-    }
-
-    if enabled && app.current_page > 0 && app.current_page % 2 != 0 {
-        app.current_page -= 1;
-    } else if !enabled {
-        app.current_page = app.current_page.min(app.total_pages.saturating_sub(1));
     }
 
     app.image_view_mode.double_page_mode = enabled;
