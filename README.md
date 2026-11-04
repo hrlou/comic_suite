@@ -7,6 +7,7 @@ Comic Suite is a modular, cross-platform comic archive toolkit and reader. It pr
 ## Features
 
 - **Read CBZ (ZIP), CBR (RAR), and web-based comic archives**
+- **Browse folders from an editable path bar, open image folders as comics, and see cover thumbnails for supported archives**
 - **Fast, responsive UI with pan/zoom and dual/single page modes**
 - **Manifest support for metadata and web archives**
 - **Thumbnail generation CLI for integration with file managers**
@@ -107,7 +108,7 @@ Comic Suite is a modular, cross-platform comic archive toolkit and reader. It pr
 
 ## Usage
 
-- **comic_reader**: Open CBZ/CBR files, browse pages, pan/zoom, and view metadata.
+- **comic_reader**: Open comics or use **View → Browse Folders** to navigate directories, open folders as image comics, and browse supported archive thumbnails.
 - **comic_thumbgen**: Generate a JPEG thumbnail for a comic archive (for file manager integration or scripts).
 - **comic_archive**: Use as a Rust library in your own projects to read, write, and process comic archives.
 

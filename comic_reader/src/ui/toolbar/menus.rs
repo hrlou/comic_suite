@@ -59,6 +59,15 @@ pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
             app.mode = ReaderMode::Home;
             ui.close_menu();
         }
+        if ui
+            .add(
+                egui::Button::new("Browse Folders").selected(app.mode == ReaderMode::FolderBrowser),
+            )
+            .clicked()
+        {
+            app.mode = ReaderMode::FolderBrowser;
+            ui.close_menu();
+        }
         ui.separator();
         let has_comic = app.archive_path.is_some();
         if ui

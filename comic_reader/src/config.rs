@@ -41,6 +41,8 @@ pub struct AppConfig {
     pub right_to_left: bool,
     /// Default slideshow delay in seconds.
     pub slideshow_interval_secs: f32,
+    /// Last directory shown by the folder browser.
+    pub last_folder_directory: Option<String>,
     /// Most recently opened archive and folder paths, newest first.
     pub recent_comics: Vec<String>,
 }
@@ -54,6 +56,7 @@ impl Default for AppConfig {
             double_page_mode: DEFAULT_DUAL_PAGE_MODE,
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
             slideshow_interval_secs: 5.0,
+            last_folder_directory: None,
             recent_comics: Vec::new(),
         }
     }
@@ -155,6 +158,7 @@ mod tests {
         assert!(!config.double_page_mode);
         assert!(!config.right_to_left);
         assert_eq!(config.slideshow_interval_secs, 5.0);
+        assert_eq!(config.last_folder_directory, None);
         assert!(config.recent_comics.is_empty());
     }
 
@@ -168,6 +172,21 @@ mod tests {
         let restored: AppConfig = toml::from_str(&serialized).expect("settings deserialize");
 
         assert_eq!(restored.appearance, Appearance::Dark);
+    }
+
+    #[test]
+    fn folder_browser_path_round_trips() {
+        let config = AppConfig {
+            last_folder_directory: Some("C:\\Comics".to_string()),
+            ..AppConfig::default()
+        };
+        let serialized = toml::to_string(&config).expect("settings serialize");
+        let restored: AppConfig = toml::from_str(&serialized).expect("settings deserialize");
+
+        assert_eq!(
+            restored.last_folder_directory.as_deref(),
+            Some("C:\\Comics")
+        );
     }
 
     #[test]

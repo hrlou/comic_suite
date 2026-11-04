@@ -3,6 +3,22 @@
 use crate::{modes::ReaderMode, prelude::*};
 
 pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
+    if ui
+        .selectable_label(app.mode == ReaderMode::FolderBrowser, "\u{f07b}")
+        .on_hover_text("Browse folders")
+        .clicked()
+    {
+        app.mode = if app.mode == ReaderMode::FolderBrowser {
+            if app.archive_path.is_some() {
+                ReaderMode::ImageView
+            } else {
+                ReaderMode::Home
+            }
+        } else {
+            ReaderMode::FolderBrowser
+        };
+    }
+
     ui.add_enabled_ui(app.archive_path.is_some(), |ui| {
         let direction_label = if app.image_view_mode.right_to_left {
             "\u{f191}"

@@ -190,7 +190,7 @@ fn handle_thumbnail_grid_input(
     columns: usize,
     right_to_left: bool,
 ) -> (bool, ModeAction) {
-    let (left, right, up, down, enter, space) = ctx.input(|input| {
+    let (left, right, up, down, enter, space, escape) = ctx.input(|input| {
         (
             input.key_pressed(egui::Key::ArrowLeft),
             input.key_pressed(egui::Key::ArrowRight),
@@ -198,9 +198,13 @@ fn handle_thumbnail_grid_input(
             input.key_pressed(egui::Key::ArrowDown),
             input.key_pressed(egui::Key::Enter),
             input.key_pressed(egui::Key::Space),
+            input.key_pressed(egui::Key::Escape),
         )
     });
 
+    if escape {
+        return (false, ModeAction::ShowFolderBrowser);
+    }
     if space {
         return (false, ModeAction::ShowImage);
     }
@@ -258,6 +262,26 @@ mod tests {
 
         assert_eq!(current_page, 1);
         assert_eq!(action, ModeAction::None);
+        let _ = context.end_pass();
+    }
+
+    #[test]
+    fn escape_from_thumbnail_grid_returns_to_folder_browser() {
+        let context = egui::Context::default();
+        let mut current_page = 0;
+        let mut input = egui::RawInput::default();
+        input.events.push(egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        context.begin_pass(input);
+
+        let (_, action) = handle_thumbnail_grid_input(&context, &mut current_page, 10, 5, false);
+
+        assert_eq!(action, ModeAction::ShowFolderBrowser);
         let _ = context.end_pass();
     }
 }

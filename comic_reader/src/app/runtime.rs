@@ -27,6 +27,11 @@ impl eframe::App for CBZViewerApp {
         }
 
         self.update_window_title(ctx);
+        if self.mode == ReaderMode::FolderBrowser {
+            self.persist_folder_browser_directory();
+        }
+        self.display_top_bar(ctx);
+        self.display_bottom_bar(ctx);
 
         if self.show_manifest_editor {
             if let Ok(mut logger) = self.ui_logger.lock() {
@@ -36,7 +41,9 @@ impl eframe::App for CBZViewerApp {
             self.preload_images(ctx, archive);
         }
 
-        if self.total_pages > 0 && self.mode != ReaderMode::Home {
+        if self.mode == ReaderMode::FolderBrowser {
+            self.display_folder_browser(ctx);
+        } else if self.total_pages > 0 && self.mode != ReaderMode::Home {
             self.show_reader_mode(ctx);
         } else {
             self.display_main_empty(ctx);
@@ -52,8 +59,6 @@ impl eframe::App for CBZViewerApp {
         self.show_about(ctx);
         self.on_changes(ctx);
         self.show_comic_export_progress(ctx);
-        self.display_top_bar(ctx);
-        self.display_bottom_bar(ctx);
 
         if let Ok(mut logger) = self.ui_logger.lock() {
             logger.clear_expired();

@@ -2,7 +2,7 @@
 
 use super::CBZViewerApp;
 use crate::prelude::*;
-use std::path::PathBuf;
+use std::{path::PathBuf, process::Command};
 
 #[derive(Clone)]
 pub(crate) enum RecentCover {
@@ -31,6 +31,14 @@ impl CBZViewerApp {
                         let folder = open_tile(ui, "\u{f07b}", "Open a folder");
                         if folder.clicked() {
                             self.on_open_folder = true;
+                        }
+                    });
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space((ui.available_width() - 230.0).max(0.0) * 0.5);
+                        let traverse = open_tile(ui, "\u{f07b}", "Traverse");
+                        if traverse.clicked() {
+                            self.mode = crate::modes::ReaderMode::FolderBrowser;
                         }
                     });
                 });
@@ -73,7 +81,7 @@ impl CBZViewerApp {
                         for recent in &recent_paths {
                             let path = PathBuf::from(recent);
                             self.ensure_recent_cover(&path, ctx);
-                            if self.draw_recent_card(ui, &path, ctx) {
+                            if self.draw_recent_card(ui, &path, ctx, false) {
                                 self.new_page = Some(path);
                             }
                             ui.add_space(12.0);
@@ -84,7 +92,7 @@ impl CBZViewerApp {
         });
     }
 
-    fn ensure_recent_cover(&self, path: &PathBuf, ctx: &egui::Context) {
+    pub(super) fn ensure_recent_cover(&self, path: &PathBuf, ctx: &egui::Context) {
         {
             let mut covers = self.recent_cover_images.lock().unwrap();
             if covers.contains_key(path) {
@@ -97,7 +105,6 @@ impl CBZViewerApp {
         let covers = Arc::clone(&self.recent_cover_images);
         let semaphore = Arc::clone(&self.recent_cover_semaphore);
         let ctx = ctx.clone();
-        let use_temp_files = self.config.web_cache_to_temp_files;
         let logger = Arc::clone(&self.ui_logger);
         tokio::spawn(async move {
             let result = async {
@@ -105,20 +112,10 @@ impl CBZViewerApp {
                     .acquire()
                     .await
                     .map_err(|error| format!("Cover loader stopped: {error}"))?;
-                let mut archive = ImageArchive::process_with_web_cache(&path, use_temp_files)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                let filename = archive
-                    .list_images()
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| "No images found in archive".to_string())?;
-                let bytes = archive
-                    .read_image_by_name(&filename)
-                    .await
-                    .map_err(|error| error.to_string())?;
+                let cover_path = path.clone();
                 tokio::task::spawn_blocking(move || {
-                    let image = image::load_from_memory(&bytes)
+                    let thumbnail = generate_recent_thumbnail(&cover_path)?;
+                    let image = image::load_from_memory(&thumbnail)
                         .map_err(|error| error.to_string())?
                         .thumbnail(240, 180)
                         .to_rgba8();
@@ -150,7 +147,13 @@ impl CBZViewerApp {
         });
     }
 
-    fn draw_recent_card(&mut self, ui: &mut egui::Ui, path: &PathBuf, ctx: &egui::Context) -> bool {
+    pub(super) fn draw_recent_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        path: &PathBuf,
+        ctx: &egui::Context,
+        selected: bool,
+    ) -> bool {
         let cover = self
             .recent_cover_images
             .lock()
@@ -190,47 +193,54 @@ impl CBZViewerApp {
             card_size,
             egui::Layout::top_down(egui::Align::Center),
             |ui| {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.set_min_size(card_size - ui.spacing().item_spacing);
-                    ui.vertical_centered(|ui| {
-                        let cover_area = egui::vec2(188.0, 174.0);
-                        ui.allocate_ui_with_layout(
-                            cover_area,
-                            egui::Layout::centered_and_justified(egui::Direction::TopDown),
-                            |ui| match &cover {
-                                RecentCover::Ready { .. } => {
-                                    if let Some(texture) = self.recent_cover_textures.get(path) {
-                                        ui.add(
-                                            egui::Image::new(texture)
-                                                .max_size(egui::vec2(180.0, 166.0)),
-                                        );
+                egui::Frame::group(ui.style())
+                    .fill(if selected {
+                        ui.visuals().selection.bg_fill
+                    } else {
+                        ui.visuals().widgets.noninteractive.bg_fill
+                    })
+                    .show(ui, |ui| {
+                        ui.set_min_size(card_size - ui.spacing().item_spacing);
+                        ui.vertical_centered(|ui| {
+                            let cover_area = egui::vec2(188.0, 174.0);
+                            ui.allocate_ui_with_layout(
+                                cover_area,
+                                egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                                |ui| match &cover {
+                                    RecentCover::Ready { .. } => {
+                                        if let Some(texture) = self.recent_cover_textures.get(path)
+                                        {
+                                            ui.add(
+                                                egui::Image::new(texture)
+                                                    .max_size(egui::vec2(180.0, 166.0)),
+                                            );
+                                        }
                                     }
-                                }
-                                RecentCover::Loading => {
-                                    ui.spinner();
-                                }
-                                RecentCover::Failed(_) => {
-                                    ui.label(
-                                        egui::RichText::new("\u{f1c6}")
-                                            .font(egui::FontId::proportional(44.0)),
-                                    );
-                                    ui.label("Cover unavailable");
-                                }
-                            },
-                        );
-                        ui.add_space(4.0);
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(title).strong())
-                                .truncate()
-                                .wrap_mode(egui::TextWrapMode::Truncate),
-                        );
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(recent.as_ref()).small())
-                                .truncate()
-                                .wrap_mode(egui::TextWrapMode::Truncate),
-                        );
+                                    RecentCover::Loading => {
+                                        ui.spinner();
+                                    }
+                                    RecentCover::Failed(_) => {
+                                        ui.label(
+                                            egui::RichText::new("\u{f1c6}")
+                                                .font(egui::FontId::proportional(44.0)),
+                                        );
+                                        ui.label("Cover unavailable");
+                                    }
+                                },
+                            );
+                            ui.add_space(4.0);
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(title).strong())
+                                    .truncate()
+                                    .wrap_mode(egui::TextWrapMode::Truncate),
+                            );
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(recent.as_ref()).small())
+                                    .truncate()
+                                    .wrap_mode(egui::TextWrapMode::Truncate),
+                            );
+                        });
                     });
-                });
             },
         );
         ui.interact(
@@ -241,6 +251,63 @@ impl CBZViewerApp {
         .on_hover_text(hover_text)
         .clicked()
     }
+}
+
+fn generate_recent_thumbnail(path: &PathBuf) -> Result<Vec<u8>, String> {
+    let thumbgen = thumbgen_executable()?;
+    let output_dir = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let output_path = output_dir.path().join("cover.jpg");
+
+    let mut command = Command::new(thumbgen);
+    command.arg(path).arg(&output_path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+
+    let output = command
+        .output()
+        .map_err(|error| format!("Failed to launch comic_thumbgen: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let details = if stderr.trim().is_empty() {
+            stdout.trim()
+        } else {
+            stderr.trim()
+        };
+        return Err(format!(
+            "comic_thumbgen failed for {} ({}): {}",
+            path.display(),
+            output.status,
+            details
+        ));
+    }
+
+    std::fs::read(&output_path)
+        .map_err(|error| format!("comic_thumbgen did not write its thumbnail: {error}"))
+}
+
+fn thumbgen_executable() -> Result<PathBuf, String> {
+    let executable_name = if cfg!(windows) {
+        "comic_thumbgen.exe"
+    } else {
+        "comic_thumbgen"
+    };
+
+    if let Ok(reader_executable) = std::env::current_exe()
+        && let Some(directory) = reader_executable.parent()
+    {
+        let sibling = directory.join(executable_name);
+        if sibling.is_file() {
+            return Ok(sibling);
+        }
+    }
+
+    which::which(executable_name).map_err(|error| {
+        format!("comic_thumbgen was not found beside the reader or on PATH: {error}")
+    })
 }
 
 fn open_tile(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {

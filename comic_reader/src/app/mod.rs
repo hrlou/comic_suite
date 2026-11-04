@@ -8,11 +8,13 @@ mod actions;
 mod archive;
 mod dialogs;
 mod export;
+mod folder_browser;
 mod home;
 mod runtime;
 
 use crate::modes::{ImageViewMode, ModeAction, ReaderMode, ThumbnailMode};
 use crate::prelude::*;
+use folder_browser::FolderBrowserMode;
 use home::RecentCover;
 use std::collections::HashMap;
 
@@ -36,6 +38,7 @@ pub struct CBZViewerApp {
     pub(crate) ui_logger: Arc<Mutex<UiLogger>>,
     pub(crate) image_view_mode: ImageViewMode,
     pub(crate) thumbnail_mode: ThumbnailMode,
+    pub(crate) folder_browser: FolderBrowserMode,
     pub(crate) mode: ReaderMode,
     pub(crate) loading_pages: Arc<Mutex<HashSet<usize>>>,
     pub(crate) failed_pages: Arc<Mutex<std::collections::HashMap<usize, Instant>>>,
@@ -76,6 +79,7 @@ impl Default for CBZViewerApp {
             ui_logger: Arc::new(Mutex::new(UiLogger::new())),
             image_view_mode: ImageViewMode::new(),
             thumbnail_mode: ThumbnailMode::new(),
+            folder_browser: FolderBrowserMode::new(None),
             mode: ReaderMode::Home,
             loading_pages: Arc::new(Mutex::new(HashSet::new())),
             failed_pages: Arc::new(Mutex::new(std::collections::HashMap::new())),
@@ -125,6 +129,12 @@ impl CBZViewerApp {
         app.image_view_mode.double_page_mode = app.config.double_page_mode;
         app.image_view_mode.right_to_left = app.config.right_to_left;
         app.slideshow_interval_secs = app.config.slideshow_interval_secs;
+        app.folder_browser = FolderBrowserMode::new(
+            app.config
+                .last_folder_directory
+                .as_deref()
+                .map(std::path::Path::new),
+        );
         if let Some(path) = path {
             let _ = futures::executor::block_on(app.load_new_file(path));
         }
@@ -161,6 +171,7 @@ impl CBZViewerApp {
                 self.current_page = selected_page;
                 action
             }
+            ReaderMode::FolderBrowser => ModeAction::None,
         };
 
         match action {
@@ -168,6 +179,7 @@ impl CBZViewerApp {
             ModeAction::PreviousPage => self.goto_prev_page(),
             ModeAction::NextPage => self.goto_next_page(),
             ModeAction::ShowThumbnails => self.mode = ReaderMode::ThumbnailGrid,
+            ModeAction::ShowFolderBrowser => self.mode = ReaderMode::FolderBrowser,
             ModeAction::ShowImage => self.mode = ReaderMode::ImageView,
             ModeAction::SelectPage(page) => {
                 self.goto_page(page);

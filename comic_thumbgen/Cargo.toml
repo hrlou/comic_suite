@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-comic_archive = { path = "../comic_archive" }
+comic_archive = { path = "../comic_archive", features = ["async", "7z", "rar"] }
 image = "0.25.1"
 log = "0.4.21"
 thiserror = "1.0.61"

@@ -19,6 +19,8 @@ pub(crate) enum ReaderMode {
     ImageView,
     /// Virtualized grid of comic pages.
     ThumbnailGrid,
+    /// Browse folders and supported comic archives on disk.
+    FolderBrowser,
 }
 
 impl ReaderMode {
@@ -26,6 +28,7 @@ impl ReaderMode {
         match self {
             Self::ImageView => Self::ThumbnailGrid,
             Self::ThumbnailGrid => Self::ImageView,
+            Self::FolderBrowser => Self::ThumbnailGrid,
             Self::Home => Self::Home,
         }
     }
@@ -39,6 +42,7 @@ pub(crate) enum ModeAction {
     PreviousPage,
     NextPage,
     ShowThumbnails,
+    ShowFolderBrowser,
     ShowImage,
     SelectPage(usize),
 }
@@ -61,6 +65,10 @@ mod tests {
         assert_eq!(
             ReaderMode::ThumbnailGrid.toggle_thumbnail_grid(),
             ReaderMode::ImageView
+        );
+        assert_eq!(
+            ReaderMode::FolderBrowser.toggle_thumbnail_grid(),
+            ReaderMode::ThumbnailGrid
         );
         assert_eq!(ReaderMode::Home.toggle_thumbnail_grid(), ReaderMode::Home);
     }

@@ -55,6 +55,7 @@ impl CBZViewerApp {
         new_self.recent_cover_images = Arc::clone(&self.recent_cover_images);
         new_self.recent_cover_textures = std::mem::take(&mut self.recent_cover_textures);
         new_self.recent_cover_semaphore = Arc::clone(&self.recent_cover_semaphore);
+        new_self.folder_browser = self.folder_browser.clone();
         new_self.show_settings = self.show_settings;
         new_self.show_about = self.show_about;
         new_self.image_view_mode.double_page_mode = self.config.double_page_mode;

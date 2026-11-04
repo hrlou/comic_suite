@@ -90,7 +90,9 @@ impl CBZViewerApp {
     pub fn display_bottom_bar(&mut self, ctx: &Context) {
         egui::TopBottomPanel::bottom("bottom_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                if self.archive_path.is_some() {
+                if self.archive_path.is_some()
+                    && self.mode != crate::modes::ReaderMode::FolderBrowser
+                {
                     toolbar::ui_zoom_slider(self, ui);
                     ui.separator();
                     toolbar::ui_goto_page(self, ui);
