@@ -73,6 +73,8 @@ pub struct AppConfig {
     pub last_folder_directory: Option<String>,
     /// Most recently opened archive and folder paths, newest first.
     pub recent_comics: Vec<String>,
+    /// User-bookmarked comic and folder paths.
+    pub bookmarks: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -86,6 +88,7 @@ impl Default for AppConfig {
             slideshow_interval_secs: 5.0,
             last_folder_directory: None,
             recent_comics: Vec::new(),
+            bookmarks: Vec::new(),
         }
     }
 }
@@ -97,6 +100,17 @@ impl AppConfig {
         self.recent_comics.retain(|recent| recent != &path);
         self.recent_comics.insert(0, path);
         self.recent_comics.truncate(12);
+    }
+
+    pub fn toggle_bookmark(&mut self, path: &std::path::Path) -> bool {
+        let path = path.to_string_lossy().into_owned();
+        if let Some(index) = self.bookmarks.iter().position(|bookmark| bookmark == &path) {
+            self.bookmarks.remove(index);
+            false
+        } else {
+            self.bookmarks.push(path);
+            true
+        }
     }
 
     /// Load settings from the platform configuration directory.
@@ -188,6 +202,22 @@ mod tests {
         assert_eq!(config.slideshow_interval_secs, 5.0);
         assert_eq!(config.last_folder_directory, None);
         assert!(config.recent_comics.is_empty());
+        assert!(config.bookmarks.is_empty());
+    }
+
+    #[test]
+    fn bookmarks_round_trip_and_toggle_without_duplicates() {
+        let mut config = AppConfig::default();
+        let path = std::path::Path::new("C:\\Comics\\series.cbz");
+
+        assert!(config.toggle_bookmark(path));
+        assert!(!config.toggle_bookmark(path));
+        assert!(config.bookmarks.is_empty());
+        assert!(config.toggle_bookmark(path));
+
+        let serialized = toml::to_string(&config).expect("settings serialize");
+        let restored: AppConfig = toml::from_str(&serialized).expect("settings deserialize");
+        assert_eq!(restored.bookmarks, vec!["C:\\Comics\\series.cbz"]);
     }
 
     #[test]

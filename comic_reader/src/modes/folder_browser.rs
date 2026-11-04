@@ -11,9 +11,17 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
 enum FolderEntry {
-    Directory { path: PathBuf, name: String },
-    Archive { path: PathBuf },
-    ComicFolder { path: PathBuf },
+    Directory {
+        path: PathBuf,
+        name: String,
+        inspection_error: Option<String>,
+    },
+    Archive {
+        path: PathBuf,
+    },
+    ComicFolder {
+        path: PathBuf,
+    },
 }
 
 #[derive(Clone)]
@@ -67,14 +75,46 @@ impl FolderBrowserMode {
         }
     }
 
+    pub(crate) fn refresh_current_directory(&mut self) -> Result<(), String> {
+        let path = self.current_dir.clone();
+        if self.set_directory(path) {
+            Ok(())
+        } else {
+            self.entries.clear();
+            self.selected_entry = 0;
+            Err(self
+                .error
+                .clone()
+                .unwrap_or_else(|| "Could not refresh the folder browser directory".to_string()))
+        }
+    }
+
     fn path_from_text(&self) -> Result<PathBuf, String> {
-        let path = PathBuf::from(self.path_text.trim());
+        let path = directory_path_from_text(self.path_text.trim())?;
         if path.as_os_str().is_empty() {
             Err("Enter a directory path.".to_string())
         } else {
             Ok(path)
         }
     }
+}
+
+fn directory_path_from_text(text: &str) -> Result<PathBuf, String> {
+    if text.is_empty() {
+        return Err("Enter a directory path.".to_string());
+    }
+
+    #[cfg(windows)]
+    if text.len() == 2 && text.as_bytes()[1] == b':' {
+        return Ok(PathBuf::from(format!("{text}\\")));
+    }
+
+    Ok(PathBuf::from(text))
+}
+
+fn parent_directory(path: &Path) -> Option<&Path> {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
 }
 
 fn scan_directory(path: &Path) -> Result<Vec<FolderEntry>, String> {
@@ -90,15 +130,25 @@ fn scan_directory(path: &Path) -> Result<Vec<FolderEntry>, String> {
             .map_err(|error| format!("Could not inspect {}: {error}", entry.path().display()))?;
         if metadata.is_dir() {
             let child_path = entry.path();
-            match classify_directory(&child_path)? {
-                DirectoryKind::Traversable => entries.push(FolderEntry::Directory {
-                    path: child_path,
-                    name: entry.file_name().to_string_lossy().into_owned(),
-                }),
-                DirectoryKind::ImagesOnly => {
-                    entries.push(FolderEntry::ComicFolder { path: child_path })
+            let name = entry.file_name().to_string_lossy().into_owned();
+            match classify_directory(&child_path) {
+                Ok(DirectoryKind::Traversable | DirectoryKind::Empty) => {
+                    entries.push(FolderEntry::Directory {
+                        path: child_path,
+                        name,
+                        inspection_error: None,
+                    });
                 }
-                DirectoryKind::Empty => {}
+                Ok(DirectoryKind::ImagesOnly) => {
+                    entries.push(FolderEntry::ComicFolder { path: child_path });
+                }
+                Err(error) => {
+                    entries.push(FolderEntry::Directory {
+                        path: child_path,
+                        name,
+                        inspection_error: Some(error),
+                    });
+                }
             }
         } else if metadata.is_file() && is_comic_archive(&entry.path(), &extensions) {
             entries.push(FolderEntry::Archive { path: entry.path() });
@@ -158,6 +208,10 @@ fn classify_directory(path: &Path) -> Result<DirectoryKind, String> {
     }
 }
 
+pub(crate) fn is_comic_folder(path: &Path) -> bool {
+    matches!(classify_directory(path), Ok(DirectoryKind::ImagesOnly))
+}
+
 fn is_comic_archive(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
@@ -179,6 +233,15 @@ fn is_image(path: &Path) -> bool {
 }
 
 impl CBZViewerApp {
+    pub(crate) fn open_bookmark_path(&mut self, path: PathBuf) {
+        if path.is_dir() && !is_comic_folder(&path) {
+            self.navigate_folder_browser_to(path);
+            self.mode = crate::modes::ReaderMode::FolderBrowser;
+        } else {
+            self.new_page = Some(path);
+        }
+    }
+
     pub(crate) fn persist_folder_browser_directory(&mut self) {
         let path = self
             .folder_browser
@@ -203,6 +266,7 @@ impl CBZViewerApp {
 
     fn navigate_folder_browser_to(&mut self, path: PathBuf) {
         if self.folder_browser.set_directory(path) {
+            self.home_mode.clear_memory_cache();
             self.persist_folder_browser_directory();
         }
     }
@@ -213,7 +277,7 @@ impl CBZViewerApp {
             let spacing = ui.spacing().item_spacing.x;
             let path_width = (row_width - 32.0 - 52.0 - spacing * 2.0).max(0.0);
             ui.horizontal(|ui| {
-                let can_go_up = self.folder_browser.current_dir.parent().is_some();
+                let can_go_up = parent_directory(&self.folder_browser.current_dir).is_some();
                 if ui
                     .add_enabled_ui(can_go_up, |ui| {
                         ui.add_sized([32.0, 28.0], egui::Button::new("\u{f062}"))
@@ -221,7 +285,7 @@ impl CBZViewerApp {
                     .inner
                     .on_hover_text("Go to parent folder")
                     .clicked()
-                    && let Some(parent) = self.folder_browser.current_dir.parent()
+                    && let Some(parent) = parent_directory(&self.folder_browser.current_dir)
                 {
                     self.navigate_folder_browser_to(parent.to_path_buf());
                 }
@@ -294,11 +358,11 @@ impl CBZViewerApp {
                         }
                     }
                 }
-                if back && let Some(parent) = self.folder_browser.current_dir.parent() {
+                if back && let Some(parent) = parent_directory(&self.folder_browser.current_dir) {
                     requested_directory = Some(parent.to_path_buf());
                 }
                 if escape {
-                    if let Some(parent) = self.folder_browser.current_dir.parent() {
+                    if let Some(parent) = parent_directory(&self.folder_browser.current_dir) {
                         requested_directory = Some(parent.to_path_buf());
                     } else {
                         self.mode = crate::modes::ReaderMode::Home;
@@ -325,8 +389,26 @@ impl CBZViewerApp {
                     let entry = &entries[index];
                     let is_selected = index == self.folder_browser.selected_entry;
                     match entry {
-                        FolderEntry::Directory { path, name } => {
-                            let response = draw_folder_tile(ui, path, name, rect, is_selected);
+                        FolderEntry::Directory {
+                            path,
+                            name,
+                            inspection_error,
+                        } => {
+                            let response = draw_folder_tile(
+                                ui,
+                                path,
+                                name,
+                                inspection_error.as_deref(),
+                                rect,
+                                is_selected,
+                            );
+                            super::home_mode::draw_bookmark_toggle(
+                                ui,
+                                rect,
+                                path,
+                                &mut self.config,
+                                Arc::clone(&self.ui_logger),
+                            );
                             if pointer_moved && response.hovered() {
                                 self.folder_browser.selected_entry = index;
                             }
@@ -338,14 +420,31 @@ impl CBZViewerApp {
                             }
                         }
                         FolderEntry::Archive { path } | FolderEntry::ComicFolder { path } => {
-                            self.ensure_recent_cover(path, ctx);
+                            self.home_mode.ensure_recent_cover(
+                                path,
+                                ctx,
+                                Arc::clone(&self.ui_logger),
+                            );
                             if pointer_moved && ui.rect_contains_pointer(rect) {
                                 self.folder_browser.selected_entry = index;
                             }
-                            if self.draw_recent_grid_tile(ui, path, ctx, rect, is_selected) {
+                            if self.home_mode.draw_recent_grid_tile(
+                                ui,
+                                path,
+                                ctx,
+                                rect,
+                                is_selected,
+                            ) {
                                 self.folder_browser.selected_entry = index;
                                 requested_comic = Some(path.clone());
                             }
+                            super::home_mode::draw_bookmark_toggle(
+                                ui,
+                                rect,
+                                path,
+                                &mut self.config,
+                                Arc::clone(&self.ui_logger),
+                            );
                         }
                     }
                 },
@@ -365,6 +464,7 @@ fn draw_folder_tile(
     ui: &mut egui::Ui,
     path: &Path,
     name: &str,
+    inspection_error: Option<&str>,
     rect: egui::Rect,
     selected: bool,
 ) -> egui::Response {
@@ -399,18 +499,27 @@ fn draw_folder_tile(
         egui::FontId::proportional(14.0),
         ui.visuals().text_color(),
     );
-    ui.interact(
+    let response = ui.interact(
         rect,
         egui::Id::new(("folder_browser_directory", path)),
         egui::Sense::click(),
-    )
-    .on_hover_text(format!("Open folder {}", path.display()))
+    );
+    if let Some(error) = inspection_error {
+        response.on_hover_text(format!(
+            "Could not inspect this folder. Open it to see the access error.\n{error}"
+        ))
+    } else {
+        response.on_hover_text(format!("Open folder {}", path.display()))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FolderBrowserMode, FolderEntry, scan_directory};
+    use super::{
+        FolderBrowserMode, FolderEntry, directory_path_from_text, parent_directory, scan_directory,
+    };
     use crate::modes::grid::{grid_item_order, move_grid_selection};
+    use std::path::PathBuf;
 
     #[test]
     fn directory_scan_lists_subfolders_and_only_enabled_archive_types() {
@@ -435,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn image_only_directory_is_a_comic_but_archive_folder_is_traversable() {
+    fn image_only_directory_is_a_comic_and_empty_folder_is_browsable() {
         let directory = tempfile::tempdir().unwrap();
         let image_comic = directory.path().join("image comic");
         std::fs::create_dir(&image_comic).unwrap();
@@ -454,11 +563,11 @@ mod tests {
         assert!(entries.iter().any(
             |entry| matches!(entry, FolderEntry::Directory { path, .. } if path == &archive_comic)
         ));
-        assert!(!entries.iter().any(|entry| matches!(
-            entry,
-            FolderEntry::Directory { path, .. } | FolderEntry::ComicFolder { path }
-                if path == &empty
-        )));
+        assert!(
+            entries.iter().any(
+                |entry| matches!(entry, FolderEntry::Directory { path, .. } if path == &empty)
+            )
+        );
     }
 
     #[test]
@@ -493,5 +602,39 @@ mod tests {
 
         assert_eq!(browser.current_dir, directory.path());
         assert_eq!(browser.path_text, directory.path().to_string_lossy());
+    }
+
+    #[test]
+    fn refreshing_current_directory_picks_up_external_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut browser = FolderBrowserMode::new(Some(directory.path()));
+        assert!(browser.entries.is_empty());
+
+        let new_folder = directory.path().join("new folder");
+        std::fs::create_dir(&new_folder).unwrap();
+        browser.refresh_current_directory().unwrap();
+
+        assert!(browser.entries.iter().any(
+            |entry| matches!(entry, FolderEntry::Directory { path, .. } if path == &new_folder)
+        ));
+    }
+
+    #[test]
+    fn path_input_rejects_empty_paths_and_accepts_absolute_paths() {
+        assert!(directory_path_from_text("").is_err());
+        let path = directory_path_from_text("some/folder").unwrap();
+        assert_eq!(path, PathBuf::from("some/folder"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn drive_root_is_a_valid_navigation_target_and_has_no_parent() {
+        let root = directory_path_from_text("C:").unwrap();
+        assert_eq!(root, PathBuf::from("C:\\"));
+        assert!(parent_directory(&root).is_none());
+        assert_eq!(
+            parent_directory(std::path::Path::new("C:\\Users")),
+            Some(std::path::Path::new("C:\\"))
+        );
     }
 }

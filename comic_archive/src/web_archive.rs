@@ -242,10 +242,7 @@ impl<T: ImageArchiveTrait + Send + Sync> ImageArchiveTrait for WebImageArchive<T
         let mut chunk = [0; 16 * 1024];
         loop {
             let count = resp.read(&mut chunk).map_err(|e| {
-                ArchiveError::NetworkError(format!(
-                    "Failed to read bytes from {}: {}",
-                    filename, e
-                ))
+                ArchiveError::NetworkError(format!("Failed to read bytes from {}: {}", filename, e))
             })?;
             if count == 0 {
                 break;
@@ -284,10 +281,7 @@ impl<T: ImageArchiveTrait + Send + Sync> ImageArchiveTrait for WebImageArchive<T
         let mut bytes = Vec::new();
         loop {
             let chunk = resp.chunk().await.map_err(|e| {
-                ArchiveError::NetworkError(format!(
-                    "Failed to read bytes from {}: {}",
-                    filename, e
-                ))
+                ArchiveError::NetworkError(format!("Failed to read bytes from {}: {}", filename, e))
             })?;
             let Some(chunk) = chunk else {
                 break;
@@ -369,10 +363,7 @@ impl<T: ImageArchiveTrait> ImageArchiveTrait for WebImageArchive<T> {
         let mut chunk = [0; 16 * 1024];
         loop {
             let count = resp.read(&mut chunk).map_err(|e| {
-                ArchiveError::NetworkError(format!(
-                    "Failed to read bytes from {}: {}",
-                    filename, e
-                ))
+                ArchiveError::NetworkError(format!("Failed to read bytes from {}: {}", filename, e))
             })?;
             if count == 0 {
                 break;

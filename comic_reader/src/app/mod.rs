@@ -8,13 +8,13 @@ mod actions;
 mod archive;
 mod dialogs;
 mod export;
-mod home;
 mod runtime;
 
-use crate::modes::{FolderBrowserMode, ImageViewMode, ModeAction, ReaderMode, ThumbnailMode};
+use crate::modes::{
+    FolderBrowserMode, HomeMode, ImageViewMode, ModeAction, ReaderMode, ThumbnailMode,
+    home_mode::HomeAction,
+};
 use crate::prelude::*;
-use home::RecentCover;
-use std::collections::HashMap;
 
 struct ComicExportProgress {
     completed_pages: usize,
@@ -38,6 +38,7 @@ pub struct CBZViewerApp {
     pub(crate) thumbnail_mode: ThumbnailMode,
     pub(crate) folder_browser: FolderBrowserMode,
     pub(crate) mode: ReaderMode,
+    pub(crate) last_displayed_mode: ReaderMode,
     pub(crate) loading_pages: Arc<Mutex<HashSet<usize>>>,
     pub(crate) failed_pages: Arc<Mutex<std::collections::HashMap<usize, Instant>>>,
     pub(crate) page_goto_box: String,
@@ -45,9 +46,7 @@ pub struct CBZViewerApp {
     pub(crate) show_settings: bool,
     pub(crate) show_about: bool,
     pub(crate) config: AppConfig,
-    pub(super) recent_cover_images: Arc<Mutex<HashMap<PathBuf, RecentCover>>>,
-    pub(super) recent_cover_textures: HashMap<PathBuf, TextureHandle>,
-    pub(super) recent_cover_semaphore: Arc<tokio::sync::Semaphore>,
+    pub(crate) home_mode: HomeMode,
     pub(crate) on_goto_page: bool,
     pub(crate) on_new_comic: bool,
     pub(crate) on_open_comic: bool,
@@ -79,6 +78,7 @@ impl Default for CBZViewerApp {
             thumbnail_mode: ThumbnailMode::new(),
             folder_browser: FolderBrowserMode::new(None),
             mode: ReaderMode::Home,
+            last_displayed_mode: ReaderMode::Home,
             loading_pages: Arc::new(Mutex::new(HashSet::new())),
             failed_pages: Arc::new(Mutex::new(std::collections::HashMap::new())),
             page_goto_box: "1".to_string(),
@@ -86,9 +86,7 @@ impl Default for CBZViewerApp {
             show_settings: false,
             show_about: false,
             config: AppConfig::default(),
-            recent_cover_images: Arc::new(Mutex::new(HashMap::new())),
-            recent_cover_textures: HashMap::new(),
-            recent_cover_semaphore: Arc::new(tokio::sync::Semaphore::new(3)),
+            home_mode: HomeMode::default(),
             on_goto_page: false,
             on_new_comic: false,
             on_open_comic: false,
@@ -144,7 +142,22 @@ impl CBZViewerApp {
         Ok(app)
     }
 
-    fn show_reader_mode(&mut self, ctx: &egui::Context) {
+    pub(crate) fn show_reader_mode(&mut self, ctx: &egui::Context) {
+        if self.mode == ReaderMode::Home {
+            match self
+                .home_mode
+                .show(ctx, &mut self.config, Arc::clone(&self.ui_logger))
+            {
+                HomeAction::None => {}
+                HomeAction::OpenComic => self.on_open_comic = true,
+                HomeAction::OpenFolder => self.on_open_folder = true,
+                HomeAction::BrowseFolders => self.mode = ReaderMode::FolderBrowser,
+                HomeAction::OpenRecent(path) => self.new_page = Some(path),
+                HomeAction::OpenBookmark(path) => self.open_bookmark_path(path),
+            }
+            return;
+        }
+
         let action = match self.mode {
             ReaderMode::Home => ModeAction::None,
             ReaderMode::ImageView => self.image_view_mode.show(

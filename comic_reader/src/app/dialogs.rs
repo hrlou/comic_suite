@@ -147,8 +147,7 @@ impl CBZViewerApp {
                     {
                         match crate::cache::thumbnail_cache::clear() {
                             Ok(()) => {
-                                self.recent_cover_images.lock().unwrap().clear();
-                                self.recent_cover_textures.clear();
+                                self.home_mode.clear_memory_cache();
                                 if let Ok(mut logger) = self.ui_logger.lock() {
                                     logger.info("Cover thumbnail cache cleared", Some(3));
                                 }

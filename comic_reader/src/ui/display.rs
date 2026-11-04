@@ -5,7 +5,8 @@ use crate::ui::toolbar;
 
 impl CBZViewerApp {
     pub fn display_main_empty(&mut self, ctx: &egui::Context) {
-        self.display_home(ctx);
+        self.mode = crate::modes::ReaderMode::Home;
+        self.show_reader_mode(ctx);
     }
 
     pub fn display_manifest_editor(&mut self, ctx: &egui::Context) {

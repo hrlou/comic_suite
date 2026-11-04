@@ -52,9 +52,8 @@ impl CBZViewerApp {
         // Optionally preserve logger or other fields if needed
         new_self.ui_logger = Arc::clone(&self.ui_logger);
         new_self.config = self.config.clone();
-        new_self.recent_cover_images = Arc::clone(&self.recent_cover_images);
-        new_self.recent_cover_textures = std::mem::take(&mut self.recent_cover_textures);
-        new_self.recent_cover_semaphore = Arc::clone(&self.recent_cover_semaphore);
+        new_self.home_mode = self.home_mode.clone();
+        new_self.home_mode.clear_memory_cache();
         new_self.folder_browser = self.folder_browser.clone();
         new_self.show_settings = self.show_settings;
         new_self.show_about = self.show_about;

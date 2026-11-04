@@ -33,6 +33,22 @@ impl eframe::App for CBZViewerApp {
         self.display_top_bar(ctx);
         self.display_bottom_bar(ctx);
 
+        if self.last_displayed_mode != self.mode {
+            match self.mode {
+                ReaderMode::FolderBrowser => {
+                    self.home_mode.clear_memory_cache();
+                    if let Err(error) = self.folder_browser.refresh_current_directory()
+                        && let Ok(mut logger) = self.ui_logger.lock()
+                    {
+                        logger.warn(format!("Could not refresh folder browser: {error}"), None);
+                    }
+                }
+                ReaderMode::Home => self.home_mode.clear_memory_cache(),
+                ReaderMode::ImageView | ReaderMode::ThumbnailGrid => {}
+            }
+            self.last_displayed_mode = self.mode;
+        }
+
         if self.show_manifest_editor {
             if let Ok(mut logger) = self.ui_logger.lock() {
                 logger.clear_expired();
