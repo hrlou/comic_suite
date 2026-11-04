@@ -52,6 +52,9 @@ impl CBZViewerApp {
         // Optionally preserve logger or other fields if needed
         new_self.ui_logger = Arc::clone(&self.ui_logger);
         new_self.config = self.config.clone();
+        new_self.recent_cover_images = Arc::clone(&self.recent_cover_images);
+        new_self.recent_cover_textures = std::mem::take(&mut self.recent_cover_textures);
+        new_self.recent_cover_semaphore = Arc::clone(&self.recent_cover_semaphore);
         new_self.show_settings = self.show_settings;
         new_self.show_about = self.show_about;
         new_self.image_view_mode.double_page_mode = self.config.double_page_mode;
@@ -69,7 +72,7 @@ impl CBZViewerApp {
             new_self.is_web_archive = guard.manifest.meta.web_archive;
             new_self.web_cache_monitor = guard.backend.web_cache_monitor();
         }
-        new_self.archive_path = Some(path);
+        new_self.archive_path = Some(path.clone());
         new_self.total_pages = new_self.filenames.as_ref().map_or(0, |f| f.len());
         new_self.archive = Some(Arc::clone(&archive));
         new_self.thumbnail_mode.thumb_semaphore =
@@ -80,6 +83,16 @@ impl CBZViewerApp {
             }));
         new_self.image_lru = new_image_cache(CACHE_SIZE);
         new_self.current_page = 0;
+        new_self.mode = crate::modes::ReaderMode::ImageView;
+        new_self.config.record_recent_comic(&path);
+        if let Err(error) = new_self.config.save() {
+            if let Ok(mut logger) = new_self.ui_logger.lock() {
+                logger.warn(
+                    format!("Comic opened but recent list could not be saved: {error}"),
+                    None,
+                );
+            }
+        }
 
         // Move new_self's fields into self
         *self = new_self;

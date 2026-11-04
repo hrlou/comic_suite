@@ -1,0 +1,248 @@
+//! Welcome screen and cover previews for the recent-comics list.
+
+use super::CBZViewerApp;
+use crate::prelude::*;
+use std::path::PathBuf;
+
+#[derive(Clone)]
+pub(crate) enum RecentCover {
+    Loading,
+    Ready { size: [usize; 2], rgba: Vec<u8> },
+    Failed(String),
+}
+
+impl CBZViewerApp {
+    pub(crate) fn display_home(&mut self, ctx: &egui::Context) {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_space(28.0);
+                ui.vertical_centered(|ui| {
+                    ui.heading("Welcome to Comic Reader");
+                    ui.label("Open a comic archive or a folder of images to get started.");
+                    ui.add_space(24.0);
+
+                    ui.horizontal(|ui| {
+                        ui.add_space((ui.available_width() - 2.0 * 230.0 - 20.0).max(0.0) * 0.5);
+                        let comic = open_tile(ui, "\u{f1c6}", "Open a comic");
+                        if comic.clicked() {
+                            self.on_open_comic = true;
+                        }
+                        ui.add_space(20.0);
+                        let folder = open_tile(ui, "\u{f07b}", "Open a folder");
+                        if folder.clicked() {
+                            self.on_open_folder = true;
+                        }
+                    });
+                });
+
+                ui.add_space(28.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.heading("Recent comics");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if !self.config.recent_comics.is_empty()
+                            && ui.small_button("Clear history").clicked()
+                        {
+                            let previous = std::mem::take(&mut self.config.recent_comics);
+                            match self.config.save() {
+                                Ok(()) => {
+                                    self.recent_cover_images.lock().unwrap().clear();
+                                    self.recent_cover_textures.clear();
+                                }
+                                Err(error) => {
+                                    self.config.recent_comics = previous;
+                                    if let Ok(mut logger) = self.ui_logger.lock() {
+                                        logger.error(
+                                            format!("Failed to clear recent comics: {error}"),
+                                            None,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    });
+                });
+
+                let recent_paths = self.config.recent_comics.clone();
+                if recent_paths.is_empty() {
+                    ui.add_space(8.0);
+                    ui.label("Comics you open will appear here.");
+                } else {
+                    ui.add_space(12.0);
+                    egui::Grid::new("recent_comics_grid")
+                        .num_columns(3)
+                        .spacing(egui::vec2(12.0, 12.0))
+                        .show(ui, |ui| {
+                            for (index, recent) in recent_paths.iter().enumerate() {
+                                let path = PathBuf::from(recent);
+                                self.ensure_recent_cover(&path, ctx);
+                                let clicked = self.draw_recent_card(ui, &path, ctx);
+                                if clicked {
+                                    self.new_page = Some(path);
+                                }
+                                if index % 3 == 2 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                }
+            });
+        });
+    }
+
+    fn ensure_recent_cover(&self, path: &PathBuf, ctx: &egui::Context) {
+        {
+            let mut covers = self.recent_cover_images.lock().unwrap();
+            if covers.contains_key(path) {
+                return;
+            }
+            covers.insert(path.clone(), RecentCover::Loading);
+        }
+
+        let path = path.clone();
+        let covers = Arc::clone(&self.recent_cover_images);
+        let semaphore = Arc::clone(&self.recent_cover_semaphore);
+        let ctx = ctx.clone();
+        let use_temp_files = self.config.web_cache_to_temp_files;
+        let logger = Arc::clone(&self.ui_logger);
+        tokio::spawn(async move {
+            let result = async {
+                let _permit = semaphore
+                    .acquire()
+                    .await
+                    .map_err(|error| format!("Cover loader stopped: {error}"))?;
+                let mut archive = ImageArchive::process_with_web_cache(&path, use_temp_files)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let filename = archive
+                    .list_images()
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| "No images found in archive".to_string())?;
+                let bytes = archive
+                    .read_image_by_name(&filename)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                tokio::task::spawn_blocking(move || {
+                    let image = image::load_from_memory(&bytes)
+                        .map_err(|error| error.to_string())?
+                        .thumbnail(240, 180)
+                        .to_rgba8();
+                    Ok::<_, String>(RecentCover::Ready {
+                        size: [image.width() as usize, image.height() as usize],
+                        rgba: image.into_raw(),
+                    })
+                })
+                .await
+                .map_err(|error| format!("Cover image worker failed: {error}"))?
+            }
+            .await;
+
+            match result {
+                Ok(cover) => {
+                    covers.lock().unwrap().insert(path, cover);
+                }
+                Err(error) => {
+                    if let Ok(mut logger) = logger.lock() {
+                        logger.warn(format!("Could not load recent comic cover: {error}"), None);
+                    }
+                    covers
+                        .lock()
+                        .unwrap()
+                        .insert(path, RecentCover::Failed(error));
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn draw_recent_card(&mut self, ui: &mut egui::Ui, path: &PathBuf, ctx: &egui::Context) -> bool {
+        let cover = self
+            .recent_cover_images
+            .lock()
+            .unwrap()
+            .get(path)
+            .cloned()
+            .unwrap_or(RecentCover::Loading);
+
+        if let RecentCover::Ready { size, rgba } = &cover
+            && !self.recent_cover_textures.contains_key(path)
+        {
+            let image = egui::ColorImage::from_rgba_unmultiplied(*size, rgba);
+            let texture = ctx.load_texture(
+                format!("recent-cover-{}", path.display()),
+                image,
+                egui::TextureOptions::default(),
+            );
+            self.recent_cover_textures.insert(path.clone(), texture);
+        }
+
+        let recent = path.to_string_lossy();
+        let title = path
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(recent.as_ref())
+            });
+        let hover_text = match &cover {
+            RecentCover::Failed(error) => format!("Cover unavailable: {error}"),
+            _ => format!("Open {}", path.display()),
+        };
+        let response = egui::Frame::group(ui.style())
+            .show(ui, |ui| {
+                ui.set_min_width((ui.available_width() / 3.0).max(170.0));
+                ui.set_min_height(210.0);
+                ui.vertical_centered(|ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 170.0),
+                        egui::Layout::centered_and_justified(egui::Direction::TopDown),
+                        |ui| match &cover {
+                            RecentCover::Ready { .. } => {
+                                if let Some(texture) = self.recent_cover_textures.get(path) {
+                                    ui.add(
+                                        egui::Image::new(texture)
+                                            .max_size(egui::vec2(180.0, 160.0)),
+                                    );
+                                }
+                            }
+                            RecentCover::Loading => {
+                                ui.spinner();
+                            }
+                            RecentCover::Failed(_) => {
+                                ui.label(
+                                    egui::RichText::new("\u{f1c6}")
+                                        .font(egui::FontId::proportional(44.0)),
+                                );
+                                ui.label("Cover unavailable");
+                            }
+                        },
+                    );
+                    ui.label(egui::RichText::new(title).strong());
+                    ui.label(egui::RichText::new(recent.as_ref()).small());
+                });
+            })
+            .response
+            .interact(egui::Sense::click())
+            .on_hover_text(hover_text);
+
+        response.clicked()
+    }
+}
+
+fn open_tile(ui: &mut egui::Ui, icon: &str, label: &str) -> egui::Response {
+    let response = ui.add_sized(
+        egui::vec2(230.0, 104.0),
+        egui::Button::new(egui::RichText::new(icon).font(egui::FontId::proportional(46.0))),
+    );
+    ui.painter().text(
+        response.rect.center() + egui::vec2(0.0, 33.0),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(16.0),
+        ui.visuals().text_color(),
+    );
+    response.on_hover_text(label)
+}

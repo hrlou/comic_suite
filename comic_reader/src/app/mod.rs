@@ -8,10 +8,13 @@ mod actions;
 mod archive;
 mod dialogs;
 mod export;
+mod home;
 mod runtime;
 
 use crate::modes::{ImageViewMode, ModeAction, ReaderMode, ThumbnailMode};
 use crate::prelude::*;
+use home::RecentCover;
+use std::collections::HashMap;
 
 struct ComicExportProgress {
     completed_pages: usize,
@@ -41,6 +44,9 @@ pub struct CBZViewerApp {
     pub(crate) show_settings: bool,
     pub(crate) show_about: bool,
     pub(crate) config: AppConfig,
+    pub(super) recent_cover_images: Arc<Mutex<HashMap<PathBuf, RecentCover>>>,
+    pub(super) recent_cover_textures: HashMap<PathBuf, TextureHandle>,
+    pub(super) recent_cover_semaphore: Arc<tokio::sync::Semaphore>,
     pub(crate) on_goto_page: bool,
     pub(crate) on_new_comic: bool,
     pub(crate) on_open_comic: bool,
@@ -70,7 +76,7 @@ impl Default for CBZViewerApp {
             ui_logger: Arc::new(Mutex::new(UiLogger::new())),
             image_view_mode: ImageViewMode::new(),
             thumbnail_mode: ThumbnailMode::new(),
-            mode: ReaderMode::ImageView,
+            mode: ReaderMode::Home,
             loading_pages: Arc::new(Mutex::new(HashSet::new())),
             failed_pages: Arc::new(Mutex::new(std::collections::HashMap::new())),
             page_goto_box: "1".to_string(),
@@ -78,6 +84,9 @@ impl Default for CBZViewerApp {
             show_settings: false,
             show_about: false,
             config: AppConfig::default(),
+            recent_cover_images: Arc::new(Mutex::new(HashMap::new())),
+            recent_cover_textures: HashMap::new(),
+            recent_cover_semaphore: Arc::new(tokio::sync::Semaphore::new(3)),
             on_goto_page: false,
             on_new_comic: false,
             on_open_comic: false,
@@ -130,6 +139,7 @@ impl CBZViewerApp {
 
     fn show_reader_mode(&mut self, ctx: &egui::Context) {
         let action = match self.mode {
+            ReaderMode::Home => ModeAction::None,
             ReaderMode::ImageView => self.image_view_mode.show(
                 ctx,
                 self.image_lru.clone(),

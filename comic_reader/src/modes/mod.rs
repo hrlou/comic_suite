@@ -12,8 +12,12 @@ pub(crate) use thumbnail_mode::ThumbnailMode;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 /// The active reader presentation.
 pub(crate) enum ReaderMode {
+    /// Welcome screen and recently opened comics.
     #[default]
+    Home,
+    /// Single- or double-page reading view.
     ImageView,
+    /// Virtualized grid of comic pages.
     ThumbnailGrid,
 }
 
@@ -22,6 +26,7 @@ impl ReaderMode {
         match self {
             Self::ImageView => Self::ThumbnailGrid,
             Self::ThumbnailGrid => Self::ImageView,
+            Self::Home => Self::Home,
         }
     }
 }
@@ -43,6 +48,11 @@ mod tests {
     use super::ReaderMode;
 
     #[test]
+    fn application_defaults_to_home() {
+        assert_eq!(ReaderMode::default(), ReaderMode::Home);
+    }
+
+    #[test]
     fn thumbnail_mode_toggle_switches_between_reader_modes() {
         assert_eq!(
             ReaderMode::ImageView.toggle_thumbnail_grid(),
@@ -52,5 +62,6 @@ mod tests {
             ReaderMode::ThumbnailGrid.toggle_thumbnail_grid(),
             ReaderMode::ImageView
         );
+        assert_eq!(ReaderMode::Home.toggle_thumbnail_grid(), ReaderMode::Home);
     }
 }

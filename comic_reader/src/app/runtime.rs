@@ -1,6 +1,7 @@
 //! Eframe update loop and time-based reader behavior.
 
 use super::CBZViewerApp;
+use crate::modes::ReaderMode;
 use crate::prelude::*;
 
 impl eframe::App for CBZViewerApp {
@@ -35,7 +36,7 @@ impl eframe::App for CBZViewerApp {
             self.preload_images(ctx, archive);
         }
 
-        if self.total_pages > 0 {
+        if self.total_pages > 0 && self.mode != ReaderMode::Home {
             self.show_reader_mode(ctx);
         } else {
             self.display_main_empty(ctx);

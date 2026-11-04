@@ -41,6 +41,8 @@ pub struct AppConfig {
     pub right_to_left: bool,
     /// Default slideshow delay in seconds.
     pub slideshow_interval_secs: f32,
+    /// Most recently opened archive and folder paths, newest first.
+    pub recent_comics: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -52,11 +54,20 @@ impl Default for AppConfig {
             double_page_mode: DEFAULT_DUAL_PAGE_MODE,
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
             slideshow_interval_secs: 5.0,
+            recent_comics: Vec::new(),
         }
     }
 }
 
 impl AppConfig {
+    /// Put a path at the front of the recent list and retain at most 12 entries.
+    pub fn record_recent_comic(&mut self, path: &std::path::Path) {
+        let path = path.to_string_lossy().into_owned();
+        self.recent_comics.retain(|recent| recent != &path);
+        self.recent_comics.insert(0, path);
+        self.recent_comics.truncate(12);
+    }
+
     /// Load settings from the platform configuration directory.
     ///
     /// A missing file uses defaults; invalid contents or other I/O failures
@@ -144,6 +155,7 @@ mod tests {
         assert!(!config.double_page_mode);
         assert!(!config.right_to_left);
         assert_eq!(config.slideshow_interval_secs, 5.0);
+        assert!(config.recent_comics.is_empty());
     }
 
     #[test]
@@ -156,5 +168,25 @@ mod tests {
         let restored: AppConfig = toml::from_str(&serialized).expect("settings deserialize");
 
         assert_eq!(restored.appearance, Appearance::Dark);
+    }
+
+    #[test]
+    fn recent_paths_are_unique_newest_first_and_bounded() {
+        let mut config = AppConfig::default();
+        for index in 0..14 {
+            config.record_recent_comic(std::path::Path::new(&format!("comic-{index}.cbz")));
+        }
+        config.record_recent_comic(std::path::Path::new("comic-10.cbz"));
+
+        assert_eq!(config.recent_comics.len(), 12);
+        assert_eq!(config.recent_comics[0], "comic-10.cbz");
+        assert_eq!(
+            config
+                .recent_comics
+                .iter()
+                .filter(|path| *path == "comic-10.cbz")
+                .count(),
+            1
+        );
     }
 }

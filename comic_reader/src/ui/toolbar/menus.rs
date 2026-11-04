@@ -55,6 +55,11 @@ pub fn ui_file(app: &mut CBZViewerApp, ui: &mut Ui) {
 
 pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
     ui.menu_button("View", |ui| {
+        if ui.button("Home").clicked() {
+            app.mode = ReaderMode::Home;
+            ui.close_menu();
+        }
+        ui.separator();
         let has_comic = app.archive_path.is_some();
         if ui
             .add_enabled(
