@@ -58,15 +58,6 @@ pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
         {
             set_double_page_mode(app, !app.image_view_mode.double_page_mode);
         }
-
-        if app.image_view_mode.double_page_mode
-            && ui
-                .button("\u{f08e}")
-                .on_hover_text("Bump spread alignment forward one page (B)")
-                .clicked()
-        {
-            app.bump_page();
-        }
     });
 }
 
@@ -86,8 +77,13 @@ pub(crate) fn set_double_page_mode(app: &mut CBZViewerApp, enabled: bool) {
 
     app.image_view_mode.double_page_mode = enabled;
     app.config = config;
-    app.image_view_mode.has_initialised_zoom = false;
-    app.image_view_mode.texture_cache.clear();
+    if enabled {
+        app.current_page = app
+            .image_view_mode
+            .spread_alignment
+            .spread_start(app.current_page);
+    }
+    app.image_view_mode.on_page_changed();
 }
 
 pub(crate) fn set_reading_direction(app: &mut CBZViewerApp, right_to_left: bool) {

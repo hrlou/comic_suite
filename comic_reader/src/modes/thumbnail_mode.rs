@@ -4,8 +4,8 @@ use crate::{
     modes::{
         ModeAction,
         grid::{
-            GRID_BORDER, GridLayout, fit_thumbnail_rect, move_grid_selection, row_scroll_offset,
-            scrollable_grid_width, selection_scroll_offset, show_grid_rows, update_grid_zoom,
+            GRID_BORDER, GridLayout, move_grid_selection, row_scroll_offset, scrollable_grid_width,
+            selection_scroll_offset, show_grid_rows, update_grid_zoom,
         },
     },
     prelude::*,
@@ -27,6 +27,8 @@ pub(crate) struct ThumbnailSource {
     pub(crate) loading_pages: Arc<Mutex<HashSet<usize>>>,
     pub(crate) is_web_archive: bool,
     pub(crate) right_to_left: bool,
+    pub(crate) dual_page_mode: bool,
+    pub(crate) spread_alignment: SpreadAlignment,
 }
 
 /// Caches and concurrency limits owned by the thumbnail grid.
@@ -62,7 +64,7 @@ impl ThumbnailMode {
     pub(crate) fn show(
         &mut self,
         ctx: &egui::Context,
-        mut current_page: usize,
+        current_page: usize,
         total_pages: usize,
         source: ThumbnailSource,
     ) -> (usize, ModeAction) {
@@ -71,6 +73,16 @@ impl ThumbnailMode {
             .as_ref()
             .map_or(0, |archive| Arc::as_ptr(archive) as usize);
         let textures = grid_texture_cache(ctx, archive_id);
+        let item_count = if source.dual_page_mode {
+            source.spread_alignment.spread_count(total_pages)
+        } else {
+            total_pages
+        };
+        let mut selected_item = if source.dual_page_mode {
+            source.spread_alignment.spread_index(current_page)
+        } else {
+            current_page
+        };
         let mut action = ModeAction::None;
 
         egui::CentralPanel::default().show(ctx, |ui| {
@@ -78,8 +90,8 @@ impl ThumbnailMode {
             let layout = GridLayout::new(scrollable_grid_width(ui), zoom);
             let (should_scroll_to_selection, input_action) = handle_thumbnail_grid_input(
                 ctx,
-                &mut current_page,
-                total_pages,
+                &mut selected_item,
+                item_count,
                 layout.columns,
                 source.right_to_left,
             );
@@ -93,52 +105,83 @@ impl ThumbnailMode {
             });
             let scroll_offset = if should_scroll_to_selection {
                 Some(selection_scroll_offset(
-                    current_page,
+                    selected_item,
                     &layout,
                     ui.available_height(),
                 ))
             } else if zoom_changed {
                 previous_anchor
-                    .filter(|anchor| anchor.page_idx == current_page)
-                    .map(|anchor| row_scroll_offset(current_page, &layout) - anchor.top_in_viewport)
+                    .filter(|anchor| anchor.page_idx == selected_item)
+                    .map(|anchor| {
+                        row_scroll_offset(selected_item, &layout) - anchor.top_in_viewport
+                    })
             } else {
                 None
             };
 
             let output = show_grid_rows(
                 ui,
-                total_pages,
+                item_count,
                 &layout,
                 "thumbnail_grid",
                 source.right_to_left,
                 scroll_offset,
                 |ui, page_idx, rect| {
+                    let first_page = if source.dual_page_mode {
+                        source.spread_alignment.page_at_spread(page_idx)
+                    } else {
+                        page_idx
+                    };
+                    let second_page = (source.dual_page_mode && first_page + 1 < total_pages)
+                        .then_some(first_page + 1);
                     if self.draw_thumbnail(
                         ui,
+                        first_page,
+                        second_page,
+                        &mut selected_item,
                         page_idx,
-                        &mut current_page,
                         rect,
                         layout.thumbnail_size,
                         pointer_moved,
                         &textures,
                         &source,
                     ) {
-                        action = ModeAction::SelectPage(current_page);
+                        action = ModeAction::SelectPage(if source.dual_page_mode {
+                            source.spread_alignment.page_at_spread(selected_item)
+                        } else {
+                            selected_item
+                        });
                     }
                 },
             );
             let anchor = GridScrollAnchor {
-                page_idx: current_page,
-                top_in_viewport: (current_page / layout.columns) as f32 * row_height
+                page_idx: selected_item,
+                top_in_viewport: (selected_item / layout.columns) as f32 * row_height
                     - output.scroll_offset,
             };
             ctx.data_mut(|data| {
                 data.insert_temp(egui::Id::new(GRID_SCROLL_ANCHOR_ID), anchor);
             });
-            let first_page = output.visible_rows.start.saturating_sub(2) * layout.columns;
-            let last_page = (output.visible_rows.end + 2)
-                .saturating_mul(layout.columns)
-                .min(total_pages);
+            let first_item = output.visible_rows.start.saturating_sub(2) * layout.columns;
+            let last_item =
+                ((output.visible_rows.end + 2).saturating_mul(layout.columns)).min(item_count);
+            let first_page = if source.dual_page_mode {
+                source.spread_alignment.page_at_spread(first_item)
+            } else {
+                first_item
+            };
+            let last_page = if last_item == 0 {
+                0
+            } else {
+                let last_spread_page = if source.dual_page_mode {
+                    source
+                        .spread_alignment
+                        .page_at_spread(last_item.saturating_sub(1))
+                } else {
+                    last_item - 1
+                };
+                (last_spread_page + if source.dual_page_mode { 2 } else { 1 }).min(total_pages)
+            };
             self.thumbnail_cache
                 .lock()
                 .unwrap()
@@ -149,7 +192,12 @@ impl ThumbnailMode {
                 .textures
                 .retain(|page, _| (first_page..last_page).contains(page));
         });
-        (current_page, action)
+        let current_page = if source.dual_page_mode {
+            source.spread_alignment.page_at_spread(selected_item)
+        } else {
+            selected_item
+        };
+        (current_page.min(total_pages.saturating_sub(1)), action)
     }
 }
 
@@ -256,13 +304,83 @@ impl ThumbnailMode {
         &mut self,
         ui: &mut egui::Ui,
         page_idx: usize,
-        current_page: &mut usize,
+        second_page_idx: Option<usize>,
+        current_item: &mut usize,
+        item_idx: usize,
         rect: egui::Rect,
         thumbnail_size: u32,
         pointer_moved: bool,
         textures: &Arc<Mutex<GridTextureCache>>,
         source: &ThumbnailSource,
     ) -> bool {
+        let page_rects = if second_page_idx.is_some() {
+            let middle = rect.center().x;
+            let left_right = [
+                egui::Rect::from_min_max(rect.min, egui::pos2(middle, rect.max.y)),
+                egui::Rect::from_min_max(egui::pos2(middle, rect.min.y), rect.max),
+            ];
+            if source.right_to_left {
+                [left_right[1], left_right[0]]
+            } else {
+                left_right
+            }
+        } else {
+            [rect, egui::Rect::NOTHING]
+        };
+        self.draw_page_thumbnail(
+            ui,
+            page_idx,
+            page_rects[0],
+            thumbnail_size,
+            textures,
+            source,
+        );
+        if let Some(second_page_idx) = second_page_idx {
+            self.draw_page_thumbnail(
+                ui,
+                second_page_idx,
+                page_rects[1],
+                thumbnail_size,
+                textures,
+                source,
+            );
+        }
+
+        let response = ui.interact(
+            rect,
+            ui.id().with(("thumbnail", item_idx)),
+            egui::Sense::click(),
+        );
+        if pointer_moved && response.hovered() {
+            *current_item = item_idx;
+        }
+
+        if item_idx == *current_item {
+            ui.painter().rect_stroke(
+                rect,
+                6.0,
+                egui::Stroke::new(3.0_f32, egui::Color32::LIGHT_BLUE),
+                egui::StrokeKind::Outside,
+            );
+        }
+        draw_page_number(ui, rect, page_idx, second_page_idx);
+
+        if response.clicked() {
+            *current_item = item_idx;
+            return true;
+        }
+        false
+    }
+
+    fn draw_page_thumbnail(
+        &mut self,
+        ui: &mut egui::Ui,
+        page_idx: usize,
+        rect: egui::Rect,
+        thumbnail_size: u32,
+        textures: &Arc<Mutex<GridTextureCache>>,
+        source: &ThumbnailSource,
+    ) {
         if ui.is_rect_visible(rect) {
             loading::ensure_thumbnail_loaded(
                 self.thumbnail_cache.clone(),
@@ -273,16 +391,10 @@ impl ThumbnailMode {
                 source,
             );
         }
-
         if let Some(texture) =
             get_thumbnail_texture(ui.ctx(), textures, &self.thumbnail_cache, page_idx)
         {
-            let image_rect = fit_thumbnail_rect(
-                rect,
-                texture.width as f32,
-                texture.height as f32,
-                thumbnail_size as f32,
-            );
+            let image_rect = fit_image_in_rect(rect, texture.width as f32, texture.height as f32);
             ui.painter().image(
                 texture.handle.id(),
                 image_rect,
@@ -292,31 +404,6 @@ impl ThumbnailMode {
         } else {
             ui.put(rect, egui::Spinner::new());
         }
-
-        let response = ui.interact(
-            rect,
-            ui.id().with(("thumbnail", page_idx)),
-            egui::Sense::click(),
-        );
-        if pointer_moved && response.hovered() {
-            *current_page = page_idx;
-        }
-
-        if page_idx == *current_page {
-            ui.painter().rect_stroke(
-                rect,
-                6.0,
-                egui::Stroke::new(3.0_f32, egui::Color32::LIGHT_BLUE),
-                egui::StrokeKind::Outside,
-            );
-        }
-        draw_page_number(ui, rect, page_idx);
-
-        if response.clicked() {
-            *current_page = page_idx;
-            return true;
-        }
-        false
     }
 }
 
@@ -334,8 +421,21 @@ fn decode_thumbnail_image(data: &[u8]) -> Option<image::DynamicImage> {
     }
 }
 
-fn draw_page_number(ui: &egui::Ui, rect: egui::Rect, page_idx: usize) {
-    let text = (page_idx + 1).to_string();
+fn fit_image_in_rect(rect: egui::Rect, width: f32, height: f32) -> egui::Rect {
+    let scale = (rect.width() / width).min(rect.height() / height);
+    egui::Rect::from_center_size(rect.center(), egui::vec2(width * scale, height * scale))
+}
+
+fn draw_page_number(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    page_idx: usize,
+    second_page_idx: Option<usize>,
+) {
+    let text = second_page_idx.map_or_else(
+        || (page_idx + 1).to_string(),
+        |second| format!("{}-{}", page_idx + 1, second + 1),
+    );
     let text_pos = rect.right_bottom() - egui::vec2(6.0, 6.0);
     let galley = ui.painter().layout_no_wrap(
         text.clone(),

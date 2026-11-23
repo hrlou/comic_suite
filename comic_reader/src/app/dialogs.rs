@@ -231,7 +231,6 @@ impl CBZViewerApp {
                                     ("Y", "Return to the current comic's Image View"),
                                     ("Arrow keys", "Navigate pages or move the selection"),
                                     ("F", "Toggle dual-page mode"),
-                                    ("B", "Bump the current page forward to realign a spread"),
                                     ("Space / Esc (Image View)", "Switch to Thumbnail Grid"),
                                     ("Esc (Thumbnail Grid)", "Return to Folder Browser"),
                                     ("Enter", "Open the selected Home, folder, or thumbnail item"),

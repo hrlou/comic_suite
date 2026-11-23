@@ -136,10 +136,7 @@ pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
 pub fn ui_tools(app: &mut CBZViewerApp, ui: &mut Ui) {
     ui.menu_button("Tools", |ui| {
         if ui
-            .add_enabled(
-                app.archive_path.is_some(),
-                egui::Button::new("Edit Comic Metadata..."),
-            )
+            .add_enabled(app.archive_path.is_some(), egui::Button::new("Edit Comic"))
             .clicked()
         {
             app.mode = ReaderMode::ComicEditor;

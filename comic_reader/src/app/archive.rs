@@ -39,13 +39,6 @@ impl CBZViewerApp {
         self.goto_page(new_page);
     }
 
-    pub(crate) fn bump_page(&mut self) {
-        let next_page = self.current_page.saturating_add(1);
-        if next_page < self.total_pages {
-            self.goto_page(next_page);
-        }
-    }
-
     pub(crate) fn goto_page(&mut self, page: usize) -> bool {
         if let Some(filenames) = &self.filenames {
             let total_pages = filenames.len();
@@ -112,6 +105,8 @@ impl CBZViewerApp {
                 new_self.image_view_mode.double_page_mode = reading.dual_page_mode;
                 new_self.image_view_mode.spread_alignment = reading.spread_alignment;
                 new_self.image_view_mode.right_to_left = reading.right_to_left;
+            } else {
+                new_self.image_view_mode.double_page_mode = false;
             }
         }
         new_self.archive_path = Some(path.clone());

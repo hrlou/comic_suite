@@ -167,10 +167,11 @@ urls = [
 
 The optional `[reading]` section stores preferences for that comic. Set
 `spread_alignment` to `"1-2"` to pair pages 1-2, 3-4, and so on, or `"2-3"` to
-leave page 1 alone and pair pages 2-3, 4-5, and so on. If the section is absent,
-the reader uses its application defaults.
+leave page 1 alone and pair pages 2-3, 4-5, and so on. Dual-page mode defaults
+to off when the `[reading]` section is absent; the reading direction uses the
+application setting unless overridden in the manifest.
 
-Use **Tools → Edit Comic Metadata** to open the full-screen editor. It supports
+Use **Tools → Edit Comic** to open the full-screen editor. It supports
 comic details (series, issue, publisher, volume, year, language, description,
 genres, and tags), per-comic reading preferences, page notes and tags, and
 drag-and-drop page ordering. Page order and notes are stored in the optional

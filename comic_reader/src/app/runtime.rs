@@ -26,11 +26,6 @@ impl eframe::App for CBZViewerApp {
                     !self.image_view_mode.double_page_mode,
                 );
             }
-            if self.image_view_mode.double_page_mode
-                && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::B))
-            {
-                self.bump_page();
-            }
         }
 
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {

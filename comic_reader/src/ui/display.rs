@@ -11,7 +11,7 @@ impl CBZViewerApp {
 
     pub fn display_manifest_editor(&mut self, ctx: &egui::Context) {
         let default_reading = ReadingSettings {
-            dual_page_mode: self.image_view_mode.double_page_mode,
+            dual_page_mode: false,
             spread_alignment: self.image_view_mode.spread_alignment,
             right_to_left: self.image_view_mode.right_to_left,
         };

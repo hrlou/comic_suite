@@ -187,6 +187,8 @@ impl CBZViewerApp {
                     loading_pages: self.loading_pages.clone(),
                     is_web_archive: self.is_web_archive,
                     right_to_left: self.image_view_mode.right_to_left,
+                    dual_page_mode: self.image_view_mode.double_page_mode,
+                    spread_alignment: self.image_view_mode.spread_alignment,
                 };
                 let (selected_page, action) =
                     self.thumbnail_mode

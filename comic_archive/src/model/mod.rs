@@ -87,11 +87,38 @@ pub enum SpreadAlignment {
 }
 
 impl SpreadAlignment {
+    /// Number of spreads needed to display the given number of pages.
+    pub fn spread_count(self, page_count: usize) -> usize {
+        match self {
+            Self::Pages1And2 => page_count.div_ceil(2),
+            Self::Pages2And3 if page_count > 0 => 1 + (page_count - 1).div_ceil(2),
+            Self::Pages2And3 => 0,
+        }
+    }
+
     /// Find the first page of the spread containing the given zero-based page.
     pub fn spread_start(self, page: usize) -> usize {
         match self {
             Self::Pages1And2 => page / 2 * 2,
             Self::Pages2And3 if page > 0 => 1 + (page - 1) / 2 * 2,
+            Self::Pages2And3 => 0,
+        }
+    }
+
+    /// Find the first page in the spread at the given zero-based spread index.
+    pub fn page_at_spread(self, spread: usize) -> usize {
+        match self {
+            Self::Pages1And2 => spread * 2,
+            Self::Pages2And3 if spread > 0 => 1 + (spread - 1) * 2,
+            Self::Pages2And3 => 0,
+        }
+    }
+
+    /// Find the spread index containing the given zero-based page.
+    pub fn spread_index(self, page: usize) -> usize {
+        match self {
+            Self::Pages1And2 => page / 2,
+            Self::Pages2And3 if page > 0 => (page + 1) / 2,
             Self::Pages2And3 => 0,
         }
     }
@@ -256,6 +283,10 @@ mod tests {
         assert_eq!(SpreadAlignment::Pages2And3.spread_start(3), 3);
         assert!(SpreadAlignment::Pages2And3.is_spread_start(1));
         assert!(!SpreadAlignment::Pages2And3.is_spread_start(0));
+        assert_eq!(SpreadAlignment::Pages1And2.spread_count(5), 3);
+        assert_eq!(SpreadAlignment::Pages2And3.spread_count(5), 3);
+        assert_eq!(SpreadAlignment::Pages2And3.page_at_spread(2), 3);
+        assert_eq!(SpreadAlignment::Pages2And3.spread_index(4), 2);
     }
 
     #[test]
