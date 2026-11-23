@@ -42,7 +42,8 @@ pub struct CBZViewerApp {
     pub(crate) loading_pages: Arc<Mutex<HashSet<usize>>>,
     pub(crate) failed_pages: Arc<Mutex<std::collections::HashMap<usize, Instant>>>,
     pub(crate) page_goto_box: String,
-    pub(crate) show_manifest_editor: bool,
+    pub(crate) manifest_editor_state: ManifestEditorState,
+    pub(crate) open_editor_on_load: bool,
     pub(crate) show_settings: bool,
     pub(crate) show_about: bool,
     pub(crate) config: AppConfig,
@@ -82,7 +83,8 @@ impl Default for CBZViewerApp {
             loading_pages: Arc::new(Mutex::new(HashSet::new())),
             failed_pages: Arc::new(Mutex::new(std::collections::HashMap::new())),
             page_goto_box: "1".to_string(),
-            show_manifest_editor: false,
+            manifest_editor_state: ManifestEditorState::default(),
+            open_editor_on_load: false,
             show_settings: false,
             show_about: false,
             config: AppConfig::default(),
@@ -193,6 +195,7 @@ impl CBZViewerApp {
                 action
             }
             ReaderMode::FolderBrowser => ModeAction::None,
+            ReaderMode::ComicEditor => ModeAction::None,
         };
 
         match action {

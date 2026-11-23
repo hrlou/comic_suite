@@ -93,6 +93,7 @@ impl CBZViewerApp {
         new_self.folder_browser = self.folder_browser.clone();
         new_self.show_settings = self.show_settings;
         new_self.show_about = self.show_about;
+        new_self.open_editor_on_load = self.open_editor_on_load;
         new_self.image_view_mode.double_page_mode = self.config.double_page_mode;
         new_self.image_view_mode.right_to_left = self.config.right_to_left;
         new_self.slideshow_interval_secs = self.config.slideshow_interval_secs;
@@ -139,7 +140,12 @@ impl CBZViewerApp {
                 .spread_alignment
                 .spread_start(new_self.current_page);
         }
-        new_self.mode = crate::modes::ReaderMode::ImageView;
+        new_self.mode = if new_self.open_editor_on_load {
+            new_self.open_editor_on_load = false;
+            crate::modes::ReaderMode::ComicEditor
+        } else {
+            crate::modes::ReaderMode::ImageView
+        };
         new_self.config.record_recent_comic(&path);
         if let Err(error) = new_self.config.save() {
             if let Ok(mut logger) = new_self.ui_logger.lock() {

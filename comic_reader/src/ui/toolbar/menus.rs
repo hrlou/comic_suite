@@ -142,7 +142,7 @@ pub fn ui_tools(app: &mut CBZViewerApp, ui: &mut Ui) {
             )
             .clicked()
         {
-            app.show_manifest_editor = true;
+            app.mode = ReaderMode::ComicEditor;
             ui.close_menu();
         }
         if ui.button("Preferences...").clicked() {

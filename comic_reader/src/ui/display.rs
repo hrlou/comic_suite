@@ -15,48 +15,75 @@ impl CBZViewerApp {
             spread_alignment: self.image_view_mode.spread_alignment,
             right_to_left: self.image_view_mode.right_to_left,
         };
-        let mut updated_reading = None;
-        if let Some(archive_mutex) = &self.archive {
-            if let Ok(mut archive) = archive_mutex.try_lock() {
-                if !self.loading_pages.lock().unwrap().is_empty() && self.total_pages > 0 {
+        let current_filename = self
+            .filenames
+            .as_ref()
+            .and_then(|filenames| filenames.get(self.current_page))
+            .cloned();
+        let mut editor_action = crate::ui::manifest_editor::ManifestEditorAction::Continue;
+        egui::CentralPanel::default().show(ctx, |ui| {
+            if !self.loading_pages.lock().unwrap().is_empty() {
+                ui.centered_and_justified(|ui| {
+                    ui.label("Waiting for current page loads to finish before editing.");
+                });
+                return;
+            }
+            let Some(archive_mutex) = self.archive.clone() else {
+                ui.centered_and_justified(|ui| ui.label("Open a comic to edit its metadata."));
+                return;
+            };
+            let preview_archive = archive_mutex.clone();
+            let Ok(mut archive) = archive_mutex.try_lock() else {
+                ui.centered_and_justified(|ui| ui.label("Comic is busy. Please try again."));
+                return;
+            };
+
+            let mut editor = ManifestEditor::new(
+                &mut archive,
+                preview_archive,
+                default_reading,
+                &mut self.manifest_editor_state,
+            );
+            match futures::executor::block_on(editor.ui(ui)) {
+                Ok(action) => editor_action = action,
+                Err(error) => {
                     if let Ok(mut logger) = self.ui_logger.lock() {
-                        logger.warn(
-                            "Please wait for all images to finish loading before editing the manifest.",
-                            None,
-                        );
+                        logger.error(format!("Could not save comic metadata: {error}"), None);
                     }
-                } else {
-                    let mut editor = ManifestEditor::new(&mut archive, default_reading);
-                    // Extract the mutable reference before the closure to avoid borrow checker issues
-                    let show_manifest_editor = &mut self.show_manifest_editor;
-
-                    // Clone the logger Arc<Mutex<...>> before the closure
-                    let logger = self.ui_logger.clone();
-
-                    // Run the editor UI, ensuring no borrow of self inside the closure
-                    let window_output = {
-                        let editor_ref = &mut editor;
-                        Window::new("Edit Manifest")
-                            .open(show_manifest_editor)
-                            .show(ctx, |ui| {
-                                futures::executor::block_on(editor_ref.ui(ui, ctx))
-                            })
-                    };
-
-                    if let Some(window_output) = window_output {
-                        if let Some(Err(_)) = window_output.inner {
-                            if let Ok(mut logger) = logger.lock() {
-                                logger.error("Cannot edit Manifest", None);
-                            }
-                        }
-                    }
-
-                    updated_reading = archive.manifest.reading;
                 }
             }
+        });
+
+        match editor_action {
+            crate::ui::manifest_editor::ManifestEditorAction::Saved => {
+                if let Some(archive) = &self.archive
+                    && let Ok(archive) = archive.lock()
+                {
+                    let filenames = archive.list_images();
+                    self.current_page = current_filename
+                        .as_ref()
+                        .and_then(|filename| filenames.iter().position(|name| name == filename))
+                        .unwrap_or(self.current_page.min(filenames.len().saturating_sub(1)));
+                    self.total_pages = filenames.len();
+                    self.filenames = Some(filenames);
+                    self.image_lru = new_image_cache(CACHE_SIZE);
+                    self.image_view_mode.on_page_changed();
+                    self.thumbnail_mode.thumbnail_cache.lock().unwrap().clear();
+                    crate::modes::thumbnail_mode::clear_grid_texture_cache(ctx);
+                }
+            }
+            crate::ui::manifest_editor::ManifestEditorAction::Exit => {
+                self.mode = crate::modes::ReaderMode::ImageView;
+            }
+            crate::ui::manifest_editor::ManifestEditorAction::Continue => {}
         }
 
-        if let Some(reading) = updated_reading {
+        if let Some(reading) = self.archive.as_ref().and_then(|archive| {
+            archive
+                .lock()
+                .ok()
+                .and_then(|archive| archive.manifest.reading)
+        }) {
             let layout_changed = self.image_view_mode.double_page_mode != reading.dual_page_mode
                 || self.image_view_mode.spread_alignment != reading.spread_alignment;
             self.image_view_mode.double_page_mode = reading.dual_page_mode;
@@ -113,7 +140,11 @@ impl CBZViewerApp {
         egui::TopBottomPanel::bottom("bottom_bar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if self.archive_path.is_some()
-                    && self.mode != crate::modes::ReaderMode::FolderBrowser
+                    && matches!(
+                        self.mode,
+                        crate::modes::ReaderMode::ImageView
+                            | crate::modes::ReaderMode::ThumbnailGrid
+                    )
                 {
                     toolbar::ui_zoom_slider(self, ui);
                     ui.separator();

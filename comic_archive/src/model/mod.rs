@@ -7,6 +7,33 @@ pub struct Metadata {
     pub title: String,
     /// The author of the comic.
     pub author: String,
+    /// Optional series name.
+    #[serde(default)]
+    pub series: String,
+    /// Optional publisher or imprint.
+    #[serde(default)]
+    pub publisher: String,
+    /// Optional volume number.
+    #[serde(default)]
+    pub volume: Option<u32>,
+    /// Optional issue number or identifier.
+    #[serde(default)]
+    pub issue: String,
+    /// Optional publication year.
+    #[serde(default)]
+    pub year: Option<u16>,
+    /// Optional language code or name.
+    #[serde(default)]
+    pub language: String,
+    /// Optional synopsis or description.
+    #[serde(default)]
+    pub description: String,
+    /// Optional genres.
+    #[serde(default)]
+    pub genres: Vec<String>,
+    /// Optional user-defined tags.
+    #[serde(default)]
+    pub tags: Vec<String>,
     /// Whether this archive is a web archive (uses external URLs).
     pub web_archive: bool,
     /// Optional comments for each page.
@@ -19,6 +46,15 @@ impl Default for Metadata {
         Self {
             title: "Unknown".to_string(),
             author: "Unknown".to_string(),
+            series: String::new(),
+            publisher: String::new(),
+            volume: None,
+            issue: String::new(),
+            year: None,
+            language: String::new(),
+            description: String::new(),
+            genres: Vec::new(),
+            tags: Vec::new(),
             web_archive: false,
             comments: None,
         }
@@ -81,7 +117,21 @@ pub struct ReadingSettings {
     pub right_to_left: bool,
 }
 
-/// The manifest for a comic archive, containing metadata, reading preferences, and external pages.
+/// Notes and descriptive metadata for an individual comic page.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PageMetadata {
+    /// Archive-relative image filename.
+    pub filename: String,
+    /// Optional page title.
+    pub title: String,
+    /// Optional notes or caption for this page.
+    pub note: String,
+    /// Optional page-specific tags.
+    pub tags: Vec<String>,
+}
+
+/// The manifest for a comic archive, containing metadata, page order, and reading preferences.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Manifest {
     /// Manifest format version.
@@ -92,6 +142,9 @@ pub struct Manifest {
     /// Optional per-comic reader preferences.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading: Option<ReadingSettings>,
+    /// Pages in reading order, with optional per-image metadata.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<PageMetadata>,
     /// Optional list of external pages (for web archives).
     pub external_pages: Option<ExternalPages>,
 }
@@ -100,6 +153,39 @@ impl Manifest {
     /// The default manifest version.
     pub fn default_version() -> u32 {
         1
+    }
+
+    /// Order available filenames using the manifest page order, then append new files.
+    pub fn order_filenames(&self, filenames: Vec<String>) -> Vec<String> {
+        let mut remaining = filenames;
+        let mut ordered = Vec::with_capacity(remaining.len());
+        for page in &self.pages {
+            if let Some(position) = remaining
+                .iter()
+                .position(|filename| filename == &page.filename)
+            {
+                ordered.push(remaining.remove(position));
+            }
+        }
+        ordered.extend(remaining);
+        ordered
+    }
+
+    /// Add missing page records and remove records for files no longer present.
+    pub fn synchronize_pages(&mut self, filenames: &[String]) {
+        let filenames_set: std::collections::HashSet<&str> =
+            filenames.iter().map(String::as_str).collect();
+        self.pages
+            .retain(|page| filenames_set.contains(page.filename.as_str()));
+
+        for filename in filenames {
+            if !self.pages.iter().any(|page| page.filename == *filename) {
+                self.pages.push(PageMetadata {
+                    filename: filename.clone(),
+                    ..PageMetadata::default()
+                });
+            }
+        }
     }
 
     /// Convert an old manifest (without version/comments) to the new format.
@@ -121,6 +207,7 @@ impl Default for Manifest {
             version: Manifest::default_version(),
             meta: Metadata::default(),
             reading: None,
+            pages: Vec::new(),
             external_pages: None,
         }
     }
@@ -128,7 +215,7 @@ impl Default for Manifest {
 
 #[cfg(test)]
 mod tests {
-    use super::{Manifest, ReadingSettings, SpreadAlignment};
+    use super::{Manifest, PageMetadata, ReadingSettings, SpreadAlignment};
 
     #[test]
     fn older_manifests_default_without_reading_preferences() {
@@ -169,5 +256,35 @@ mod tests {
         assert_eq!(SpreadAlignment::Pages2And3.spread_start(3), 3);
         assert!(SpreadAlignment::Pages2And3.is_spread_start(1));
         assert!(!SpreadAlignment::Pages2And3.is_spread_start(0));
+    }
+
+    #[test]
+    fn page_metadata_controls_order_and_round_trips() {
+        let manifest = Manifest {
+            pages: vec![
+                PageMetadata {
+                    filename: "second.png".into(),
+                    note: "A note".into(),
+                    ..PageMetadata::default()
+                },
+                PageMetadata {
+                    filename: "first.png".into(),
+                    ..PageMetadata::default()
+                },
+            ],
+            ..Manifest::default()
+        };
+        assert_eq!(
+            manifest.order_filenames(vec![
+                "first.png".into(),
+                "second.png".into(),
+                "third.png".into()
+            ]),
+            vec!["second.png", "first.png", "third.png"]
+        );
+
+        let serialized = toml::to_string(&manifest).unwrap();
+        let parsed: Manifest = toml::from_str(&serialized).unwrap();
+        assert_eq!(parsed.pages, manifest.pages);
     }
 }

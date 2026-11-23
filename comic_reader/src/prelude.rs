@@ -12,7 +12,7 @@ pub use eframe::{
     CreationContext,
     egui::{
         self, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Image, Layout, Rect,
-        Spinner, TextEdit, TextStyle, TextureHandle, Ui, Vec2, Window,
+        Spinner, TextEdit, TextStyle, TextureHandle, Ui, Vec2,
     },
 };
 pub use image::{AnimationDecoder, DynamicImage, GenericImageView, codecs::gif::GifDecoder};
@@ -34,7 +34,7 @@ pub use crate::{
         clamp_pan, handle_pan, handle_zoom,
         image::{draw_dual_page, draw_single_page, draw_spinner},
         log::UiLogger,
-        manifest_editor::ManifestEditor,
+        manifest_editor::{ManifestEditor, ManifestEditorState},
     },
 };
 pub use comic_archive::prelude::*;

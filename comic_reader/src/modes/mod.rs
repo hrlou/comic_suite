@@ -23,6 +23,8 @@ pub(crate) enum ReaderMode {
     ThumbnailGrid,
     /// Browse folders and supported comic archives on disk.
     FolderBrowser,
+    /// Edit comic metadata, page notes, and page order.
+    ComicEditor,
 }
 
 impl ReaderMode {
@@ -31,6 +33,7 @@ impl ReaderMode {
             Self::ImageView => Self::ThumbnailGrid,
             Self::ThumbnailGrid => Self::ImageView,
             Self::FolderBrowser => Self::ThumbnailGrid,
+            Self::ComicEditor => Self::ThumbnailGrid,
             Self::Home => Self::Home,
         }
     }
@@ -73,5 +76,9 @@ mod tests {
             ReaderMode::ThumbnailGrid
         );
         assert_eq!(ReaderMode::Home.toggle_thumbnail_grid(), ReaderMode::Home);
+        assert_eq!(
+            ReaderMode::ComicEditor.toggle_thumbnail_grid(),
+            ReaderMode::ThumbnailGrid
+        );
     }
 }

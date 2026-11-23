@@ -380,7 +380,7 @@ impl ImageArchive {
 
     /// List image paths in archive reading order.
     pub fn list_images(&self) -> Vec<String> {
-        self.backend.list_images()
+        self.manifest.order_filenames(self.backend.list_images())
     }
 
     #[cfg(feature = "async")]

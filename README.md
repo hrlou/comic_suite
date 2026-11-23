@@ -170,6 +170,13 @@ The optional `[reading]` section stores preferences for that comic. Set
 leave page 1 alone and pair pages 2-3, 4-5, and so on. If the section is absent,
 the reader uses its application defaults.
 
+Use **Tools → Edit Comic Metadata** to open the full-screen editor. It supports
+comic details (series, issue, publisher, volume, year, language, description,
+genres, and tags), per-comic reading preferences, page notes and tags, and
+drag-and-drop page ordering. Page order and notes are stored in the optional
+`[[pages]]` manifest entries, keyed by each archive-relative `filename`.
+Changes are staged until **Save Changes** is clicked.
+
 ---
 
 ## License

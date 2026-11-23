@@ -65,6 +65,13 @@ pub(super) fn grid_texture_cache(
     cache
 }
 
+pub(super) fn clear_grid_texture_cache(ctx: &egui::Context) {
+    let cache_id = egui::Id::new(GRID_TEXTURE_CACHE_ID);
+    if let Some(cache) = ctx.data(|data| data.get_temp::<Arc<Mutex<GridTextureCache>>>(cache_id)) {
+        cache.lock().unwrap().textures.clear();
+    }
+}
+
 pub(super) fn get_thumbnail_texture(
     ctx: &egui::Context,
     textures: &Arc<Mutex<GridTextureCache>>,

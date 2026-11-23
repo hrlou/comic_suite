@@ -15,6 +15,10 @@ mod texture_cache;
 
 use texture_cache::{GridTextureCache, get_thumbnail_texture, grid_texture_cache};
 
+pub(crate) fn clear_grid_texture_cache(ctx: &egui::Context) {
+    texture_cache::clear_grid_texture_cache(ctx);
+}
+
 /// Archive data needed by the grid without giving it ownership of app state.
 pub(crate) struct ThumbnailSource {
     pub(crate) archive: Option<Arc<Mutex<ImageArchive>>>,

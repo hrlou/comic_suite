@@ -71,21 +71,21 @@ impl eframe::App for CBZViewerApp {
                     }
                 }
                 ReaderMode::Home => self.home_mode.clear_memory_cache(),
-                ReaderMode::ImageView | ReaderMode::ThumbnailGrid => {}
+                ReaderMode::ImageView | ReaderMode::ThumbnailGrid | ReaderMode::ComicEditor => {}
             }
             self.last_displayed_mode = self.mode;
         }
 
-        if self.show_manifest_editor {
-            if let Ok(mut logger) = self.ui_logger.lock() {
-                logger.clear_expired();
-            }
-        } else if let Some(archive) = self.archive.clone() {
+        if self.mode != ReaderMode::ComicEditor
+            && let Some(archive) = self.archive.clone()
+        {
             self.preload_images(ctx, archive);
         }
 
         if self.mode == ReaderMode::FolderBrowser {
             self.display_folder_browser(ctx);
+        } else if self.mode == ReaderMode::ComicEditor {
+            self.display_manifest_editor(ctx);
         } else if self.total_pages > 0 && self.mode != ReaderMode::Home {
             self.show_reader_mode(ctx);
         } else {
@@ -94,9 +94,6 @@ impl eframe::App for CBZViewerApp {
 
         self.update_slideshow();
 
-        if self.show_manifest_editor {
-            self.display_manifest_editor(ctx);
-        }
         self.display_debug_menu(ctx);
         self.show_settings(ctx);
         self.show_about(ctx);

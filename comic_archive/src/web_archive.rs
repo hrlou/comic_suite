@@ -307,7 +307,9 @@ impl<T: ImageArchiveTrait + Send + Sync> ImageArchiveTrait for WebImageArchive<T
     }
 
     async fn write_manifest(&mut self, manifest: &Manifest) -> Result<(), ArchiveError> {
-        self.inner.write_manifest(manifest).await
+        self.inner.write_manifest(manifest).await?;
+        self.manifest = manifest.clone();
+        Ok(())
     }
 }
 
@@ -388,7 +390,9 @@ impl<T: ImageArchiveTrait> ImageArchiveTrait for WebImageArchive<T> {
     }
 
     fn write_manifest(&mut self, manifest: &Manifest) -> Result<(), ArchiveError> {
-        self.inner.write_manifest(manifest)
+        self.inner.write_manifest(manifest)?;
+        self.manifest = manifest.clone();
+        Ok(())
     }
 }
 

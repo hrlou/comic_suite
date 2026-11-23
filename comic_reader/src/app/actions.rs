@@ -37,7 +37,7 @@ impl CBZViewerApp {
                     }
                     return;
                 }
-                self.show_manifest_editor = true;
+                self.open_editor_on_load = true;
                 self.new_page = Some(path);
                 return; // Prevent further update with old state
             }
