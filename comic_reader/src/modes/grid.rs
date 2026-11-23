@@ -36,6 +36,12 @@ impl GridLayout {
     }
 }
 
+pub(crate) fn scrollable_grid_width(ui: &Ui) -> f32 {
+    let scroll = ui.spacing().scroll;
+    (ui.available_width() - scroll.bar_width - scroll.bar_inner_margin - scroll.bar_outer_margin)
+        .max(0.0)
+}
+
 pub(crate) fn update_grid_zoom(ctx: &egui::Context) -> (f32, bool) {
     let zoom_id = egui::Id::new(GRID_ZOOM_ID);
     let current_zoom = ctx
@@ -119,6 +125,7 @@ pub(crate) fn show_grid_rows(
             let visible_range = visible_rows.clone();
             for row in visible_rows {
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
                     ui.add_space(GRID_EDGE_MARGIN);
                     let row_start = row * layout.columns;
                     let row_end = (row_start + layout.columns).min(item_count);
@@ -156,6 +163,7 @@ pub(crate) fn show_grid_rows_content(
     ui.add_space(GRID_EDGE_MARGIN);
     for row in 0..row_count {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(GRID_EDGE_MARGIN);
             let row_start = row * layout.columns;
             let row_end = (row_start + layout.columns).min(item_count);
@@ -235,6 +243,18 @@ mod tests {
         let layout = GridLayout::new(720.0, 1.0);
         assert_eq!(layout.columns, 4);
         assert_eq!(layout.thumbnail_size, 158);
+    }
+
+    #[test]
+    fn scrollable_grid_layout_fits_inside_viewport_after_scrollbar_reservation() {
+        let viewport_width = 1000.0;
+        let scrollbar_width = 18.0;
+        let layout = GridLayout::new(viewport_width - scrollbar_width, 1.0);
+        let row_width = layout.columns as f32 * layout.thumbnail_size as f32
+            + layout.columns as f32 * GRID_BORDER
+            + 2.0 * GRID_EDGE_MARGIN;
+
+        assert!(row_width <= viewport_width - scrollbar_width);
     }
 
     #[test]

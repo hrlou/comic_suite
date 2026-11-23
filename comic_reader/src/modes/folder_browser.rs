@@ -3,7 +3,8 @@
 use crate::{
     CBZViewerApp,
     modes::grid::{
-        GridLayout, move_grid_selection, selection_scroll_offset, show_grid_rows, update_grid_zoom,
+        GridLayout, move_grid_selection, scrollable_grid_width, selection_scroll_offset,
+        show_grid_rows, update_grid_zoom,
     },
     prelude::*,
 };
@@ -345,7 +346,7 @@ impl CBZViewerApp {
             ui.label(self.folder_browser.current_dir.display().to_string());
 
             let (zoom, zoom_changed) = update_grid_zoom(ctx);
-            let layout = GridLayout::new(ui.available_width(), zoom);
+            let layout = GridLayout::new(scrollable_grid_width(ui), zoom);
             let mut selected = self
                 .folder_browser
                 .selected_entry

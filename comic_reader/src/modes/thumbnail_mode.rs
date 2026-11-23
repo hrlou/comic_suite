@@ -5,7 +5,7 @@ use crate::{
         ModeAction,
         grid::{
             GRID_BORDER, GridLayout, fit_thumbnail_rect, move_grid_selection, row_scroll_offset,
-            selection_scroll_offset, show_grid_rows, update_grid_zoom,
+            scrollable_grid_width, selection_scroll_offset, show_grid_rows, update_grid_zoom,
         },
     },
     prelude::*,
@@ -71,7 +71,7 @@ impl ThumbnailMode {
 
         egui::CentralPanel::default().show(ctx, |ui| {
             let (zoom, zoom_changed) = update_grid_zoom(ctx);
-            let layout = GridLayout::new(ui.available_width(), zoom);
+            let layout = GridLayout::new(scrollable_grid_width(ui), zoom);
             let (should_scroll_to_selection, input_action) = handle_thumbnail_grid_input(
                 ctx,
                 &mut current_page,
