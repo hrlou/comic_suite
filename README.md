@@ -145,6 +145,11 @@ Example manifest:
 # Example CBW (Comic Book Web) Manifest
 # Reference a comic from the internet
 
+[reading]
+dual_page_mode = true
+spread_alignment = "2-3" # Use page 1 alone, then display pages 2-3, 4-5, ...
+right_to_left = true
+
 [meta]
 title = "Foxes"
 author = "Google Images"
@@ -159,6 +164,11 @@ urls = [
     "https://friendsofanimals.org/wp-content/uploads/2023/12/foxfb.png",
 ]
 ```
+
+The optional `[reading]` section stores preferences for that comic. Set
+`spread_alignment` to `"1-2"` to pair pages 1-2, 3-4, and so on, or `"2-3"` to
+leave page 1 alone and pair pages 2-3, 4-5, and so on. If the section is absent,
+the reader uses its application defaults.
 
 ---
 

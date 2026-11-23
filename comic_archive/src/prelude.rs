@@ -5,7 +5,7 @@ pub use crate::RarImageArchive;
 #[cfg(feature = "7z")]
 pub use crate::SevenZipImageArchive;
 pub use crate::error::ArchiveError;
-pub use crate::model::{ExternalPages, Manifest, Metadata};
+pub use crate::model::{ExternalPages, Manifest, Metadata, ReadingSettings, SpreadAlignment};
 pub use crate::{
     ImageArchive, ImageArchiveTrait, WebCacheMonitor, WebCacheStats, WebImageArchive,
     ZipImageArchive,

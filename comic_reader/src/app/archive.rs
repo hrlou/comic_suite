@@ -12,7 +12,11 @@ impl CBZViewerApp {
             return;
         }
         let new_page = if self.image_view_mode.double_page_mode {
-            previous_spread_start(&self.image_lru, self.current_page)
+            previous_spread_start(
+                &self.image_lru,
+                self.current_page,
+                self.image_view_mode.spread_alignment,
+            )
         } else {
             self.current_page - 1
         };
@@ -21,8 +25,12 @@ impl CBZViewerApp {
 
     pub(crate) fn goto_next_page(&mut self) {
         let step = if self.image_view_mode.double_page_mode
-            && has_matching_next_page(&self.image_lru, self.current_page, self.total_pages)
-        {
+            && has_matching_next_page(
+                &self.image_lru,
+                self.current_page,
+                self.total_pages,
+                self.image_view_mode.spread_alignment,
+            ) {
             2
         } else {
             1
@@ -51,7 +59,11 @@ impl CBZViewerApp {
 
                 return false;
             }
-            self.current_page = page;
+            self.current_page = if self.image_view_mode.double_page_mode {
+                self.image_view_mode.spread_alignment.spread_start(page)
+            } else {
+                page
+            };
             self.on_page_changed();
             let resume_page = resume_page_after_reading(page, total_pages);
             if let Some(path) = &self.archive_path
@@ -95,6 +107,11 @@ impl CBZViewerApp {
             new_self.filenames = Some(filenames);
             new_self.is_web_archive = guard.manifest.meta.web_archive;
             new_self.web_cache_monitor = guard.backend.web_cache_monitor();
+            if let Some(reading) = guard.manifest.reading {
+                new_self.image_view_mode.double_page_mode = reading.dual_page_mode;
+                new_self.image_view_mode.spread_alignment = reading.spread_alignment;
+                new_self.image_view_mode.right_to_left = reading.right_to_left;
+            }
         }
         new_self.archive_path = Some(path.clone());
         new_self.total_pages = new_self.filenames.as_ref().map_or(0, |f| f.len());
@@ -116,6 +133,12 @@ impl CBZViewerApp {
                 0
             }
         };
+        if new_self.image_view_mode.double_page_mode {
+            new_self.current_page = new_self
+                .image_view_mode
+                .spread_alignment
+                .spread_start(new_self.current_page);
+        }
         new_self.mode = crate::modes::ReaderMode::ImageView;
         new_self.config.record_recent_comic(&path);
         if let Err(error) = new_self.config.save() {
@@ -222,8 +245,9 @@ fn has_matching_next_page(
     image_lru: &SharedImageCache,
     current_page: usize,
     total_pages: usize,
+    spread_alignment: SpreadAlignment,
 ) -> bool {
-    if current_page + 1 >= total_pages {
+    if current_page + 1 >= total_pages || !spread_alignment.is_spread_start(current_page) {
         return false;
     }
     let image_lru = image_lru.lock().unwrap();
@@ -233,13 +257,21 @@ fn has_matching_next_page(
     )
 }
 
-fn previous_spread_start(image_lru: &SharedImageCache, current_page: usize) -> usize {
+fn previous_spread_start(
+    image_lru: &SharedImageCache,
+    current_page: usize,
+    spread_alignment: SpreadAlignment,
+) -> usize {
     let image_lru = image_lru.lock().unwrap();
-    let mut page = 0;
+    let mut page = match spread_alignment {
+        SpreadAlignment::Pages1And2 => 0,
+        SpreadAlignment::Pages2And3 => 1,
+    };
     let mut previous = 0;
     while page < current_page {
         previous = page;
         if page + 1 < current_page
+            && spread_alignment.is_spread_start(page)
             && matches!(
                 (image_lru.peek(&page), image_lru.peek(&(page + 1))),
                 (Some(first), Some(second))
@@ -261,7 +293,10 @@ fn previous_spread_start(image_lru: &SharedImageCache, current_page: usize) -> u
 #[cfg(test)]
 mod tests {
     use super::{has_matching_next_page, previous_spread_start, resume_page_after_reading};
-    use crate::{cache::new_image_cache, prelude::LoadedPage};
+    use crate::{
+        cache::new_image_cache,
+        prelude::{LoadedPage, SpreadAlignment},
+    };
     use image::{DynamicImage, RgbaImage};
 
     #[test]
@@ -272,12 +307,48 @@ mod tests {
             cache.put(0, test_page(0, 100, 100));
             cache.put(1, test_page(1, 200, 100));
             cache.put(2, test_page(2, 200, 100));
-            cache.put(3, test_page(3, 300, 100));
+            cache.put(3, test_page(3, 200, 100));
         }
-        assert!(!has_matching_next_page(&cache, 0, 4));
-        assert!(has_matching_next_page(&cache, 1, 4));
-        assert_eq!(previous_spread_start(&cache, 1), 0);
-        assert_eq!(previous_spread_start(&cache, 3), 1);
+        assert!(!has_matching_next_page(
+            &cache,
+            0,
+            4,
+            SpreadAlignment::Pages1And2
+        ));
+        assert!(has_matching_next_page(
+            &cache,
+            2,
+            4,
+            SpreadAlignment::Pages1And2
+        ));
+        assert_eq!(
+            previous_spread_start(&cache, 2, SpreadAlignment::Pages1And2),
+            1
+        );
+        assert_eq!(
+            previous_spread_start(&cache, 3, SpreadAlignment::Pages1And2),
+            2
+        );
+        assert!(!has_matching_next_page(
+            &cache,
+            0,
+            4,
+            SpreadAlignment::Pages2And3
+        ));
+        assert!(has_matching_next_page(
+            &cache,
+            1,
+            4,
+            SpreadAlignment::Pages2And3
+        ));
+        assert_eq!(
+            previous_spread_start(&cache, 1, SpreadAlignment::Pages2And3),
+            0
+        );
+        assert_eq!(
+            previous_spread_start(&cache, 3, SpreadAlignment::Pages2And3),
+            1
+        );
     }
 
     #[test]

@@ -158,6 +158,17 @@ impl CBZViewerApp {
             return;
         }
 
+        if self.mode == ReaderMode::ImageView && self.image_view_mode.double_page_mode {
+            let aligned_page = self
+                .image_view_mode
+                .spread_alignment
+                .spread_start(self.current_page);
+            if aligned_page != self.current_page {
+                self.current_page = aligned_page;
+                self.image_view_mode.on_page_changed();
+            }
+        }
+
         let action = match self.mode {
             ReaderMode::Home => ModeAction::None,
             ReaderMode::ImageView => self.image_view_mode.show(

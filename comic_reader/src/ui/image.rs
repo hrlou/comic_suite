@@ -360,36 +360,37 @@ pub fn draw_webp_anim_at_rect(
     draw_anim_at_rect!(AnimatedWebP, ui, loaded, rect);
 }
 
-/// Clamp the pan offset so the image stays within the viewport bounds.
-/// Uses a spring-back effect for smoothness.
+/// Clamp the pan offset so a useful edge of the image stays visible.
 pub fn clamp_pan(
     image_view: &mut crate::modes::ImageViewMode,
     image_dims: (u32, u32),
     viewport_rect: egui::Rect,
 ) {
+    const MIN_VISIBLE_EDGE: f32 = 32.0;
+
     let (img_w, img_h) = image_dims;
+    if img_w == 0 || img_h == 0 {
+        return;
+    }
+
     let viewport_size = viewport_rect.size();
 
     let scaled_w = img_w as f32 * image_view.zoom;
     let scaled_h = img_h as f32 * image_view.zoom;
 
-    // Half-size margin around the image
-    let margin_x = scaled_w * 0.5;
-    let margin_y = scaled_h * 0.5;
+    let visible_width = (scaled_w.min(viewport_size.x) * 0.1)
+        .max(MIN_VISIBLE_EDGE)
+        .min(scaled_w)
+        .min(viewport_size.x);
+    let visible_height = (scaled_h.min(viewport_size.y) * 0.1)
+        .max(MIN_VISIBLE_EDGE)
+        .min(scaled_h)
+        .min(viewport_size.y);
+    let max_pan_x = ((scaled_w + viewport_size.x) * 0.5 - visible_width).max(0.0);
+    let max_pan_y = ((scaled_h + viewport_size.y) * 0.5 - visible_height).max(0.0);
 
-    // Calculate max pan with margin included
-    let max_pan_x = ((scaled_w - viewport_size.x) / 2.0 + margin_x).max(0.0);
-    let max_pan_y = ((scaled_h - viewport_size.y) / 2.0 + margin_y).max(0.0);
-
-    // Spring-back factor for smooth clamping
-    let k = 0.2;
-
-    let target_x = image_view.pan_offset.x.clamp(-max_pan_x, max_pan_x);
-    let target_y = image_view.pan_offset.y.clamp(-max_pan_y, max_pan_y);
-
-    // Move pan offset gently towards the clamped target
-    image_view.pan_offset.x += (target_x - image_view.pan_offset.x) * k;
-    image_view.pan_offset.y += (target_y - image_view.pan_offset.y) * k;
+    image_view.pan_offset.x = image_view.pan_offset.x.clamp(-max_pan_x, max_pan_x);
+    image_view.pan_offset.y = image_view.pan_offset.y.clamp(-max_pan_y, max_pan_y);
 }
 
 /// Adjust the pan offset based on drag input.
@@ -529,7 +530,7 @@ mod tests {
     }
 
     #[test]
-    fn pan_clamp_springs_toward_the_nearest_valid_offset() {
+    fn pan_clamp_keeps_a_grabbable_image_edge_visible() {
         let mut image_view = ImageViewMode::new();
         image_view.zoom = 2.0;
         image_view.pan_offset = Vec2::new(1000.0, -1000.0);
@@ -537,9 +538,29 @@ mod tests {
 
         clamp_pan(&mut image_view, (100, 100), viewport);
 
-        assert!(image_view.pan_offset.x < 1000.0);
-        assert!(image_view.pan_offset.y > -1000.0);
-        assert!(image_view.pan_offset.x > 100.0);
-        assert!(image_view.pan_offset.y < -100.0);
+        assert_eq!(image_view.pan_offset, Vec2::new(168.0, -168.0));
+    }
+
+    #[test]
+    fn pan_clamp_keeps_a_small_image_edge_visible() {
+        let mut image_view = ImageViewMode::new();
+        image_view.pan_offset = Vec2::new(-1000.0, 1000.0);
+        let viewport = Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(200.0));
+
+        clamp_pan(&mut image_view, (100, 100), viewport);
+
+        assert_eq!(image_view.pan_offset, Vec2::new(-118.0, 118.0));
+    }
+
+    #[test]
+    fn pan_clamp_keeps_more_of_a_page_visible_at_high_zoom() {
+        let mut image_view = ImageViewMode::new();
+        image_view.zoom = 10.0;
+        image_view.pan_offset = Vec2::splat(100_000.0);
+        let viewport = Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(800.0));
+
+        clamp_pan(&mut image_view, (1000, 1000), viewport);
+
+        assert_eq!(image_view.pan_offset, Vec2::splat(5320.0));
     }
 }

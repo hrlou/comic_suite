@@ -10,6 +10,12 @@ impl CBZViewerApp {
     }
 
     pub fn display_manifest_editor(&mut self, ctx: &egui::Context) {
+        let default_reading = ReadingSettings {
+            dual_page_mode: self.image_view_mode.double_page_mode,
+            spread_alignment: self.image_view_mode.spread_alignment,
+            right_to_left: self.image_view_mode.right_to_left,
+        };
+        let mut updated_reading = None;
         if let Some(archive_mutex) = &self.archive {
             if let Ok(mut archive) = archive_mutex.try_lock() {
                 if !self.loading_pages.lock().unwrap().is_empty() && self.total_pages > 0 {
@@ -20,7 +26,7 @@ impl CBZViewerApp {
                         );
                     }
                 } else {
-                    let mut editor = ManifestEditor::new(&mut archive);
+                    let mut editor = ManifestEditor::new(&mut archive, default_reading);
                     // Extract the mutable reference before the closure to avoid borrow checker issues
                     let show_manifest_editor = &mut self.show_manifest_editor;
 
@@ -45,8 +51,23 @@ impl CBZViewerApp {
                         }
                     }
 
-                    // No further use of self here
+                    updated_reading = archive.manifest.reading;
                 }
+            }
+        }
+
+        if let Some(reading) = updated_reading {
+            let layout_changed = self.image_view_mode.double_page_mode != reading.dual_page_mode
+                || self.image_view_mode.spread_alignment != reading.spread_alignment;
+            self.image_view_mode.double_page_mode = reading.dual_page_mode;
+            self.image_view_mode.spread_alignment = reading.spread_alignment;
+            self.image_view_mode.right_to_left = reading.right_to_left;
+
+            if layout_changed {
+                if reading.dual_page_mode {
+                    self.current_page = reading.spread_alignment.spread_start(self.current_page);
+                }
+                self.image_view_mode.on_page_changed();
             }
         }
     }

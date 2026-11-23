@@ -10,6 +10,7 @@ pub(crate) struct ImageViewMode {
     pub(crate) original_pan_offset: Vec2,
     pub(crate) drag_start: Option<egui::Pos2>,
     pub(crate) double_page_mode: bool,
+    pub(crate) spread_alignment: SpreadAlignment,
     pub(crate) right_to_left: bool,
     pub(crate) has_initialised_zoom: bool,
 }
@@ -23,6 +24,7 @@ impl ImageViewMode {
             original_pan_offset: Vec2::ZERO,
             drag_start: None,
             double_page_mode: DEFAULT_DUAL_PAGE_MODE,
+            spread_alignment: SpreadAlignment::default(),
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
             has_initialised_zoom: false,
         }
@@ -57,23 +59,7 @@ impl ImageViewMode {
             return ModeAction::None;
         }
 
-        let response = self.display_central_image_area(ctx, image_lru, current_page, total_pages);
-
-        if response.hovered()
-            && let Some(cursor_pos) = ctx.input(|i| i.pointer.hover_pos())
-        {
-            let _zoomed = handle_zoom(
-                &mut self.zoom,
-                &mut self.pan_offset,
-                cursor_pos,
-                response.rect,
-                ctx.input(|i| i.raw_scroll_delta.y),
-                0.05,
-                10.0,
-                &mut self.texture_cache,
-                &mut self.has_initialised_zoom,
-            );
-        }
+        self.display_central_image_area(ctx, image_lru, current_page, total_pages);
 
         let right_to_left = self.right_to_left;
         ctx.input(|input| {
@@ -95,14 +81,11 @@ impl ImageViewMode {
         image_lru: SharedImageCache,
         current_page: usize,
         total_pages: usize,
-    ) -> egui::Response {
-        let mut response_opt = None;
-
+    ) {
         egui::CentralPanel::default().show(ctx, |ui| {
             let image_area = ui.available_rect_before_wrap();
 
             let response = ui.allocate_rect(image_area, egui::Sense::click_and_drag());
-            response_opt = Some(response.clone());
 
             let (loaded1, loaded2, single_loaded) = {
                 let mut image_lru = image_lru.lock().unwrap();
@@ -124,6 +107,7 @@ impl ImageViewMode {
             };
 
             let should_pair = self.double_page_mode
+                && self.spread_alignment.is_spread_start(current_page)
                 && matches!(
                     (&loaded1, &loaded2),
                     (Some(first), Some(second)) if same_resolution(first, second)
@@ -151,15 +135,34 @@ impl ImageViewMode {
                 &response,
             );
 
-            if response.drag_stopped() {
+            if response.hovered()
+                && let Some(cursor_pos) = ctx.input(|input| input.pointer.hover_pos())
+            {
+                handle_zoom(
+                    &mut self.zoom,
+                    &mut self.pan_offset,
+                    cursor_pos,
+                    image_area,
+                    ctx.input(|input| input.raw_scroll_delta.y),
+                    0.05,
+                    10.0,
+                    &mut self.texture_cache,
+                    &mut self.has_initialised_zoom,
+                );
+            }
+
+            if !self.has_initialised_zoom
+                && let Some(loaded) = &loaded1
+            {
+                self.reset_zoom(image_area, loaded);
+            }
+
+            if total_size.0 > 0 && total_size.1 > 0 {
                 clamp_pan(self, total_size, image_area);
             }
 
             if self.double_page_mode {
                 if should_pair && let (Some(l1), Some(l2)) = (&loaded1, &loaded2) {
-                    if !self.has_initialised_zoom {
-                        self.reset_zoom(image_area, l1);
-                    }
                     draw_dual_page(
                         ui,
                         l1,
@@ -172,9 +175,6 @@ impl ImageViewMode {
                         &mut self.texture_cache,
                     );
                 } else if let Some(l1) = &loaded1 {
-                    if !self.has_initialised_zoom {
-                        self.reset_zoom(image_area, l1);
-                    }
                     draw_single_page(
                         ui,
                         l1,
@@ -187,9 +187,6 @@ impl ImageViewMode {
                     draw_spinner(ui, image_area);
                 }
             } else if let Some(ref loaded) = single_loaded {
-                if !self.has_initialised_zoom {
-                    self.reset_zoom(image_area, loaded);
-                }
                 draw_single_page(
                     ui,
                     loaded,
@@ -202,8 +199,6 @@ impl ImageViewMode {
                 draw_spinner(ui, image_area);
             }
         });
-
-        response_opt.expect("Central panel UI always provides a response")
     }
 }
 

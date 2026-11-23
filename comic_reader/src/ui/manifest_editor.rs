@@ -57,15 +57,20 @@ macro_rules! editable_list {
 
 pub struct ManifestEditor<'a> {
     archive: &'a mut ImageArchive,
+    default_reading: ReadingSettings,
 }
 
 impl<'a> ManifestEditor<'a> {
-    pub fn new(archive: &'a mut ImageArchive) -> Self {
-        Self { archive }
+    pub fn new(archive: &'a mut ImageArchive, default_reading: ReadingSettings) -> Self {
+        Self {
+            archive,
+            default_reading,
+        }
     }
 
     pub async fn ui(&mut self, ui: &mut Ui, _ctx: &Context) -> Result<(), AppError> {
         let mut manifest = self.archive.manifest.clone();
+        let mut reading = manifest.reading.unwrap_or(self.default_reading);
         {
             ui.label("Title:");
             ui.text_edit_singleline(&mut manifest.meta.title);
@@ -74,6 +79,24 @@ impl<'a> ManifestEditor<'a> {
             ui.text_edit_singleline(&mut manifest.meta.author);
 
             ui.checkbox(&mut manifest.meta.web_archive, "Web Archive");
+
+            ui.separator();
+            ui.label("Reading preferences");
+            ui.checkbox(&mut reading.dual_page_mode, "Dual-page mode");
+            ui.add_enabled_ui(reading.dual_page_mode, |ui| {
+                ui.label("First spread:");
+                ui.radio_value(
+                    &mut reading.spread_alignment,
+                    SpreadAlignment::Pages1And2,
+                    "1-2 (odd to even)",
+                );
+                ui.radio_value(
+                    &mut reading.spread_alignment,
+                    SpreadAlignment::Pages2And3,
+                    "2-3 (even to odd)",
+                );
+            });
+            ui.checkbox(&mut reading.right_to_left, "Right-to-left reading");
 
             // External Page URLs
             if manifest.meta.web_archive {
@@ -84,6 +107,7 @@ impl<'a> ManifestEditor<'a> {
             }
         }
 
+        manifest.reading = Some(reading);
         ui.separator();
 
         if ui.button("Rebuild").clicked() {
