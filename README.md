@@ -40,10 +40,24 @@ Comic Suite is a modular, cross-platform comic archive toolkit and reader. It pr
 
 ### Windows
 
+To install the application directly from GitHub using PowerShell:
+
+```powershell
+cargo install --git https://github.com/hrlou/comic_suite.git --locked comic_reader
+```
+
+Optionally install the thumbnail generator too:
+
+```powershell
+cargo install --git https://github.com/hrlou/comic_suite.git --locked comic_thumbgen
+```
+
+Cargo places the executables in `%USERPROFILE%\.cargo\bin`. Make sure this directory is on your `PATH` to run `comic_reader` or `comic_thumbgen` from PowerShell. A Rust toolchain is required.
+
 1. **Clone the repository:**
 
    ```sh
-   git clone https://github.com/yourusername/comic_suite.git
+   git clone https://github.com/hrlou/comic_suite.git
    cd comic_suite
    ```
 
@@ -76,7 +90,7 @@ Comic Suite is a modular, cross-platform comic archive toolkit and reader. It pr
 1. **Clone the repository:**
 
    ```sh
-   git clone https://github.com/yourusername/comic_suite.git
+   git clone https://github.com/hrlou/comic_suite.git
    cd comic_suite
    ```
 
