@@ -115,6 +115,10 @@ impl CBZViewerApp {
 
                 ui.add_space(12.0);
                 ui.heading("Reading");
+                ui.checkbox(
+                    &mut self.config.show_recent_comics,
+                    "Show recent comics on Home",
+                );
                 ui.checkbox(&mut self.config.double_page_mode, "Open in dual-page mode");
                 ui.checkbox(
                     &mut self.config.right_to_left,

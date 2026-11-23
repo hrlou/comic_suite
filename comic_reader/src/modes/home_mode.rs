@@ -2,9 +2,7 @@
 
 use crate::{
     config::AppConfig,
-    modes::grid::{
-        GridLayout, move_grid_selection, selection_scroll_offset, show_grid_rows, update_grid_zoom,
-    },
+    modes::grid::{GridLayout, move_grid_selection, show_grid_rows_content, update_grid_zoom},
     prelude::*,
 };
 use std::{
@@ -33,9 +31,9 @@ pub(crate) struct HomeMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum HomeFocus {
     #[default]
+    BrowseFolders,
     OpenComic,
     OpenFolder,
-    BrowseFolders,
     Bookmark(usize),
     Recent(usize),
 }
@@ -70,7 +68,11 @@ impl HomeMode {
     ) -> HomeAction {
         let mut action = HomeAction::None;
         let bookmark_paths = config.bookmarks.clone();
-        let recent_paths = config.recent_comics.clone();
+        let recent_paths = if config.show_recent_comics {
+            config.recent_comics.clone()
+        } else {
+            Vec::new()
+        };
         let mut focus = match self.focus {
             HomeFocus::Bookmark(_) if bookmark_paths.is_empty() => {
                 if recent_paths.is_empty() {
@@ -98,24 +100,40 @@ impl HomeMode {
                 ui.add_space(16.0);
 
                 ui.horizontal(|ui| {
-                    ui.add_space((ui.available_width() - 2.0 * 230.0 - 20.0).max(0.0) * 0.5);
+                    let tile_width = ((ui.available_width() - 24.0) / 3.0).clamp(120.0, 230.0);
+                    ui.add_space((ui.available_width() - 3.0 * tile_width - 24.0).max(0.0) * 0.5);
+                    if open_tile(
+                        ui,
+                        "\u{f14e}",
+                        "Browse",
+                        focus == HomeFocus::BrowseFolders,
+                        tile_width,
+                    )
+                    .clicked()
+                    {
+                        focus = HomeFocus::BrowseFolders;
+                        action = HomeAction::BrowseFolders;
+                    }
+                    ui.add_space(12.0);
                     if open_tile(
                         ui,
                         "\u{f1c6}",
                         "Open a comic",
                         focus == HomeFocus::OpenComic,
+                        tile_width,
                     )
                     .clicked()
                     {
                         focus = HomeFocus::OpenComic;
                         action = HomeAction::OpenComic;
                     }
-                    ui.add_space(20.0);
+                    ui.add_space(12.0);
                     if open_tile(
                         ui,
                         "\u{f07b}",
                         "Open a folder",
                         focus == HomeFocus::OpenFolder,
+                        tile_width,
                     )
                     .clicked()
                     {
@@ -123,24 +141,9 @@ impl HomeMode {
                         action = HomeAction::OpenFolder;
                     }
                 });
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.add_space((ui.available_width() - 230.0).max(0.0) * 0.5);
-                    if open_tile(
-                        ui,
-                        "\u{f07b}",
-                        "Traverse",
-                        focus == HomeFocus::BrowseFolders,
-                    )
-                    .clicked()
-                    {
-                        focus = HomeFocus::BrowseFolders;
-                        action = HomeAction::BrowseFolders;
-                    }
-                });
             });
 
-            let (zoom, zoom_changed) = update_grid_zoom(ctx);
+            let (zoom, _) = update_grid_zoom(ctx);
             let layout = GridLayout::new(ui.available_width(), zoom);
             let (left, right, up, down, enter) = ctx.input(|input| {
                 (
@@ -151,7 +154,6 @@ impl HomeMode {
                     input.key_pressed(egui::Key::Enter),
                 )
             });
-            let previous_focus = focus;
             if !ctx.wants_keyboard_input() {
                 focus = move_home_focus(
                     focus,
@@ -180,109 +182,135 @@ impl HomeMode {
                 }
             }
 
-            if !bookmark_paths.is_empty() {
-                ui.add_space(12.0);
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.heading("Bookmarks");
-                });
-                show_grid_rows(
-                    ui,
-                    bookmark_paths.len(),
-                    &layout,
-                    "home_bookmarks_grid",
-                    false,
-                    home_focus_scroll(
-                        previous_focus,
-                        focus,
-                        &layout,
-                        ui.available_height(),
-                        zoom_changed,
-                    ),
-                    |ui, index, rect| {
-                        let path = PathBuf::from(&bookmark_paths[index]);
-                        let selected = focus == HomeFocus::Bookmark(index);
-                        if pointer_moved(ctx) && ui.rect_contains_pointer(rect) {
-                            focus = HomeFocus::Bookmark(index);
-                        }
-                        let clicked = if path.is_dir()
-                            && !crate::modes::folder_browser::is_comic_folder(&path)
-                        {
-                            self.draw_folder_tile(ui, &path, rect, selected)
-                        } else {
-                            self.ensure_recent_cover(&path, ctx, Arc::clone(&logger));
-                            self.draw_recent_grid_tile(ui, &path, ctx, rect, selected)
-                        };
-                        draw_bookmark_toggle(ui, rect, &path, config, Arc::clone(&logger));
-                        if clicked {
-                            focus = HomeFocus::Bookmark(index);
-                            action = HomeAction::OpenBookmark(path);
-                        }
-                    },
-                );
-            }
+            egui::ScrollArea::vertical()
+                .id_salt("home_collections")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if !bookmark_paths.is_empty() {
+                        ui.add_space(12.0);
+                        ui.separator();
+                        ui.heading("Bookmarks");
+                        ui.push_id("home_bookmarks_grid", |ui| {
+                            show_grid_rows_content(
+                                ui,
+                                bookmark_paths.len(),
+                                &layout,
+                                false,
+                                |ui, index, rect| {
+                                    ui.push_id(index, |ui| {
+                                        let path = PathBuf::from(&bookmark_paths[index]);
+                                        let selected = focus == HomeFocus::Bookmark(index);
+                                        if selected {
+                                            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                                        }
+                                        if pointer_moved(ctx) && ui.rect_contains_pointer(rect) {
+                                            focus = HomeFocus::Bookmark(index);
+                                        }
+                                        let clicked = if path.is_dir()
+                                            && !crate::modes::folder_browser::is_comic_folder(&path)
+                                        {
+                                            self.draw_folder_tile(ui, &path, rect, selected)
+                                        } else {
+                                            self.ensure_recent_cover(
+                                                &path,
+                                                ctx,
+                                                Arc::clone(&logger),
+                                            );
+                                            self.draw_recent_grid_tile(
+                                                ui, &path, ctx, rect, selected,
+                                            )
+                                        };
+                                        draw_bookmark_toggle(
+                                            ui,
+                                            rect,
+                                            &path,
+                                            config,
+                                            Arc::clone(&logger),
+                                        );
+                                        if clicked {
+                                            focus = HomeFocus::Bookmark(index);
+                                            action = HomeAction::OpenBookmark(path);
+                                        }
+                                    });
+                                },
+                            );
+                        });
+                    }
 
-            ui.add_space(12.0);
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.heading("Recent comics");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if !config.recent_comics.is_empty()
-                        && ui.small_button("Clear history").clicked()
-                    {
-                        let previous = std::mem::take(&mut config.recent_comics);
-                        match config.save() {
-                            Ok(()) => {
-                                self.recent_cover_images.lock().unwrap().clear();
-                                self.recent_cover_textures.clear();
-                                focus = HomeFocus::OpenComic;
-                            }
-                            Err(error) => {
-                                config.recent_comics = previous;
-                                if let Ok(mut logger) = logger.lock() {
-                                    logger.error(
-                                        format!("Failed to clear recent comics: {error}"),
-                                        None,
-                                    );
-                                }
-                            }
+                    if config.show_recent_comics {
+                        ui.add_space(12.0);
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.heading("Recent comics");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if !config.recent_comics.is_empty()
+                                        && ui.small_button("Clear history").clicked()
+                                    {
+                                        let previous = std::mem::take(&mut config.recent_comics);
+                                        match config.save() {
+                                            Ok(()) => {
+                                                self.recent_cover_images.lock().unwrap().clear();
+                                                self.recent_cover_textures.clear();
+                                                focus = HomeFocus::OpenComic;
+                                            }
+                                            Err(error) => {
+                                                config.recent_comics = previous;
+                                                if let Ok(mut logger) = logger.lock() {
+                                                    logger.error(
+                                                        format!(
+                                                            "Failed to clear recent comics: {error}"
+                                                        ),
+                                                        None,
+                                                    );
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                            );
+                        });
+
+                        if recent_paths.is_empty() {
+                            ui.add_space(8.0);
+                            ui.label("Comics you open will appear here.");
+                        } else {
+                            ui.push_id("home_recent_grid", |ui| {
+                                show_grid_rows_content(
+                                    ui,
+                                    recent_paths.len(),
+                                    &layout,
+                                    false,
+                                    |ui, index, rect| {
+                                        ui.push_id(index, |ui| {
+                                            let path = PathBuf::from(&recent_paths[index]);
+                                            self.ensure_recent_cover(
+                                                &path,
+                                                ctx,
+                                                Arc::clone(&logger),
+                                            );
+                                            let selected = focus == HomeFocus::Recent(index);
+                                            if selected {
+                                                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                                            }
+                                            if pointer_moved(ctx) && ui.rect_contains_pointer(rect)
+                                            {
+                                                focus = HomeFocus::Recent(index);
+                                            }
+                                            if self.draw_recent_grid_tile(
+                                                ui, &path, ctx, rect, selected,
+                                            ) {
+                                                focus = HomeFocus::Recent(index);
+                                                action = HomeAction::OpenRecent(path);
+                                            }
+                                        });
+                                    },
+                                );
+                            });
                         }
                     }
                 });
-            });
-
-            if recent_paths.is_empty() {
-                ui.add_space(8.0);
-                ui.label("Comics you open will appear here.");
-            } else {
-                ui.add_space(8.0);
-                show_grid_rows(
-                    ui,
-                    recent_paths.len(),
-                    &layout,
-                    "home_recent_grid",
-                    false,
-                    home_focus_scroll(
-                        previous_focus,
-                        focus,
-                        &layout,
-                        ui.available_height(),
-                        zoom_changed,
-                    ),
-                    |ui, index, rect| {
-                        let path = PathBuf::from(&recent_paths[index]);
-                        self.ensure_recent_cover(&path, ctx, Arc::clone(&logger));
-                        let selected = focus == HomeFocus::Recent(index);
-                        if pointer_moved(ctx) && ui.rect_contains_pointer(rect) {
-                            focus = HomeFocus::Recent(index);
-                        }
-                        if self.draw_recent_grid_tile(ui, &path, ctx, rect, selected) {
-                            focus = HomeFocus::Recent(index);
-                            action = HomeAction::OpenRecent(path);
-                        }
-                    },
-                );
-            }
         });
         self.focus = focus;
         action
@@ -463,7 +491,7 @@ impl HomeMode {
 
         ui.interact(
             rect,
-            egui::Id::new(("recent_comic_grid_tile", path)),
+            ui.make_persistent_id(("recent_comic_grid_tile", path)),
             egui::Sense::click(),
         )
         .on_hover_text(hover_text)
@@ -514,7 +542,7 @@ impl HomeMode {
         );
         ui.interact(
             rect,
-            egui::Id::new(("home_bookmark_folder", path)),
+            ui.make_persistent_id(("home_bookmark_folder", path)),
             egui::Sense::click(),
         )
         .on_hover_text(format!("Open folder {}", path.display()))
@@ -525,7 +553,7 @@ impl HomeMode {
         self.cover_generation.fetch_add(1, Ordering::Relaxed);
         self.recent_cover_images.lock().unwrap().clear();
         self.recent_cover_textures.clear();
-        self.focus = HomeFocus::OpenComic;
+        self.focus = HomeFocus::BrowseFolders;
     }
 
     fn recent_cover_for(&mut self, path: &PathBuf, ctx: &egui::Context) -> RecentCover {
@@ -557,31 +585,6 @@ fn pointer_moved(ctx: &egui::Context) -> bool {
     ctx.input(|input| input.pointer.delta() != egui::Vec2::ZERO)
 }
 
-fn home_focus_scroll(
-    previous: HomeFocus,
-    current: HomeFocus,
-    layout: &GridLayout,
-    viewport_height: f32,
-    zoom_changed: bool,
-) -> Option<f32> {
-    let index = match current {
-        HomeFocus::Bookmark(index) => Some(index),
-        HomeFocus::Recent(index) => Some(index),
-        _ => None,
-    }?;
-    let previous_row = match previous {
-        HomeFocus::Bookmark(previous) if matches!(current, HomeFocus::Bookmark(_)) => {
-            Some(previous / layout.columns)
-        }
-        HomeFocus::Recent(previous) if matches!(current, HomeFocus::Recent(_)) => {
-            Some(previous / layout.columns)
-        }
-        _ => None,
-    };
-    (previous_row != Some(index / layout.columns) || zoom_changed)
-        .then(|| selection_scroll_offset(index, layout, viewport_height))
-}
-
 fn move_home_focus(
     focus: HomeFocus,
     bookmark_count: usize,
@@ -594,11 +597,11 @@ fn move_home_focus(
 ) -> HomeFocus {
     let columns = columns.max(1);
     match focus {
+        HomeFocus::BrowseFolders if right => HomeFocus::OpenComic,
+        HomeFocus::OpenComic if left => HomeFocus::BrowseFolders,
         HomeFocus::OpenComic if right => HomeFocus::OpenFolder,
-        HomeFocus::OpenComic | HomeFocus::OpenFolder if down => HomeFocus::BrowseFolders,
         HomeFocus::OpenFolder if left => HomeFocus::OpenComic,
-        HomeFocus::BrowseFolders if up => HomeFocus::OpenComic,
-        HomeFocus::BrowseFolders if down => {
+        HomeFocus::BrowseFolders | HomeFocus::OpenComic | HomeFocus::OpenFolder if down => {
             if bookmark_count > 0 {
                 HomeFocus::Bookmark(0)
             } else if recent_count > 0 {
@@ -638,18 +641,21 @@ fn move_home_focus(
 
 #[cfg(test)]
 mod tests {
-    use super::{HomeFocus, home_focus_scroll, move_home_focus};
-    use crate::modes::grid::GridLayout;
+    use super::{HomeFocus, move_home_focus};
 
     #[test]
     fn home_keyboard_moves_between_actions_bookmarks_and_recent_comics() {
+        assert_eq!(
+            move_home_focus(HomeFocus::BrowseFolders, 2, 2, 4, false, true, false, false),
+            HomeFocus::OpenComic
+        );
         assert_eq!(
             move_home_focus(HomeFocus::OpenComic, 2, 2, 4, false, true, false, false),
             HomeFocus::OpenFolder
         );
         assert_eq!(
             move_home_focus(HomeFocus::OpenFolder, 2, 2, 4, false, false, false, true),
-            HomeFocus::BrowseFolders
+            HomeFocus::Bookmark(0)
         );
         assert_eq!(
             move_home_focus(HomeFocus::BrowseFolders, 2, 2, 4, false, false, false, true),
@@ -658,41 +664,6 @@ mod tests {
         assert_eq!(
             move_home_focus(HomeFocus::Bookmark(1), 2, 2, 4, false, false, false, true),
             HomeFocus::Recent(1)
-        );
-    }
-
-    #[test]
-    fn home_keyboard_scrolls_when_focus_enters_or_changes_grid_rows() {
-        let layout = GridLayout::new(720.0, 1.0);
-        assert!(
-            home_focus_scroll(
-                HomeFocus::BrowseFolders,
-                HomeFocus::Bookmark(0),
-                &layout,
-                600.0,
-                false
-            )
-            .is_some()
-        );
-        assert!(
-            home_focus_scroll(
-                HomeFocus::Bookmark(0),
-                HomeFocus::Bookmark(layout.columns),
-                &layout,
-                600.0,
-                false
-            )
-            .is_some()
-        );
-        assert!(
-            home_focus_scroll(
-                HomeFocus::Bookmark(0),
-                HomeFocus::Bookmark(1),
-                &layout,
-                600.0,
-                false
-            )
-            .is_none()
         );
     }
 }
@@ -795,9 +766,15 @@ fn thumbgen_executable() -> Result<PathBuf, String> {
     })
 }
 
-fn open_tile(ui: &mut egui::Ui, icon: &str, label: &str, selected: bool) -> egui::Response {
+fn open_tile(
+    ui: &mut egui::Ui,
+    icon: &str,
+    label: &str,
+    selected: bool,
+    width: f32,
+) -> egui::Response {
     let response = ui.add_sized(
-        egui::vec2(230.0, 104.0),
+        egui::vec2(width, 104.0),
         egui::Button::new(egui::RichText::new(icon).font(egui::FontId::proportional(46.0)))
             .selected(selected),
     );

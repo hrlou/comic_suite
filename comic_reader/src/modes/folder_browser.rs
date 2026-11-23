@@ -526,7 +526,7 @@ fn draw_folder_tile(
     );
     let response = ui.interact(
         rect,
-        egui::Id::new(("folder_browser_directory", path)),
+        ui.make_persistent_id(("folder_browser_directory", path)),
         egui::Sense::click(),
     );
     if let Some(error) = inspection_error {

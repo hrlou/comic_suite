@@ -40,7 +40,8 @@ impl CBZViewerApp {
 
     pub(crate) fn goto_page(&mut self, page: usize) -> bool {
         if let Some(filenames) = &self.filenames {
-            if page >= filenames.len() {
+            let total_pages = filenames.len();
+            if page >= total_pages {
                 if let Ok(mut logger) = self.ui_logger.lock() {
                     logger.warn(
                         format!("Requested page {} is out of bounds.", page + 1),
@@ -52,8 +53,9 @@ impl CBZViewerApp {
             }
             self.current_page = page;
             self.on_page_changed();
+            let resume_page = resume_page_after_reading(page, total_pages);
             if let Some(path) = &self.archive_path
-                && let Err(error) = crate::cache::resume_cache::save(path, page)
+                && let Err(error) = crate::cache::resume_cache::save(path, resume_page)
                 && let Ok(mut logger) = self.ui_logger.lock()
             {
                 logger.warn(format!("Could not save reading position: {error}"), None);
@@ -208,6 +210,14 @@ impl CBZViewerApp {
     }
 }
 
+fn resume_page_after_reading(page: usize, total_pages: usize) -> usize {
+    if total_pages > 0 && page >= total_pages - 1 {
+        0
+    } else {
+        page
+    }
+}
+
 fn has_matching_next_page(
     image_lru: &SharedImageCache,
     current_page: usize,
@@ -250,7 +260,7 @@ fn previous_spread_start(image_lru: &SharedImageCache, current_page: usize) -> u
 
 #[cfg(test)]
 mod tests {
-    use super::{has_matching_next_page, previous_spread_start};
+    use super::{has_matching_next_page, previous_spread_start, resume_page_after_reading};
     use crate::{cache::new_image_cache, prelude::LoadedPage};
     use image::{DynamicImage, RgbaImage};
 
@@ -268,6 +278,14 @@ mod tests {
         assert!(has_matching_next_page(&cache, 1, 4));
         assert_eq!(previous_spread_start(&cache, 1), 0);
         assert_eq!(previous_spread_start(&cache, 3), 1);
+    }
+
+    #[test]
+    fn reaching_the_last_page_sets_the_resume_position_to_the_first_page() {
+        assert_eq!(resume_page_after_reading(9, 10), 0);
+        assert_eq!(resume_page_after_reading(8, 10), 8);
+        assert_eq!(resume_page_after_reading(0, 1), 0);
+        assert_eq!(resume_page_after_reading(0, 0), 0);
     }
 
     fn test_page(index: usize, width: u32, height: u32) -> LoadedPage {

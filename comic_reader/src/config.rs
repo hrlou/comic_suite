@@ -75,6 +75,8 @@ pub struct AppConfig {
     pub recent_comics: Vec<String>,
     /// User-bookmarked comic and folder paths.
     pub bookmarks: Vec<String>,
+    /// Show the recent-comics section on the Home screen.
+    pub show_recent_comics: bool,
 }
 
 impl Default for AppConfig {
@@ -89,6 +91,7 @@ impl Default for AppConfig {
             last_folder_directory: None,
             recent_comics: Vec::new(),
             bookmarks: Vec::new(),
+            show_recent_comics: true,
         }
     }
 }
@@ -203,6 +206,7 @@ mod tests {
         assert_eq!(config.last_folder_directory, None);
         assert!(config.recent_comics.is_empty());
         assert!(config.bookmarks.is_empty());
+        assert!(config.show_recent_comics);
     }
 
     #[test]

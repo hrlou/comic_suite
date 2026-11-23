@@ -145,6 +145,38 @@ pub(crate) fn show_grid_rows(
     }
 }
 
+pub(crate) fn show_grid_rows_content(
+    ui: &mut Ui,
+    item_count: usize,
+    layout: &GridLayout,
+    right_to_left: bool,
+    mut draw_item: impl FnMut(&mut Ui, usize, egui::Rect),
+) {
+    let row_count = item_count.div_ceil(layout.columns);
+    ui.add_space(GRID_EDGE_MARGIN);
+    for row in 0..row_count {
+        ui.horizontal(|ui| {
+            ui.add_space(GRID_EDGE_MARGIN);
+            let row_start = row * layout.columns;
+            let row_end = (row_start + layout.columns).min(item_count);
+            for index in grid_item_order(row_start, row_end, right_to_left) {
+                let rect = ui
+                    .allocate_space(egui::vec2(
+                        layout.thumbnail_size as f32,
+                        layout.thumbnail_size as f32,
+                    ))
+                    .1;
+                draw_item(ui, index, rect);
+                ui.add_space(GRID_BORDER);
+            }
+            ui.add_space(GRID_EDGE_MARGIN);
+        });
+        if row + 1 < row_count {
+            ui.add_space(GRID_BORDER - ui.spacing().item_spacing.y);
+        }
+    }
+}
+
 pub(crate) fn grid_item_order(row_start: usize, row_end: usize, right_to_left: bool) -> Vec<usize> {
     if right_to_left {
         (row_start..row_end).rev().collect()
