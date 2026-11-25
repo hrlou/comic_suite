@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "comic_archive",
+    "comic_editor",
     "comic_reader",
     "comic_thumbgen",
 ]

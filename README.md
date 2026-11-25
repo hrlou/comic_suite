@@ -1,6 +1,6 @@
 # Comic Suite
 
-Comic Suite is a modular, cross-platform comic archive toolkit and reader. It provides a fast, modern comic book reader (`comic_reader`), a thumbnail generator CLI (`comic_thumbgen`), and a reusable Rust library (`comic_archive`) for working with comic archives (CBZ and CBR) and comics containing URL-backed pages.
+Comic Suite is a modular, cross-platform comic archive toolkit and reader. It provides a fast, modern comic book reader (`comic_reader`), command-line tools (`comic_thumbgen` and `comic_editor`), and a reusable Rust library (`comic_archive`) for working with comic archives (CBZ and CBR) and comics containing URL-backed pages.
 
 ---
 
@@ -11,6 +11,7 @@ Comic Suite is a modular, cross-platform comic archive toolkit and reader. It pr
 - **Fast, responsive UI with pan/zoom and dual/single page modes**
 - **Manifest support for metadata, per-page sources, and reading preferences**
 - **Thumbnail generation CLI for integration with file managers**
+- **Scriptable comic creation and editing CLI**
 - **Modular Rust library for archive handling, usable in other projects**
 - **Cross-platform: Windows and Linux support**
 
@@ -21,6 +22,7 @@ Comic Suite is a modular, cross-platform comic archive toolkit and reader. It pr
 - **comic_reader**: The main GUI comic book reader application (eframe/egui-based).
 - **comic_thumbgen**: A CLI tool to generate JPEG thumbnails from comic archives.
 - **comic_archive**: A Rust library crate providing archive reading, manifest, and thumbnail logic.
+- **comic_editor**: A script-friendly CLI for creating, inspecting, editing, and converting comics.
 
 ---
 
@@ -52,7 +54,13 @@ Optionally install the thumbnail generator too:
 cargo install --git https://github.com/hrlou/comic_suite.git --locked comic_thumbgen
 ```
 
-Cargo places the executables in `%USERPROFILE%\.cargo\bin`. Make sure this directory is on your `PATH` to run `comic_reader` or `comic_thumbgen` from PowerShell. A Rust toolchain is required.
+Install the comic editing CLI:
+
+```powershell
+cargo install --git https://github.com/hrlou/comic_suite.git --locked --package comic_editor
+```
+
+Cargo places the executables in `%USERPROFILE%\.cargo\bin`. Make sure this directory is on your `PATH` to run `comic_reader`, `comic_thumbgen`, or `comic_editor` from PowerShell. A Rust toolchain is required.
 
 1. **Clone the repository:**
 
@@ -125,6 +133,7 @@ Cargo places the executables in `%USERPROFILE%\.cargo\bin`. Make sure this direc
 - **comic_reader**: Open comics or use **View → Browse Folders** to navigate directories, open folders as image comics, and browse supported archive thumbnails.
 - **comic_thumbgen**: Generate a JPEG thumbnail for a comic archive (for file manager integration or scripts).
 - **comic_archive**: Use as a Rust library in your own projects to read, write, and process comic archives.
+- **comic_editor**: Create and modify comics from scripts using explicit subcommands. Run `comic_editor --help` for the full, colorized command reference.
 
 ---
 
@@ -141,6 +150,19 @@ Use **Tools → Edit Comic** in the reader to add local pages, download images
 from URLs, add URL-backed pages, manage local snapshots, and edit metadata,
 reading preferences, page notes and tags, and page order. Changes are staged
 until **Save Changes** is clicked.
+
+RAR and 7z editing is limited to comic details and reading preferences. The
+editor offers conversion to CBZ for page-level controls; the converted CBZ
+replaces the original path in recent comics and bookmarks. Original-file
+deletion after successful conversion is optional in Preferences.
+
+For example, scripts can create a CBZ and set metadata with:
+
+```powershell
+comic_editor create .\issue.cbz
+comic_editor set .\issue.cbz --title "Issue One" --author "Example Artist" --direction rtl
+comic_editor page add-local .\issue.cbz .\cover.jpg .\page-001.jpg
+```
 
 ---
 

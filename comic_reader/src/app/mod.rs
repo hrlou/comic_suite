@@ -23,6 +23,15 @@ struct ComicExportProgress {
     network_bytes: u64,
     has_remote_pages: bool,
     result: Option<Result<(), String>>,
+    conversion: Option<ConversionCompletion>,
+    conversion_followup_processed: bool,
+}
+
+#[derive(Clone)]
+struct ConversionCompletion {
+    source_path: PathBuf,
+    output_path: PathBuf,
+    delete_source: bool,
 }
 
 /// The main application struct, holding all state.

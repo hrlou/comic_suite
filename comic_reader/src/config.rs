@@ -75,6 +75,8 @@ pub struct AppConfig {
     pub recent_comics: Vec<String>,
     /// User-bookmarked comic and folder paths.
     pub bookmarks: Vec<String>,
+    /// Delete the original RAR/7z file after a successful conversion to CBZ.
+    pub delete_source_after_conversion: bool,
     /// Show the recent-comics section on the Home screen.
     pub show_recent_comics: bool,
 }
@@ -91,6 +93,7 @@ impl Default for AppConfig {
             last_folder_directory: None,
             recent_comics: Vec::new(),
             bookmarks: Vec::new(),
+            delete_source_after_conversion: false,
             show_recent_comics: true,
         }
     }
@@ -114,6 +117,30 @@ impl AppConfig {
             self.bookmarks.push(path);
             true
         }
+    }
+
+    /// Replace old archive paths in recent history and bookmarks.
+    pub fn replace_comic_path(&mut self, old: &std::path::Path, new: &std::path::Path) {
+        let old = old.to_string_lossy();
+        let new = new.to_string_lossy().into_owned();
+        let mut recent = Vec::new();
+        for path in self.recent_comics.drain(..) {
+            let path = if path == old { new.clone() } else { path };
+            if !recent.contains(&path) {
+                recent.push(path);
+            }
+        }
+        recent.truncate(12);
+        self.recent_comics = recent;
+
+        let mut bookmarks = Vec::new();
+        for path in self.bookmarks.drain(..) {
+            let path = if path == old { new.clone() } else { path };
+            if !bookmarks.contains(&path) {
+                bookmarks.push(path);
+            }
+        }
+        self.bookmarks = bookmarks;
     }
 
     /// Load settings from the platform configuration directory.
@@ -322,5 +349,31 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn replacing_a_comic_path_updates_recent_and_bookmark_references() {
+        let old = std::path::Path::new("C:\\Comics\\issue.rar");
+        let new = std::path::Path::new("C:\\Comics\\issue.cbz");
+        let mut config = AppConfig {
+            recent_comics: vec![
+                old.to_string_lossy().into_owned(),
+                "C:\\Comics\\other.cbz".to_owned(),
+                new.to_string_lossy().into_owned(),
+            ],
+            bookmarks: vec![old.to_string_lossy().into_owned()],
+            ..AppConfig::default()
+        };
+
+        config.replace_comic_path(old, new);
+
+        assert_eq!(
+            config.recent_comics,
+            vec![
+                new.to_string_lossy().into_owned(),
+                "C:\\Comics\\other.cbz".to_owned()
+            ]
+        );
+        assert_eq!(config.bookmarks, vec![new.to_string_lossy().into_owned()]);
     }
 }

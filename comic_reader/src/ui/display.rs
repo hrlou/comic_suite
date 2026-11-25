@@ -44,6 +44,7 @@ impl CBZViewerApp {
                 preview_archive,
                 default_reading,
                 self.image_view_mode.right_to_left,
+                self.config.delete_source_after_conversion,
                 &mut self.manifest_editor_state,
             );
             match futures::executor::block_on(editor.ui(ui)) {
@@ -83,6 +84,9 @@ impl CBZViewerApp {
                     self.thumbnail_mode.thumbnail_cache.lock().unwrap().clear();
                     crate::modes::thumbnail_mode::clear_grid_texture_cache(ctx);
                 }
+            }
+            crate::ui::manifest_editor::ManifestEditorAction::Convert => {
+                self.start_cbz_conversion(ctx);
             }
             crate::ui::manifest_editor::ManifestEditorAction::Exit => {
                 self.mode = crate::modes::ReaderMode::ImageView;

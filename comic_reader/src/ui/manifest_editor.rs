@@ -9,10 +9,13 @@ pub struct ManifestEditorState {
     page_filter: String,
     url_dialog: Option<PageUrlAction>,
     url_input: String,
+    url_error: Option<String>,
+    conversion_confirmation: bool,
     dirty: bool,
     previews: Arc<Mutex<HashMap<String, Result<DynamicImage, String>>>>,
     loading_previews: Arc<Mutex<HashSet<String>>>,
     preview_textures: HashMap<String, TextureHandle>,
+    staged_assets: Vec<String>,
 }
 
 impl Default for ManifestEditorState {
@@ -23,10 +26,13 @@ impl Default for ManifestEditorState {
             page_filter: String::new(),
             url_dialog: None,
             url_input: String::new(),
+            url_error: None,
+            conversion_confirmation: false,
             dirty: false,
             previews: Arc::new(Mutex::new(HashMap::new())),
             loading_previews: Arc::new(Mutex::new(HashSet::new())),
             preview_textures: HashMap::new(),
+            staged_assets: Vec::new(),
         }
     }
 }
@@ -34,6 +40,7 @@ impl Default for ManifestEditorState {
 pub enum ManifestEditorAction {
     Continue,
     Saved,
+    Convert,
     Exit,
 }
 
@@ -47,6 +54,10 @@ impl ManifestEditorState {
     pub fn discard(&mut self) {
         self.draft = None;
         self.selected_page = None;
+        self.url_dialog = None;
+        self.url_error = None;
+        self.conversion_confirmation = false;
+        self.staged_assets.clear();
         self.dirty = false;
     }
 }
@@ -56,6 +67,7 @@ pub struct ManifestEditor<'a> {
     preview_archive: Arc<Mutex<ImageArchive>>,
     default_reading: ReadingSettings,
     effective_right_to_left: bool,
+    auto_delete_source_after_conversion: bool,
     state: &'a mut ManifestEditorState,
 }
 
@@ -65,6 +77,7 @@ impl<'a> ManifestEditor<'a> {
         preview_archive: Arc<Mutex<ImageArchive>>,
         default_reading: ReadingSettings,
         effective_right_to_left: bool,
+        auto_delete_source_after_conversion: bool,
         state: &'a mut ManifestEditorState,
     ) -> Self {
         Self {
@@ -72,6 +85,7 @@ impl<'a> ManifestEditor<'a> {
             preview_archive,
             default_reading,
             effective_right_to_left,
+            auto_delete_source_after_conversion,
             state,
         }
     }
@@ -80,11 +94,12 @@ impl<'a> ManifestEditor<'a> {
         if self.state.draft.is_none() {
             let filenames = self.archive.backend.list_images();
             self.archive.manifest.synchronize_pages(&filenames);
-            self.state.selected_page = filenames.first().cloned();
+            self.state.selected_page = None;
             self.state.draft = Some(self.archive.manifest.clone());
             self.state.dirty = false;
         }
         let manifest = self.state.draft.as_mut().expect("draft initialized");
+        let supports_advanced_editor = self.archive.supports_archive_assets();
         let reading_right_to_left = manifest
             .reading
             .and_then(|reading| reading.right_to_left)
@@ -106,6 +121,8 @@ impl<'a> ManifestEditor<'a> {
         let mut store_locally_change = None;
         let mut refresh_local_copy = None;
         let mut actions_changed = false;
+        let mut pages_field_rect = None;
+        let mut conversion_requested = false;
 
         ui.horizontal(|ui| {
             ui.heading("Edit Comic");
@@ -138,6 +155,31 @@ impl<'a> ManifestEditor<'a> {
             .id_salt("comic_editor_content")
             .show(ui, |ui| {
                 let mut changed = false;
+                if !supports_advanced_editor {
+                    egui::Frame::group(ui.style())
+                        .fill(ui.visuals().faint_bg_color)
+                        .stroke(egui::Stroke::new(
+                            1.0_f32,
+                            ui.visuals().warn_fg_color,
+                        ))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new("More editing controls in CBZ")
+                                        .strong()
+                                        .color(ui.visuals().warn_fg_color),
+                                );
+                                ui.label(
+                                    "RAR and 7z support basic details and reading preferences. \
+                                     Convert to CBZ for page sources, order, and per-page controls.",
+                                );
+                                if ui.button("Convert to CBZ").clicked() {
+                                    self.state.conversion_confirmation = true;
+                                }
+                            });
+                        });
+                    ui.add_space(8.0);
+                }
                 ui.columns(2, |columns| {
                     columns[0].group(|ui| {
                         ui.heading("Comic details");
@@ -199,9 +241,7 @@ impl<'a> ManifestEditor<'a> {
                 ui.group(|ui| {
                     ui.heading("Reading preferences");
                     let mut reading = manifest.reading.unwrap_or(self.default_reading);
-                    changed |= ui
-                        .checkbox(&mut reading.dual_page_mode, "Dual-page mode")
-                        .changed();
+                    changed |= checkbox_field(ui, "Dual-page mode", &mut reading.dual_page_mode, true);
                     ui.add_enabled_ui(reading.dual_page_mode, |ui| {
                         ui.horizontal(|ui| {
                             ui.label("Pairing");
@@ -212,13 +252,15 @@ impl<'a> ManifestEditor<'a> {
                                     "Aligned",
                                 )
                                 .changed();
-                            changed |= ui
-                                .radio_value(
-                                    &mut reading.spread_mode,
-                                    SpreadMode::Custom,
-                                    "Custom",
-                                )
-                                .changed();
+                            if supports_advanced_editor {
+                                changed |= ui
+                                    .radio_value(
+                                        &mut reading.spread_mode,
+                                        SpreadMode::Custom,
+                                        "Custom",
+                                    )
+                                    .changed();
+                            }
                         });
                         match reading.spread_mode {
                             SpreadMode::Aligned => {
@@ -238,7 +280,11 @@ impl<'a> ManifestEditor<'a> {
                                     .changed();
                             }
                             SpreadMode::Custom => {
-                                ui.label("Choose a page below to stitch it to the next page.");
+                                ui.label(if supports_advanced_editor {
+                                    "Choose a page below to stitch it to the next page."
+                                } else {
+                                    "Custom stitching can be edited after converting to CBZ."
+                                });
                             }
                         }
                     });
@@ -281,18 +327,28 @@ impl<'a> ManifestEditor<'a> {
                     ui.horizontal(|ui| {
                         ui.heading("Pages");
                         ui.label(
-                            "Drag cards to change reading order. Select a card to edit it; right-click to add pages.",
+                            if supports_advanced_editor {
+                                "Drag cards to change reading order. Select a card to edit it; right-click to add pages."
+                            } else {
+                                "Page details and page arrangement are available after conversion to CBZ."
+                            },
                         );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.state.page_filter)
-                                    .hint_text("Filter pages")
-                                    .desired_width(180.0),
+                        if supports_advanced_editor {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut self.state.page_filter)
+                                            .hint_text("Filter pages")
+                                            .desired_width(180.0),
+                                    );
+                                },
                             );
-                        });
+                        }
                     });
                     ui.separator();
 
+                    if supports_advanced_editor {
                     let filter = self.state.page_filter.to_lowercase();
                     let mut drop_move = None;
                     let visible_pages: Vec<usize> = manifest
@@ -308,27 +364,37 @@ impl<'a> ManifestEditor<'a> {
                         .map(|(index, _)| index)
                         .collect();
                     let columns = ((ui.available_width() / 166.0).floor() as usize).max(1);
-                    let page_rows = visible_pages.len().div_ceil(columns);
+                    let grid_item_count = visible_pages.len() + 1;
+                    let page_rows = grid_item_count.div_ceil(columns);
                     let mut visible_previews = HashSet::new();
-                    let card_size = egui::vec2(142.0, 150.0);
+                    let card_size = egui::vec2(142.0, 190.0);
+                    let grid_max_height = ui.available_height().max(206.0);
                     egui::ScrollArea::vertical()
                         .id_salt("comic_editor_page_grid_scroll")
-                        .max_height(420.0)
+                        .max_height(grid_max_height)
                         .auto_shrink([false, false])
-                        .show_rows(ui, 166.0, page_rows, |ui, rows| {
+                        .show_rows(ui, 206.0, page_rows, |ui, rows| {
                             egui::Grid::new("comic_editor_page_grid")
                                 .num_columns(columns)
                                 .spacing([8.0, 8.0])
                                 .show(ui, |ui| {
                                     for row in rows {
                                         let row_start = row * columns;
-                                        let row_end = ((row + 1) * columns).min(visible_pages.len());
+                                        let row_end = ((row + 1) * columns).min(grid_item_count);
                                         let positions: Vec<usize> = if reading_right_to_left {
                                             (row_start..row_end).rev().collect()
                                         } else {
                                             (row_start..row_end).collect()
                                         };
                                         for position in positions {
+                                            if position == visible_pages.len() {
+                                                add_page_card(
+                                                    ui,
+                                                    card_size,
+                                                    &mut request_local_page_picker,
+                                                    &mut requested_url_dialog,
+                                                );
+                                            } else {
                                             let index = visible_pages[position];
                                             let page = &manifest.pages[index];
                                             let filename = page.filename.clone();
@@ -348,132 +414,112 @@ impl<'a> ManifestEditor<'a> {
                                             } else {
                                                 None
                                             };
-                                            let frame = egui::Frame::group(ui.style());
-                                            let (drop_response, payload) =
-                                                ui.dnd_drop_zone::<usize, _>(frame, |ui| {
-                                                    let mut draw_card = |ui: &mut Ui| {
-                                                        let card_rect = egui::Rect::from_min_size(
-                                                            ui.cursor().min,
-                                                            card_size,
+                                            let (card_rect, _) =
+                                                ui.allocate_exact_size(card_size, egui::Sense::hover());
+                                            let card_fill = if selected {
+                                                ui.visuals().selection.bg_fill
+                                            } else {
+                                                ui.visuals().widgets.noninteractive.bg_fill
+                                            };
+                                            let card_stroke = if selected {
+                                                egui::Stroke::new(
+                                                    2.0_f32,
+                                                    ui.visuals().selection.stroke.color,
+                                                )
+                                            } else {
+                                                ui.visuals().widgets.noninteractive.bg_stroke
+                                            };
+                                            ui.painter().rect_filled(card_rect, 4.0, card_fill);
+                                            ui.painter().rect_stroke(
+                                                card_rect,
+                                                4.0,
+                                                card_stroke,
+                                                egui::StrokeKind::Inside,
+                                            );
+                                            ui.scope_builder(
+                                                egui::UiBuilder::new()
+                                                    .max_rect(card_rect.shrink(8.0))
+                                                    .layout(egui::Layout::top_down(
+                                                        egui::Align::Center,
+                                                    )),
+                                                |ui| {
+                                                    ui.vertical_centered(|ui| {
+                                                        let preview_rect = draw_page_preview(
+                                                            ui,
+                                                            &mut self.state.preview_textures,
+                                                            &self.state.previews,
+                                                            &self.state.loading_previews,
+                                                            self.preview_archive.clone(),
+                                                            &filename,
+                                                            ui.ctx().clone(),
+                                                            &mut visible_previews,
                                                         );
-                                                        if selected {
-                                                            ui.painter().rect_filled(
-                                                                card_rect,
-                                                                4.0,
-                                                                ui.visuals().selection.bg_fill,
+                                                        if let Some(number) = stitch_number {
+                                                            let center = preview_rect.left_top()
+                                                                + egui::vec2(11.0, 11.0);
+                                                            ui.painter().circle_filled(
+                                                                center,
+                                                                9.0,
+                                                                egui::Color32::RED,
                                                             );
-                                                            ui.painter().rect_stroke(
-                                                                card_rect,
-                                                                4.0,
-                                                                egui::Stroke::new(
-                                                                    2.0_f32,
-                                                                    ui.visuals()
-                                                                        .selection
-                                                                        .stroke
-                                                                        .color,
-                                                                ),
-                                                                egui::StrokeKind::Inside,
+                                                            ui.painter().text(
+                                                                center,
+                                                                egui::Align2::CENTER_CENTER,
+                                                                number.to_string(),
+                                                                egui::FontId::proportional(11.0),
+                                                                egui::Color32::WHITE,
                                                             );
                                                         }
-                                                        ui.allocate_ui_with_layout(
-                                                            card_size,
-                                                            egui::Layout::top_down(
-                                                                egui::Align::Center,
-                                                            ),
-                                                            |ui| {
-                                                                ui.set_max_width(card_size.x);
-                                                                ui.vertical_centered(|ui| {
-                                                                    let preview_rect = draw_page_preview(
-                                                                        ui,
-                                                                        &mut self
-                                                                            .state
-                                                                            .preview_textures,
-                                                                        &self.state.previews,
-                                                                        &self.state
-                                                                            .loading_previews,
-                                                                        self.preview_archive
-                                                                            .clone(),
-                                                                        &filename,
-                                                                        ui.ctx().clone(),
-                                                                        &mut visible_previews,
-                                                                    );
-                                                                    if let Some(number) = stitch_number {
-                                                                        let center = preview_rect
-                                                                            .left_top()
-                                                                            + egui::vec2(
-                                                                                11.0, 11.0,
-                                                                            );
-                                                                        ui.painter().circle_filled(
-                                                                            center,
-                                                                            9.0,
-                                                                            egui::Color32::RED,
-                                                                        );
-                                                                        ui.painter().text(
-                                                                            center,
-                                                                            egui::Align2::CENTER_CENTER,
-                                                                            number.to_string(),
-                                                                            egui::FontId::proportional(11.0),
-                                                                            egui::Color32::WHITE,
-                                                                        );
-                                                                    }
-                                                                    ui.label(format!(
-                                                                        "Page {:03}",
-                                                                        index + 1
-                                                                    ));
-                                                                    ui.add(
-                                                                        egui::Label::new(&filename)
-                                                                            .truncate()
-                                                                            .wrap_mode(
-                                                                                egui::TextWrapMode::Truncate,
-                                                                            ),
-                                                                    );
-                                                                    if !page.title.is_empty() {
-                                                                        ui.add(
-                                                                            egui::Label::new(
-                                                                                egui::RichText::new(
-                                                                                    &page.title,
-                                                                                )
-                                                                                .small()
-                                                                                .weak(),
-                                                                            )
-                                                                            .truncate(),
-                                                                        );
-                                                                    }
-                                                                });
-                                                            },
+                                                        ui.label(format!(
+                                                            "Page {:03}",
+                                                            index + 1
+                                                        ));
+                                                        ui.add(
+                                                            egui::Label::new(&filename)
+                                                                .truncate()
+                                                                .wrap_mode(
+                                                                    egui::TextWrapMode::Truncate,
+                                                                ),
                                                         );
-                                                    };
-                                                    if selected {
-                                                        ui.dnd_drag_source(
-                                                            egui::Id::new((
-                                                                "comic_page_drag",
-                                                                &filename,
-                                                            )),
-                                                            index,
-                                                            draw_card,
-                                                        );
-                                                    } else {
-                                                        draw_card(ui);
-                                                    }
-                                                });
-                                            if !selected
-                                                && ui
-                                                    .interact(
-                                                        drop_response.response.rect,
-                                                        ui.id().with((
-                                                            "comic_page_select",
-                                                            &filename,
-                                                        )),
-                                                        egui::Sense::click(),
-                                                    )
-                                                    .clicked()
-                                            {
+                                                        if !page.title.is_empty() {
+                                                            ui.add(
+                                                                egui::Label::new(
+                                                                    egui::RichText::new(&page.title)
+                                                                        .small()
+                                                                        .weak(),
+                                                                )
+                                                                .truncate(),
+                                                            );
+                                                        }
+                                                    });
+                                                },
+                                            );
+                                            let card_response = ui.interact(
+                                                card_rect,
+                                                ui.make_persistent_id(("comic_page_action", &filename)),
+                                                egui::Sense::click_and_drag(),
+                                            );
+                                            if card_response.clicked() {
                                                 self.state.selected_page = Some(filename.clone());
                                             }
-                                            if let Some(from) = payload
+                                            card_response.dnd_set_drag_payload(index);
+                                            if let Some(from) =
+                                                card_response.dnd_release_payload::<usize>()
                                                 && *from != index
                                             {
                                                 drop_move = Some((*from, index));
+                                            }
+                                            if card_response
+                                                .dnd_hover_payload::<usize>()
+                                                .is_some()
+                                            {
+                                                ui.painter().rect_stroke(
+                                                    card_rect,
+                                                    4.0,
+                                                    ui.visuals().selection.stroke,
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                            }
                                             }
                                         }
                                         ui.end_row();
@@ -508,15 +554,37 @@ impl<'a> ManifestEditor<'a> {
                         let stitched_with_previous = page_index > 0
                             && manifest.pages[page_index - 1].stitch_with_next;
                         let has_next_page = page_index + 1 < manifest.pages.len();
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(
+                                    page_index > 0,
+                                    egui::Button::new("Move earlier"),
+                                )
+                                .clicked()
+                            {
+                                drop_move = Some((page_index, page_index - 1));
+                            }
+                            if ui
+                                .add_enabled(
+                                    has_next_page,
+                                    egui::Button::new("Move later"),
+                                )
+                                .clicked()
+                            {
+                                drop_move = Some((page_index, page_index + 1));
+                            }
+                        });
                         let page = &mut manifest.pages[page_index];
                         ui.separator();
                         ui.heading(format!("Page {page_number} · {}", page.filename));
                         if crate::prelude::is_remote_source(&page.filename) {
                             let source = page.filename.clone();
-                            if ui
-                                .checkbox(&mut page.store_locally, "Store local copy in comic")
-                                .changed()
-                            {
+                            if checkbox_field(
+                                ui,
+                                "Store local copy",
+                                &mut page.store_locally,
+                                true,
+                            ) {
                                 store_locally_change =
                                     Some((source.clone(), page.store_locally));
                                 changed = true;
@@ -527,40 +595,38 @@ impl<'a> ManifestEditor<'a> {
                         }
                         if stitched_with_previous {
                             if page.stitch_with_next {
-                                changed |= ui
-                                    .checkbox(
+                                changed |= checkbox_field(
+                                    ui,
+                                    "Stitch to next page",
                                     &mut page.stitch_with_next,
-                                    "Stitch this page to the next page",
-                                    )
-                                    .changed();
+                                    true,
+                                );
                                 ui.small("Uncheck this to remove the overlapping pair.");
                             } else {
-                                ui.add_enabled(
+                                checkbox_field(
+                                    ui,
+                                    "Stitch to next page",
+                                    &mut page.stitch_with_next,
                                     false,
-                                    egui::Checkbox::new(
-                                        &mut page.stitch_with_next,
-                                        "Stitch this page to the next page",
-                                    ),
                                 );
                                 ui.small("This page is already stitched to the previous page.");
                             }
                         } else if has_next_page || page.stitch_with_next {
-                            changed |= ui
-                                .checkbox(
-                                    &mut page.stitch_with_next,
-                                    "Stitch this page to the next page",
-                                )
-                                .changed();
+                            changed |= checkbox_field(
+                                ui,
+                                "Stitch to next page",
+                                &mut page.stitch_with_next,
+                                true,
+                            );
                             if !has_next_page {
                                 ui.small("There is no following page; uncheck to remove this pair.");
                             }
                         } else {
-                            ui.add_enabled(
+                            checkbox_field(
+                                ui,
+                                "Stitch to next page",
+                                &mut page.stitch_with_next,
                                 false,
-                                egui::Checkbox::new(
-                                    &mut page.stitch_with_next,
-                                    "Stitch this page to the next page",
-                                ),
                             );
                             ui.small("There is no following page to stitch.");
                         }
@@ -575,65 +641,159 @@ impl<'a> ManifestEditor<'a> {
                             .changed();
                         changed |= edit_string_list(ui, "Page tags", &mut page.tags);
                     }
+                    } else {
+                        ui.small("Pages are shown read-only in RAR and 7z archives.");
+                        for (index, page) in manifest.pages.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.label(format!("{:03}", index + 1));
+                                ui.label(&page.filename);
+                                if !page.title.is_empty() {
+                                    ui.weak(&page.title);
+                                }
+                            });
+                        }
+                    }
                 });
 
-                pages_group.response.context_menu(|ui| {
-                    if ui.button("New Page").clicked() {
-                        request_local_page_picker = true;
-                        ui.close_menu();
+                pages_field_rect = Some(pages_group.response.rect);
+                if supports_advanced_editor {
+                    pages_group.response.context_menu(|ui| {
+                        add_page_menu(
+                            ui,
+                            &mut request_local_page_picker,
+                            &mut requested_url_dialog,
+                        );
+                    });
+                    if let Some(action) = requested_url_dialog {
+                        self.state.url_dialog = Some(action);
+                        self.state.url_input.clear();
+                        self.state.url_error = None;
                     }
-                    if ui.button("New Page from URL").clicked() {
-                        requested_url_dialog = Some(PageUrlAction::DownloadIntoComic);
-                        ui.close_menu();
-                    }
-                    if ui.button("Web Page").clicked() {
-                        requested_url_dialog = Some(PageUrlAction::KeepRemote);
-                        ui.close_menu();
-                    }
-                });
-                if let Some(action) = requested_url_dialog {
-                    self.state.url_dialog = Some(action);
-                    self.state.url_input.clear();
                 }
 
                 self.state.dirty |= changed;
             });
 
+        let overlay_anchor = pages_field_rect.unwrap_or_else(|| ui.max_rect());
         if let Some(action) = self.state.url_dialog {
             let mut submit = false;
             let mut cancel = false;
             let title = match action {
-                PageUrlAction::DownloadIntoComic => "New Page from URL",
-                PageUrlAction::KeepRemote => "Web Page",
+                PageUrlAction::DownloadIntoComic => "Download image into comic",
+                PageUrlAction::KeepRemote => "Add web page",
             };
-            egui::Window::new(title)
-                .collapsible(false)
-                .resizable(false)
-                .show(ui.ctx(), |ui| {
-                    ui.label("Enter a direct HTTP(S) image URL.");
-                    ui.text_edit_singleline(&mut self.state.url_input);
-                    ui.horizontal(|ui| {
-                        if ui.button("Add").clicked() {
+            centered_overlay(
+                ui.ctx(),
+                overlay_anchor,
+                "manifest-page-url-overlay",
+                egui::vec2(420.0, 184.0),
+                |ui| {
+                    ui.heading(title);
+                    ui.label("Paste a direct HTTP(S) image URL.");
+                    let input = ui.add(
+                        egui::TextEdit::singleline(&mut self.state.url_input)
+                            .desired_width(ui.available_width())
+                            .hint_text("https://example.com/page.jpg"),
+                    );
+                    if input.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+                        submit = true;
+                    }
+                    if let Some(error) = &self.state.url_error {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Go").clicked() {
                             submit = true;
                         }
                         if ui.button("Cancel").clicked() {
                             cancel = true;
                         }
                     });
-                });
+                },
+            );
             if submit {
-                url_submission = Some((action, self.state.url_input.trim().to_owned()));
+                let source = self.state.url_input.trim().to_owned();
+                if crate::prelude::is_remote_source(&source) {
+                    url_submission = Some((action, source));
+                    self.state.url_error = None;
+                } else {
+                    self.state.url_error =
+                        Some("Enter a valid HTTP or HTTPS image URL.".to_owned());
+                }
+            }
+            if cancel {
                 self.state.url_dialog = None;
+                self.state.url_error = None;
+            }
+        }
+
+        if self.state.conversion_confirmation {
+            let mut convert = false;
+            let mut cancel = false;
+            centered_overlay(
+                ui.ctx(),
+                overlay_anchor,
+                "manifest-conversion-overlay",
+                egui::vec2(440.0, 190.0),
+                |ui| {
+                    ui.heading("Convert to CBZ?");
+                    ui.label(
+                        "A CBZ copy will be created beside this archive. Recent and bookmarked paths will be updated.",
+                    );
+                    if self.auto_delete_source_after_conversion {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            "The original archive will be deleted after conversion succeeds.",
+                        );
+                    } else {
+                        ui.label("The original archive will be kept.");
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Convert").clicked() {
+                            convert = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
+                },
+            );
+            if convert {
+                self.state.conversion_confirmation = false;
+                conversion_requested = true;
             } else if cancel {
-                self.state.url_dialog = None;
+                self.state.conversion_confirmation = false;
             }
         }
 
         if discard {
+            for asset in self.state.staged_assets.clone() {
+                self.archive.remove_archive_asset(&asset).await?;
+            }
             self.state.discard();
             return Ok(ManifestEditorAction::Exit);
         }
 
+        let new_snapshot = if let Some((source, true)) = &store_locally_change {
+            let path = crate::prelude::remote_page_snapshot_path(source);
+            self.archive
+                .read_archive_asset_sync(&path)?
+                .is_none()
+                .then_some(path)
+        } else {
+            None
+        };
+        let new_refreshed_snapshot = if let Some(source) = &refresh_local_copy {
+            let path = crate::prelude::remote_page_snapshot_path(source);
+            self.archive
+                .read_archive_asset_sync(&path)?
+                .is_none()
+                .then_some(path)
+        } else {
+            None
+        };
+
+        let mut editor = ComicEditor::new(self.archive, manifest);
         if request_local_page_picker
             && let Some(paths) = rfd::FileDialog::new()
                 .add_filter("Images", &["png", "jpg", "jpeg", "gif", "bmp", "webp"])
@@ -641,84 +801,61 @@ impl<'a> ManifestEditor<'a> {
         {
             for path in paths {
                 let bytes = tokio::fs::read(&path).await?;
-                let extension = image_extension(&bytes)?;
-                let filename = next_local_page_source(
-                    manifest,
-                    &self.archive.backend.list_images(),
-                    &extension,
-                );
-                self.archive.write_archive_asset(&filename, &bytes).await?;
-                manifest.pages.push(PageMetadata {
-                    filename: filename.clone(),
-                    ..PageMetadata::default()
-                });
-                self.state.selected_page = Some(filename);
+                let source = editor.add_local_page(&bytes).await?;
+                if !self.state.staged_assets.contains(&source) {
+                    self.state.staged_assets.push(source.clone());
+                }
+                self.state.selected_page = Some(source);
                 actions_changed = true;
             }
         }
 
         if let Some((action, url)) = url_submission {
-            if !crate::prelude::is_remote_source(&url) {
-                return Err(AppError::Other(
-                    "Enter a valid HTTP or HTTPS image URL.".to_string(),
-                ));
-            }
-            match action {
-                PageUrlAction::KeepRemote => {
-                    if manifest.pages.iter().any(|page| page.filename == url) {
-                        return Err(AppError::Other(
-                            "That URL is already listed as a comic page.".to_string(),
-                        ));
+            let result = match action {
+                PageUrlAction::KeepRemote => editor.add_remote_page(&url).map(|()| url.clone()),
+                PageUrlAction::DownloadIntoComic => editor.download_remote_page(&url).await,
+            };
+            match result {
+                Ok(source) => {
+                    if matches!(action, PageUrlAction::DownloadIntoComic) {
+                        if !self.state.staged_assets.contains(&source) {
+                            self.state.staged_assets.push(source.clone());
+                        }
+                    } else {
+                        let thumbnail = crate::prelude::remote_page_thumbnail_path(&source);
+                        if !self.state.staged_assets.contains(&thumbnail) {
+                            self.state.staged_assets.push(thumbnail);
+                        }
                     }
-                    manifest.pages.push(PageMetadata {
-                        filename: url.clone(),
-                        ..PageMetadata::default()
-                    });
-                    self.state.selected_page = Some(url);
+                    self.state.selected_page = Some(source);
+                    self.state.url_dialog = None;
+                    self.state.url_error = None;
+                    actions_changed = true;
                 }
-                PageUrlAction::DownloadIntoComic => {
-                    let bytes = self.archive.read_image_by_name(&url).await?;
-                    let extension = image_extension(&bytes)?;
-                    let filename = next_local_page_source(
-                        manifest,
-                        &self.archive.backend.list_images(),
-                        &extension,
-                    );
-                    self.archive.write_archive_asset(&filename, &bytes).await?;
-                    manifest.pages.push(PageMetadata {
-                        filename: filename.clone(),
-                        ..PageMetadata::default()
-                    });
-                    self.state.selected_page = Some(filename);
+                Err(error) => {
+                    self.state.url_dialog = Some(action);
+                    self.state.url_error = Some(error.to_string());
                 }
             }
-            actions_changed = true;
         }
 
-        if let Some((source, store_locally)) = store_locally_change
-            && store_locally
-        {
-            let bytes = self.archive.read_image_by_name(&source).await?;
-            image::load_from_memory(&bytes)?;
-            self.archive
-                .write_archive_asset(&crate::prelude::remote_page_snapshot_path(&source), &bytes)
-                .await?;
+        if let Some((source, store_locally)) = store_locally_change {
+            editor.set_store_locally(&source, store_locally).await?;
+            if let Some(asset) = new_snapshot {
+                if !self.state.staged_assets.contains(&asset) {
+                    self.state.staged_assets.push(asset);
+                }
+            }
             actions_changed = true;
         }
 
         if let Some(source) = refresh_local_copy {
-            self.archive.clear_cached_image(&source)?;
-            self.archive
-                .remove_archive_asset(&crate::prelude::remote_page_snapshot_path(&source))
-                .await?;
-            self.archive
-                .remove_archive_asset(&crate::prelude::remote_page_thumbnail_path(&source))
-                .await?;
-            let bytes = self.archive.read_image_by_name(&source).await?;
-            image::load_from_memory(&bytes)?;
-            self.archive
-                .write_archive_asset(&crate::prelude::remote_page_snapshot_path(&source), &bytes)
-                .await?;
+            editor.refresh_local_copy(&source).await?;
+            if let Some(asset) = new_refreshed_snapshot {
+                if !self.state.staged_assets.contains(&asset) {
+                    self.state.staged_assets.push(asset);
+                }
+            }
             self.state.preview_textures.remove(&source);
             self.state
                 .previews
@@ -729,26 +866,32 @@ impl<'a> ManifestEditor<'a> {
 
         self.state.dirty |= actions_changed;
         if saved {
-            let snapshot_paths_to_remove = self
-                .archive
-                .manifest
-                .pages
-                .iter()
-                .filter(|old_page| {
-                    old_page.store_locally
-                        && !manifest.pages.iter().any(|new_page| {
-                            new_page.filename == old_page.filename && new_page.store_locally
-                        })
-                })
-                .map(|page| crate::prelude::remote_page_snapshot_path(&page.filename))
-                .collect::<Vec<_>>();
-            self.archive.write_manifest(manifest).await?;
-            self.archive.manifest = manifest.clone();
-            for path in snapshot_paths_to_remove {
-                self.archive.remove_archive_asset(&path).await?;
+            editor.save().await?;
+            drop(editor);
+            for asset in &self.state.staged_assets {
+                let retained = manifest.pages.iter().any(|page| page.filename == *asset)
+                    || manifest.pages.iter().any(|page| {
+                        crate::prelude::is_remote_source(&page.filename)
+                            && ((page.store_locally
+                                && crate::prelude::remote_page_snapshot_path(&page.filename)
+                                    == *asset)
+                                || crate::prelude::remote_page_thumbnail_path(&page.filename)
+                                    == *asset)
+                    });
+                if !retained {
+                    self.archive.remove_archive_asset(asset).await?;
+                }
             }
+            self.state.staged_assets.clear();
             self.state.dirty = false;
             return Ok(ManifestEditorAction::Saved);
+        }
+        if conversion_requested {
+            if self.state.dirty {
+                editor.save().await?;
+                self.state.dirty = false;
+            }
+            return Ok(ManifestEditorAction::Convert);
         }
 
         if exit {
@@ -759,35 +902,101 @@ impl<'a> ManifestEditor<'a> {
     }
 }
 
-fn image_extension(bytes: &[u8]) -> Result<String, AppError> {
-    image::load_from_memory(bytes)?;
-    let format = image::guess_format(bytes)?;
-    let extension = format
-        .extensions_str()
-        .first()
-        .copied()
-        .filter(|extension| matches!(*extension, "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp"))
-        .ok_or_else(|| AppError::Other("The selected source is not a supported image.".into()))?;
-    Ok(extension.to_string())
+fn centered_overlay(
+    ctx: &Context,
+    anchor: egui::Rect,
+    id: &str,
+    size: egui::Vec2,
+    contents: impl FnOnce(&mut Ui),
+) {
+    let id = egui::Id::new(id);
+    let layer = egui::LayerId::new(egui::Order::Foreground, id);
+    ctx.layer_painter(layer)
+        .rect_filled(anchor, 6.0, egui::Color32::from_black_alpha(96));
+    egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .fixed_pos(anchor.center() - size * 0.5)
+        .show(ctx, |ui| {
+            ui.set_min_size(size);
+            ui.set_max_size(size);
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_min_width(size.x - 24.0);
+                contents(ui);
+            });
+        });
 }
 
-fn next_local_page_source(manifest: &Manifest, archive_sources: &[String], ext: &str) -> String {
-    let mut index = 1;
-    loop {
-        let candidate = format!("page-{index:04}.{ext}");
-        if !archive_sources.contains(&candidate)
-            && !manifest.pages.iter().any(|page| page.filename == candidate)
-        {
-            return candidate;
-        }
-        index += 1;
+fn checkbox_field(ui: &mut Ui, label: &str, value: &mut bool, enabled: bool) -> bool {
+    ui.add_enabled_ui(enabled, |ui| {
+        ui.horizontal(|ui| {
+            let label_response = ui.add_sized(
+                egui::vec2(128.0, ui.spacing().interact_size.y),
+                egui::Label::new(label).sense(egui::Sense::click()),
+            );
+            let mut changed = label_response.clicked();
+            if changed {
+                *value = !*value;
+            }
+            changed |= ui.checkbox(value, "").changed();
+            changed
+        })
+        .inner
+    })
+    .inner
+}
+
+fn add_page_card(
+    ui: &mut Ui,
+    card_size: egui::Vec2,
+    request_local_page_picker: &mut bool,
+    requested_url_dialog: &mut Option<PageUrlAction>,
+) {
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_min_size(card_size);
+        ui.vertical_centered(|ui| {
+            ui.add_space(24.0);
+            ui.scope(|ui| {
+                let mut style = ui.style().as_ref().clone();
+                style.spacing.button_padding = egui::vec2(54.0, 34.0);
+                ui.set_style(style);
+                ui.menu_button(egui::RichText::new("+").size(42.0), |ui| {
+                    add_page_menu(ui, request_local_page_picker, requested_url_dialog);
+                })
+                .response
+                .on_hover_text("Add page");
+            });
+            ui.add_space(6.0);
+            ui.label("Add page");
+        });
+    });
+}
+
+fn add_page_menu(
+    ui: &mut Ui,
+    request_local_page_picker: &mut bool,
+    requested_url_dialog: &mut Option<PageUrlAction>,
+) {
+    if ui.button("New Page").clicked() {
+        *request_local_page_picker = true;
+        ui.close_menu();
+    }
+    if ui.button("New Page from URL").clicked() {
+        *requested_url_dialog = Some(PageUrlAction::DownloadIntoComic);
+        ui.close_menu();
+    }
+    if ui.button("Web Page").clicked() {
+        *requested_url_dialog = Some(PageUrlAction::KeepRemote);
+        ui.close_menu();
     }
 }
 
 fn edit_text(ui: &mut Ui, label: &str, value: &mut String) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.label(label);
+        ui.add_sized(
+            egui::vec2(88.0, ui.spacing().interact_size.y),
+            egui::Label::new(label),
+        );
         changed = ui
             .add(egui::TextEdit::singleline(value).desired_width(ui.available_width()))
             .changed();
@@ -805,7 +1014,7 @@ fn draw_page_preview(
     ctx: Context,
     visible_previews: &mut HashSet<String>,
 ) -> egui::Rect {
-    let rect = ui.allocate_space(egui::vec2(116.0, 76.0)).1;
+    let rect = ui.allocate_space(egui::vec2(116.0, 112.0)).1;
     if !ui.is_rect_visible(rect) {
         return rect;
     }
@@ -909,7 +1118,10 @@ fn edit_string_list(ui: &mut Ui, label: &str, values: &mut Vec<String>) -> bool 
     let mut text = values.join(", ");
     let changed = ui
         .horizontal(|ui| {
-            ui.label(label);
+            ui.add_sized(
+                egui::vec2(88.0, ui.spacing().interact_size.y),
+                egui::Label::new(label),
+            );
             ui.add(
                 egui::TextEdit::singleline(&mut text)
                     .desired_width(ui.available_width())

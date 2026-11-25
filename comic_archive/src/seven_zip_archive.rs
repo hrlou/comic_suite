@@ -63,7 +63,11 @@ impl SevenZipImageArchive {
                 .to_string();
             let rel_path_lower = rel_path.to_lowercase();
             log::info!("found extracted file: '{}'", rel_path);
-            if is_supported_format!(&rel_path_lower) {
+            if !rel_path
+                .split(['/', '\\'])
+                .any(|component| component.starts_with("._"))
+                && is_supported_format!(&rel_path_lower)
+            {
                 log::info!("accepted image: '{}'", rel_path);
                 entries.push(rel_path);
             }
@@ -98,6 +102,38 @@ impl SevenZipImageArchive {
         );
         Ok(buffer)
     }
+}
+
+fn write_manifest_to_archive(path: &Path, manifest: &str) -> Result<(), ArchiveError> {
+    let archive_path = path
+        .canonicalize()
+        .map_err(|error| ArchiveError::ManifestError(error.to_string()))?;
+    let source_dir =
+        tempfile::tempdir().map_err(|error| ArchiveError::ManifestError(error.to_string()))?;
+    fs::write(source_dir.path().join("manifest.toml"), manifest)
+        .map_err(|error| ArchiveError::ManifestError(error.to_string()))?;
+
+    let mut command = Command::new("7z");
+    command
+        .arg("u")
+        .arg("-y")
+        .arg(&archive_path)
+        .arg("manifest.toml")
+        .current_dir(source_dir.path());
+
+    #[cfg(windows)]
+    command.creation_flags(CREATE_NO_WINDOW);
+
+    let output = command
+        .output()
+        .map_err(|error| ArchiveError::ManifestError(format!("Failed to run 7z: {error}")))?;
+    if !output.status.success() {
+        return Err(ArchiveError::ManifestError(format!(
+            "7z failed to update the comic manifest: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(feature = "async")]
@@ -174,8 +210,18 @@ impl ImageArchiveTrait for SevenZipImageArchive {
         Ok(manifest)
     }
 
-    async fn write_manifest(&mut self, _manifest: &Manifest) -> Result<(), ArchiveError> {
-        // TODO: implement writing manifest with CLI
+    async fn write_manifest(&mut self, manifest: &Manifest) -> Result<(), ArchiveError> {
+        let contents = toml::to_string_pretty(manifest)
+            .map_err(|error| ArchiveError::ManifestError(error.to_string()))?;
+        let archive_path = self.path.clone();
+        let command_contents = contents.clone();
+        tokio::task::spawn_blocking(move || {
+            write_manifest_to_archive(&archive_path, &command_contents)
+        })
+        .await
+        .map_err(|error| ArchiveError::Other(format!("7z manifest task failed: {error}")))??;
+        fs::write(self.temp_dir.path().join("manifest.toml"), contents)
+            .map_err(|error| ArchiveError::ManifestError(error.to_string()))?;
         Ok(())
     }
 }
@@ -188,11 +234,11 @@ impl ImageArchiveTrait for SevenZipImageArchive {
     }
 
     fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
-        self.read_file_by_name(filename)
+        self.read_file_by_name_sync(filename)
     }
 
     fn read_manifest_string(&self) -> Result<String, ArchiveError> {
-        match self.read_file_by_name("manifest.toml") {
+        match self.read_file_by_name_sync("manifest.toml") {
             Ok(buffer) => String::from_utf8(buffer).map_err(|_| {
                 ArchiveError::ManifestError("manifest.toml is not valid UTF-8".into())
             }),
@@ -212,8 +258,12 @@ impl ImageArchiveTrait for SevenZipImageArchive {
         Ok(manifest)
     }
 
-    fn write_manifest(&mut self, _manifest: &Manifest) -> Result<(), ArchiveError> {
-        // TODO: implement writing manifest with CLI
+    fn write_manifest(&mut self, manifest: &Manifest) -> Result<(), ArchiveError> {
+        let contents = toml::to_string_pretty(manifest)
+            .map_err(|error| ArchiveError::ManifestError(error.to_string()))?;
+        write_manifest_to_archive(&self.path, &contents)?;
+        fs::write(self.temp_dir.path().join("manifest.toml"), contents)
+            .map_err(|error| ArchiveError::ManifestError(error.to_string()))?;
         Ok(())
     }
 }

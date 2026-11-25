@@ -337,8 +337,6 @@ impl ImageArchiveTrait for RarImageArchive {
             &self.path
         );
 
-        drop(tmp_dir);
-
         let mut cmd = Command::new("rar");
         cmd.arg("u") // update
             .arg("-ep1") // exclude base dir from names

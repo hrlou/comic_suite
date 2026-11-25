@@ -64,6 +64,10 @@ impl ImageArchiveTrait for FolderImageArchive {
         files
     }
 
+    fn supports_archive_assets(&self) -> bool {
+        true
+    }
+
     fn read_image_by_name_sync(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
         let img_path = self.path.join(filename);
         let mut file = std::fs::File::open(&img_path)
@@ -191,6 +195,10 @@ impl ImageArchiveTrait for FolderImageArchive {
         }
         files.sort();
         files
+    }
+
+    fn supports_archive_assets(&self) -> bool {
+        true
     }
 
     fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {

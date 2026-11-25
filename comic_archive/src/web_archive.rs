@@ -186,12 +186,17 @@ impl<T> WebImageArchive<T> {
         Ok(bytes)
     }
 
-    fn page_is_stored_locally(&self, source: &str) -> bool {
-        self.manifest
-            .pages
-            .iter()
-            .find(|page| page.filename == source)
-            .is_some_and(|page| page.store_locally)
+    fn page_is_stored_locally(&self, source: &str) -> bool
+    where
+        T: ImageArchiveTrait,
+    {
+        self.inner.supports_archive_assets()
+            && self
+                .manifest
+                .pages
+                .iter()
+                .find(|page| page.filename == source)
+                .is_some_and(|page| page.store_locally)
     }
 
     fn add_remote_pages(&self, images: &mut Vec<String>) {
@@ -238,6 +243,10 @@ impl<T: ImageArchiveTrait + Send + Sync> ImageArchiveTrait for WebImageArchive<T
         let mut images = self.inner.list_images();
         self.add_remote_pages(&mut images);
         images
+    }
+
+    fn supports_archive_assets(&self) -> bool {
+        self.inner.supports_archive_assets()
     }
 
     fn network_bytes_downloaded(&self) -> u64 {
@@ -429,6 +438,10 @@ impl<T: ImageArchiveTrait> ImageArchiveTrait for WebImageArchive<T> {
         let mut images = self.inner.list_images();
         self.add_remote_pages(&mut images);
         images
+    }
+
+    fn supports_archive_assets(&self) -> bool {
+        self.inner.supports_archive_assets()
     }
 
     fn network_bytes_downloaded(&self) -> u64 {

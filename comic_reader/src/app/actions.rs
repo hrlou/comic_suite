@@ -1,10 +1,67 @@
 //! Dispatches user actions from the UI to reader and archive operations.
 
 use super::export::{SpreadExportSettings, compose_pair_if_applicable, export_comic_as_cbz};
-use super::{CBZViewerApp, ComicExportProgress};
+use super::{CBZViewerApp, ComicExportProgress, ConversionCompletion};
 use crate::prelude::*;
 
 impl CBZViewerApp {
+    pub(crate) fn start_cbz_conversion(&mut self, ctx: &Context) {
+        let (Some(archive), Some(source_path), Some(filenames)) = (
+            self.archive.clone(),
+            self.archive_path.clone(),
+            self.filenames.clone(),
+        ) else {
+            if let Ok(mut logger) = self.ui_logger.lock() {
+                logger.error("No archive is loaded to convert", None);
+            }
+            return;
+        };
+        let output_path = default_cbz_output_path(&source_path);
+        let delete_source = self.config.delete_source_after_conversion;
+        let progress = Arc::new(Mutex::new(ComicExportProgress {
+            completed_pages: 0,
+            total_pages: filenames.len(),
+            current_page: None,
+            network_bytes: 0,
+            has_remote_pages: false,
+            result: None,
+            conversion: Some(ConversionCompletion {
+                source_path,
+                output_path: output_path.clone(),
+                delete_source,
+            }),
+            conversion_followup_processed: false,
+        }));
+        self.comic_export_progress = Some(Arc::clone(&progress));
+        let ctx = ctx.clone();
+        let runtime = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || {
+            let result = match archive.lock() {
+                Ok(mut archive) => runtime
+                    .block_on(convert_to_cbz_with_progress(
+                        &mut archive,
+                        &output_path,
+                        |completed, total| {
+                            if let Ok(mut progress) = progress.lock() {
+                                progress.completed_pages = completed;
+                                progress.total_pages = total;
+                                progress.current_page =
+                                    (completed < total).then_some(completed + 1);
+                            }
+                            ctx.request_repaint();
+                        },
+                    ))
+                    .map_err(|error| error.to_string()),
+                Err(_) => Err("Comic archive lock was poisoned".to_owned()),
+            };
+            if let Ok(mut progress) = progress.lock() {
+                progress.current_page = None;
+                progress.result = Some(result);
+            }
+            ctx.request_repaint();
+        });
+    }
+
     pub(super) fn on_changes(&mut self, ctx: &Context) {
         // Handle goto page logic
         if self.on_goto_page {
@@ -228,6 +285,8 @@ impl CBZViewerApp {
                     network_bytes: 0,
                     has_remote_pages: self.has_remote_pages,
                     result: None,
+                    conversion: None,
+                    conversion_followup_processed: false,
                 }));
                 self.comic_export_progress = Some(Arc::clone(&progress));
                 let has_remote_pages = self.has_remote_pages;

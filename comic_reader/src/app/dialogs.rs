@@ -23,10 +23,59 @@ impl CBZViewerApp {
         let network_bytes = progress.network_bytes;
         let has_remote_pages = progress.has_remote_pages;
         let result = progress.result.clone();
+        let conversion = progress.conversion.clone();
+        let followup_processed = progress.conversion_followup_processed;
         drop(progress);
+
+        if result.as_ref().is_some_and(Result::is_ok)
+            && let Some(conversion) = conversion.as_ref()
+            && !followup_processed
+        {
+            if let Ok(mut progress) = progress_state.lock() {
+                progress.conversion_followup_processed = true;
+            }
+            let previous_config = self.config.clone();
+            self.config
+                .replace_comic_path(&conversion.source_path, &conversion.output_path);
+            match self.config.save() {
+                Ok(()) => {
+                    if conversion.delete_source
+                        && let Err(error) = std::fs::remove_file(&conversion.source_path)
+                        && let Ok(mut logger) = self.ui_logger.lock()
+                    {
+                        logger.warn(
+                            format!(
+                                "CBZ was created, but the original archive could not be deleted: {error}"
+                            ),
+                            None,
+                        );
+                    }
+                    self.new_page = Some(conversion.output_path.clone());
+                    if let Ok(mut logger) = self.ui_logger.lock() {
+                        logger.info(
+                            format!("Converted comic to {}", conversion.output_path.display()),
+                            None,
+                        );
+                    }
+                }
+                Err(error) => {
+                    self.config = previous_config;
+                    self.new_page = Some(conversion.output_path.clone());
+                    if let Ok(mut logger) = self.ui_logger.lock() {
+                        logger.error(
+                            format!(
+                                "CBZ was created, but recent/bookmark paths could not be updated: {error}"
+                            ),
+                            None,
+                        );
+                    }
+                }
+            }
+        }
 
         let mut open = true;
         let mut close_requested = false;
+        let is_conversion = conversion.is_some();
         let draw_contents = |ui: &mut Ui| {
             let fraction = if total_pages == 0 {
                 0.0
@@ -39,20 +88,38 @@ impl CBZViewerApp {
                     .text(format!("{completed_pages} / {total_pages} pages")),
             );
             if let Some(page) = current_page {
-                ui.label(format!("Downloading page {page} of {total_pages}..."));
+                ui.label(format!(
+                    "{} page {page} of {total_pages}...",
+                    if is_conversion {
+                        "Converting"
+                    } else {
+                        "Downloading"
+                    }
+                ));
             }
             if has_remote_pages {
                 ui.label(format!("Network usage: {}", format_bytes(network_bytes)));
             }
             match &result {
                 Some(Ok(())) => {
-                    ui.label("Export complete");
+                    ui.label(if is_conversion {
+                        "Conversion complete"
+                    } else {
+                        "Export complete"
+                    });
                     if ui.button("Close").clicked() {
                         close_requested = true;
                     }
                 }
                 Some(Err(error)) => {
-                    ui.label(format!("Export failed: {error}"));
+                    ui.label(format!(
+                        "{} failed: {error}",
+                        if is_conversion {
+                            "Conversion"
+                        } else {
+                            "Export"
+                        }
+                    ));
                     if ui.button("Close").clicked() {
                         close_requested = true;
                     }
@@ -62,9 +129,13 @@ impl CBZViewerApp {
                 }
             }
         };
-        let window = egui::Window::new("Export Comic")
-            .collapsible(false)
-            .resizable(false);
+        let window = egui::Window::new(if is_conversion {
+            "Convert to CBZ"
+        } else {
+            "Export Comic"
+        })
+        .collapsible(false)
+        .resizable(false);
         if result.is_some() {
             window.open(&mut open).show(ctx, draw_contents);
         } else {
@@ -160,6 +231,13 @@ impl CBZViewerApp {
                 ui.checkbox(
                     &mut self.config.arrow_keys_follow_reading_direction,
                     "Arrow keys follow reading direction",
+                );
+                ui.checkbox(
+                    &mut self.config.delete_source_after_conversion,
+                    "Delete original RAR/7z after successful CBZ conversion",
+                )
+                .on_hover_text(
+                    "The app asks for confirmation before converting. If enabled, the original is removed only after the CBZ and saved path updates succeed.",
                 );
                 ui.add(
                     egui::Slider::new(&mut self.config.slideshow_interval_secs, 1.0..=60.0)

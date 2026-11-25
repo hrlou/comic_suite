@@ -67,9 +67,11 @@ Each page entry describes one page in reading order:
 The `source` value for a URL must identify an image directly. Comic Suite does
 not scrape HTML pages. URLs are fetched as needed and cached in memory for the
 current reader session. When `store_locally = true`, the image snapshot is
-stored in the comic and reused until refreshed. The reader also persists
-generated remote-page thumbnails in the comic. These internal assets are kept
-in `._pages/` and `._thumbs/` and are not listed as comic pages.
+stored in the comic and reused until refreshed. Folder and CBZ/ZIP comics also
+persist generated remote-page thumbnails. These internal assets are kept in
+`._pages/` and `._thumbs/` and are not listed as comic pages. RAR and 7z
+backends do not support embedded page assets, so remote pages use session
+caching there.
 
 Example page entries:
 
@@ -98,3 +100,11 @@ as an alias for `source`. Legacy manifests using `[external_pages]` with a
 Use **Tools → Edit Comic** in the reader to add local pages, download an image
 from a URL into the comic, add a URL-backed page, manage local snapshots, and
 edit metadata and page order.
+
+Folders and CBZ/ZIP archives support the full editor, including page sources,
+page order, per-page metadata, and embedded snapshots. RAR and 7z archives
+support comic details and reading preferences; page-level editing is
+read-only. Use **Convert to CBZ** in the editor to create an editable CBZ copy.
+The converted file replaces the old path in recent comics and bookmarks.
+Preferences can be set to delete the original only after conversion and path
+updates succeed.

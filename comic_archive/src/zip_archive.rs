@@ -139,6 +139,10 @@ impl ImageArchiveTrait for ZipImageArchive {
         images
     }
 
+    fn supports_archive_assets(&self) -> bool {
+        true
+    }
+
     fn read_image_by_name_sync(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
         let file = File::open(&self.path)?;
         let mut zip = ZipArchive::new(file)?;
@@ -310,6 +314,10 @@ impl ImageArchiveTrait for ZipImageArchive {
         }
         images.sort();
         images
+    }
+
+    fn supports_archive_assets(&self) -> bool {
+        true
     }
 
     /// Extract and return the raw bytes of an image by filename.

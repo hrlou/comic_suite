@@ -3,8 +3,8 @@
 //! [`ImageArchive`] normalizes directory and archive access behind
 //! [`ImageArchiveTrait`]. ZIP/CBZ and folder support are built in; RAR and 7z
 //! require their matching Cargo features. Web archives use a manifest's
-//! external page URLs and can be wrapped with [`WebImageArchive`] for caching
-//! and network statistics.
+//! per-page URL sources and can be wrapped with [`WebImageArchive`] for
+//! caching and network statistics.
 //!
 //! Enable the `async` feature for asynchronous backend operations. Without it,
 //! the same archive API is synchronous.
@@ -18,6 +18,13 @@ pub use zip_archive::ZipImageArchive;
 
 mod web_archive;
 pub use web_archive::WebImageArchive;
+
+#[cfg(feature = "async")]
+pub mod editor;
+#[cfg(feature = "async")]
+pub use editor::{
+    ComicEditor, convert_to_cbz, convert_to_cbz_with_progress, create_cbz, default_cbz_output_path,
+};
 
 mod folder_archive;
 pub use folder_archive::FolderImageArchive;
@@ -104,6 +111,10 @@ macro_rules! archive_case {
 pub trait ImageArchiveTrait: Send + Sync {
     /// Return supported image paths in reading order.
     fn list_images(&self) -> Vec<String>;
+    /// Whether this backend can add and remove non-page assets.
+    fn supports_archive_assets(&self) -> bool {
+        false
+    }
     /// Bytes downloaded over the network so far, or zero for local backends.
     fn network_bytes_downloaded(&self) -> u64 {
         0
@@ -172,6 +183,10 @@ pub trait ImageArchiveTrait: Send + Sync {
 pub trait ImageArchiveTrait: Send + Sync {
     /// Return supported image paths in reading order.
     fn list_images(&self) -> Vec<String>;
+    /// Whether this backend can add and remove non-page assets.
+    fn supports_archive_assets(&self) -> bool {
+        false
+    }
     /// Bytes downloaded over the network so far, or zero for local backends.
     fn network_bytes_downloaded(&self) -> u64 {
         0
@@ -419,7 +434,7 @@ impl ImageArchive {
 
         let image_data = self.read_image_by_name(filename).await?;
         let thumbnail = Self::encode_thumbnail(&image_data)?;
-        if crate::model::is_remote_source(filename) {
+        if crate::model::is_remote_source(filename) && self.supports_archive_assets() {
             self.backend
                 .write_archive_asset(
                     &crate::model::remote_page_thumbnail_path(filename),
@@ -447,7 +462,7 @@ impl ImageArchive {
         #[cfg(not(feature = "async"))]
         let image_data = self.backend.read_image_by_name(filename)?;
         let thumbnail = Self::encode_thumbnail(&image_data)?;
-        if crate::model::is_remote_source(filename) {
+        if crate::model::is_remote_source(filename) && self.supports_archive_assets() {
             self.backend.write_archive_asset_sync(
                 &crate::model::remote_page_thumbnail_path(filename),
                 &thumbnail,
@@ -466,6 +481,11 @@ impl ImageArchive {
     /// List image paths in archive reading order.
     pub fn list_images(&self) -> Vec<String> {
         self.manifest.order_filenames(self.backend.list_images())
+    }
+
+    /// Whether this archive can persist additional assets such as page images.
+    pub fn supports_archive_assets(&self) -> bool {
+        self.backend.supports_archive_assets()
     }
 
     /// Read a non-page asset stored inside the comic, if it exists.
@@ -594,13 +614,17 @@ impl ImageArchive {
     #[cfg(feature = "async")]
     /// Serialize and write a manifest through the backend.
     pub async fn write_manifest(&mut self, manifest: &Manifest) -> Result<(), ArchiveError> {
-        self.backend.write_manifest(manifest).await
+        self.backend.write_manifest(manifest).await?;
+        self.manifest = manifest.clone();
+        Ok(())
     }
 
     #[cfg(not(feature = "async"))]
     /// Serialize and write a manifest through the backend.
     pub fn write_manifest(&mut self, manifest: &Manifest) -> Result<(), ArchiveError> {
-        self.backend.write_manifest(manifest)
+        self.backend.write_manifest(manifest)?;
+        self.manifest = manifest.clone();
+        Ok(())
     }
 
     /// Return the original filesystem path.

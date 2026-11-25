@@ -1,0 +1,10 @@
+[package]
+name = "comic_editor"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+comic_archive = { path = "../comic_archive", features = ["async", "7z", "rar"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs"] }
+toml = "0.8.12"
