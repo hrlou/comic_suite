@@ -504,7 +504,9 @@ impl<'a> ManifestEditor<'a> {
                                                 &filename,
                                                 selected,
                                             );
-                                            if !selected && card_response.clicked() {
+                                            let clicked =
+                                                !selected && page_card_clicked(ui, card_rect, &card_response);
+                                            if clicked {
                                                 self.state.selected_page = Some(filename.clone());
                                                 ui.painter().rect_stroke(
                                                     card_rect,
@@ -1029,6 +1031,17 @@ fn page_card_response(
     )
 }
 
+fn page_card_clicked(ui: &Ui, rect: egui::Rect, response: &egui::Response) -> bool {
+    response.clicked()
+        || ui.input(|input| {
+            input.pointer.button_clicked(egui::PointerButton::Primary)
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|position| rect.contains(position))
+        })
+}
+
 fn add_page_menu(
     ui: &mut Ui,
     request_local_page_picker: &mut bool,
@@ -1205,7 +1218,7 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
-    fn page_card_selects_when_clicked_after_content_is_drawn() {
+    fn page_card_raw_click_selects_even_with_an_overlapping_widget() {
         let context = egui::Context::default();
         let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
         let card_size = egui::vec2(142.0, 190.0);
@@ -1221,13 +1234,10 @@ mod tests {
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         let rect = ui.allocate_space(card_size).1;
-                        ui.put(
-                            rect,
-                            egui::Label::new("card content").sense(egui::Sense::hover()),
-                        );
                         card_rect.set(rect);
                         let response = page_card_response(ui, rect, "001.png", false);
-                        if response.clicked() {
+                        ui.put(rect, egui::Button::new("overlap").min_size(card_size));
+                        if page_card_clicked(ui, rect, &response) {
                             selected.set(true);
                         }
                     });
