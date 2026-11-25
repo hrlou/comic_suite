@@ -172,6 +172,18 @@ impl<'a> ManifestEditor<'a> {
                 });
 
                 ui.add_space(8.0);
+                let custom_stitching_enabled = manifest.reading.is_some_and(|reading| {
+                    reading.dual_page_mode && reading.spread_mode == SpreadMode::Custom
+                });
+                let page_filenames: Vec<String> = manifest
+                    .pages
+                    .iter()
+                    .map(|page| page.filename.clone())
+                    .collect();
+                let custom_spreads = crate::modes::CustomSpreadLayout::from_manifest(
+                    &page_filenames,
+                    &manifest.pages,
+                );
                 ui.group(|ui| {
                     ui.heading("Reading preferences");
                     let mut reading = manifest.reading.unwrap_or(self.default_reading);
@@ -309,41 +321,56 @@ impl<'a> ManifestEditor<'a> {
                                             let filename = page.filename.clone();
                                             let selected = self.state.selected_page.as_deref()
                                                 == Some(filename.as_str());
+                                            let stitch_number = if custom_stitching_enabled {
+                                                if custom_spreads.has_pair_start(index) {
+                                                    Some(1)
+                                                } else if index > 0
+                                                    && custom_spreads
+                                                        .has_pair_start(index - 1)
+                                                {
+                                                    Some(2)
+                                                } else {
+                                                    None
+                                                }
+                                            } else {
+                                                None
+                                            };
                                             let frame = egui::Frame::group(ui.style());
                                             let (drop_response, payload) =
                                                 ui.dnd_drop_zone::<usize, _>(frame, |ui| {
                                                     let mut draw_card = |ui: &mut Ui| {
+                                                        let card_rect = egui::Rect::from_min_size(
+                                                            ui.cursor().min,
+                                                            card_size,
+                                                        );
+                                                        if selected {
+                                                            ui.painter().rect_filled(
+                                                                card_rect,
+                                                                4.0,
+                                                                ui.visuals().selection.bg_fill,
+                                                            );
+                                                            ui.painter().rect_stroke(
+                                                                card_rect,
+                                                                4.0,
+                                                                egui::Stroke::new(
+                                                                    2.0_f32,
+                                                                    ui.visuals()
+                                                                        .selection
+                                                                        .stroke
+                                                                        .color,
+                                                                ),
+                                                                egui::StrokeKind::Inside,
+                                                            );
+                                                        }
                                                         ui.allocate_ui_with_layout(
                                                             card_size,
                                                             egui::Layout::top_down(
                                                                 egui::Align::Center,
                                                             ),
                                                             |ui| {
-                                                                if selected {
-                                                                    let rect = ui.max_rect();
-                                                                    ui.painter().rect_filled(
-                                                                        rect,
-                                                                        4.0,
-                                                                        ui.visuals()
-                                                                            .selection
-                                                                            .bg_fill,
-                                                                    );
-                                                                    ui.painter().rect_stroke(
-                                                                        rect,
-                                                                        4.0,
-                                                                        egui::Stroke::new(
-                                                                            2.0_f32,
-                                                                            ui.visuals()
-                                                                                .selection
-                                                                                .stroke
-                                                                                .color,
-                                                                        ),
-                                                                        egui::StrokeKind::Inside,
-                                                                    );
-                                                                }
                                                                 ui.set_max_width(card_size.x);
                                                                 ui.vertical_centered(|ui| {
-                                                                    draw_page_preview(
+                                                                    let preview_rect = draw_page_preview(
                                                                         ui,
                                                                         &mut self
                                                                             .state
@@ -357,6 +384,25 @@ impl<'a> ManifestEditor<'a> {
                                                                         ui.ctx().clone(),
                                                                         &mut visible_previews,
                                                                     );
+                                                                    if let Some(number) = stitch_number {
+                                                                        let center = preview_rect
+                                                                            .left_top()
+                                                                            + egui::vec2(
+                                                                                11.0, 11.0,
+                                                                            );
+                                                                        ui.painter().circle_filled(
+                                                                            center,
+                                                                            9.0,
+                                                                            egui::Color32::RED,
+                                                                        );
+                                                                        ui.painter().text(
+                                                                            center,
+                                                                            egui::Align2::CENTER_CENTER,
+                                                                            number.to_string(),
+                                                                            egui::FontId::proportional(11.0),
+                                                                            egui::Color32::WHITE,
+                                                                        );
+                                                                    }
                                                                     ui.label(format!(
                                                                         "Page {:03}",
                                                                         index + 1
@@ -556,10 +602,10 @@ fn draw_page_preview(
     filename: &str,
     ctx: Context,
     visible_previews: &mut HashSet<String>,
-) {
+) -> egui::Rect {
     let rect = ui.allocate_space(egui::vec2(116.0, 76.0)).1;
     if !ui.is_rect_visible(rect) {
-        return;
+        return rect;
     }
 
     visible_previews.insert(filename.to_owned());
@@ -617,6 +663,7 @@ fn draw_page_preview(
                 egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
             );
+            image_rect
         }
         Some(Err(error)) => {
             ui.painter()
@@ -640,6 +687,7 @@ fn draw_page_preview(
                 egui::Sense::hover(),
             )
             .on_hover_text(error);
+            rect
         }
         None => {
             ui.painter()
@@ -651,6 +699,7 @@ fn draw_page_preview(
                 egui::FontId::proportional(11.0),
                 ui.visuals().weak_text_color(),
             );
+            rect
         }
     }
 }
