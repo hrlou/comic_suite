@@ -392,8 +392,8 @@ impl<'a> ManifestEditor<'a> {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = grid_spacing;
                                     for position in positions {
+                                        let card_rect = ui.allocate_space(card_size).1;
                                         if position == visible_pages.len() {
-                                            let card_rect = ui.allocate_space(card_size).1;
                                             add_page_card(
                                                 ui,
                                                 card_rect,
@@ -420,26 +420,16 @@ impl<'a> ManifestEditor<'a> {
                                             } else {
                                                 None
                                             };
-                                            let card_response =
-                                                page_card_button(ui, card_size, selected);
-                                            let card_rect = card_response.rect;
-                                            let clicked = card_response.clicked();
-                                            if !selected && clicked {
-                                                self.state.selected_page = Some(filename.clone());
-                                            }
-                                            let selected_now = selected || clicked;
-                                            let card_fill = if selected_now {
+                                            let card_fill = if selected {
                                                 ui.visuals().selection.bg_fill
                                             } else {
                                                 ui.visuals().widgets.noninteractive.bg_fill
                                             };
-                                            let card_stroke = if selected_now {
+                                            let card_stroke = if selected {
                                                 egui::Stroke::new(
                                                     3.0_f32,
                                                     egui::Color32::LIGHT_BLUE,
                                                 )
-                                            } else if card_response.hovered() {
-                                                ui.visuals().widgets.hovered.bg_stroke
                                             } else {
                                                 ui.visuals().widgets.noninteractive.bg_stroke
                                             };
@@ -508,6 +498,31 @@ impl<'a> ManifestEditor<'a> {
                                                     });
                                                 },
                                             );
+                                            let card_response = page_card_response(
+                                                ui,
+                                                card_rect,
+                                                &filename,
+                                                selected,
+                                            );
+                                            if !selected && card_response.clicked() {
+                                                self.state.selected_page = Some(filename.clone());
+                                                ui.painter().rect_stroke(
+                                                    card_rect,
+                                                    4.0,
+                                                    egui::Stroke::new(
+                                                        3.0_f32,
+                                                        egui::Color32::LIGHT_BLUE,
+                                                    ),
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                            } else if !selected && card_response.hovered() {
+                                                ui.painter().rect_stroke(
+                                                    card_rect,
+                                                    4.0,
+                                                    ui.visuals().widgets.hovered.bg_stroke,
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                            }
                                             if selected {
                                                 card_response.dnd_set_drag_payload(index);
                                             }
@@ -997,14 +1012,20 @@ fn add_page_card(
     );
 }
 
-fn page_card_button(ui: &mut Ui, card_size: egui::Vec2, selected: bool) -> egui::Response {
-    ui.add_sized(
-        card_size,
-        egui::Button::new("").frame(false).sense(if selected {
+fn page_card_response(
+    ui: &mut Ui,
+    rect: egui::Rect,
+    filename: &str,
+    selected: bool,
+) -> egui::Response {
+    ui.interact(
+        rect,
+        ui.make_persistent_id(("comic_page_action", filename)),
+        if selected {
             egui::Sense::click_and_drag()
         } else {
             egui::Sense::click()
-        }),
+        },
     )
 }
 
@@ -1184,7 +1205,7 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
-    fn page_card_button_selects_when_clicked() {
+    fn page_card_selects_when_clicked_after_content_is_drawn() {
         let context = egui::Context::default();
         let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
         let card_size = egui::vec2(142.0, 190.0);
@@ -1199,8 +1220,13 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        let response = page_card_button(ui, card_size, false);
-                        card_rect.set(response.rect);
+                        let rect = ui.allocate_space(card_size).1;
+                        ui.put(
+                            rect,
+                            egui::Label::new("card content").sense(egui::Sense::hover()),
+                        );
+                        card_rect.set(rect);
+                        let response = page_card_response(ui, rect, "001.png", false);
                         if response.clicked() {
                             selected.set(true);
                         }
