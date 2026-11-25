@@ -559,6 +559,7 @@ impl<'a> ManifestEditor<'a> {
                         .unwrap()
                         .retain(|filename, _| visible_previews.contains(filename));
 
+                    let mut enable_custom_stitching = false;
                     egui::ScrollArea::vertical()
                         .id_salt("comic_editor_selected_page_details")
                         .max_height(details_height)
@@ -615,12 +616,15 @@ impl<'a> ManifestEditor<'a> {
                         }
                         if stitched_with_previous {
                             if page.stitch_with_next {
-                                changed |= checkbox_field(
+                                let stitch_changed = checkbox_field(
                                     ui,
                                     "Stitch to next page",
                                     &mut page.stitch_with_next,
                                     true,
                                 );
+                                changed |= stitch_changed;
+                                enable_custom_stitching |=
+                                    stitch_changed && page.stitch_with_next;
                                 ui.small("Uncheck this to remove the overlapping pair.");
                             } else {
                                 checkbox_field(
@@ -632,12 +636,14 @@ impl<'a> ManifestEditor<'a> {
                                 ui.small("This page is already stitched to the previous page.");
                             }
                         } else if has_next_page || page.stitch_with_next {
-                            changed |= checkbox_field(
+                            let stitch_changed = checkbox_field(
                                 ui,
                                 "Stitch to next page",
                                 &mut page.stitch_with_next,
                                 true,
                             );
+                            changed |= stitch_changed;
+                            enable_custom_stitching |= stitch_changed && page.stitch_with_next;
                             if !has_next_page {
                                 ui.small("There is no following page; uncheck to remove this pair.");
                             }
@@ -666,6 +672,12 @@ impl<'a> ManifestEditor<'a> {
                         });
                     }
                     });
+                    if enable_custom_stitching {
+                        let mut reading = manifest.reading.unwrap_or(self.default_reading);
+                        enable_custom_spread_mode(&mut reading);
+                        manifest.reading = Some(reading);
+                        changed = true;
+                    }
                     if let Some((from, to)) = drop_move
                         && from < manifest.pages.len()
                         && to < manifest.pages.len()
@@ -978,6 +990,11 @@ fn checkbox_field(ui: &mut Ui, label: &str, value: &mut bool, enabled: bool) -> 
     .inner
 }
 
+fn enable_custom_spread_mode(reading: &mut ReadingSettings) {
+    reading.dual_page_mode = true;
+    reading.spread_mode = SpreadMode::Custom;
+}
+
 fn add_page_card(
     ui: &mut Ui,
     rect: egui::Rect,
@@ -1216,6 +1233,23 @@ fn edit_string_list(ui: &mut Ui, label: &str, values: &mut Vec<String>) -> bool 
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn enabling_page_stitch_turns_on_custom_dual_page_mode() {
+        let mut reading = ReadingSettings {
+            dual_page_mode: false,
+            spread_mode: SpreadMode::Aligned,
+            spread_alignment: SpreadAlignment::Pages2And3,
+            right_to_left: Some(true),
+        };
+
+        enable_custom_spread_mode(&mut reading);
+
+        assert!(reading.dual_page_mode);
+        assert_eq!(reading.spread_mode, SpreadMode::Custom);
+        assert_eq!(reading.spread_alignment, SpreadAlignment::Pages2And3);
+        assert_eq!(reading.right_to_left, Some(true));
+    }
 
     #[test]
     fn page_card_raw_click_selects_even_with_an_overlapping_widget() {
