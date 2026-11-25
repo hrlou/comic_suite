@@ -43,6 +43,7 @@ impl CBZViewerApp {
                 &mut archive,
                 preview_archive,
                 default_reading,
+                self.image_view_mode.right_to_left,
                 &mut self.manifest_editor_state,
             );
             match futures::executor::block_on(editor.ui(ui)) {

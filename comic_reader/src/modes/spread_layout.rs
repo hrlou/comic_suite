@@ -126,6 +126,34 @@ mod tests {
     }
 
     #[test]
+    fn custom_spread_count_matches_single_and_paired_pages() {
+        let filenames = (1..=7)
+            .map(|page| format!("{page}.jpg"))
+            .collect::<Vec<_>>();
+        let pages = vec![
+            PageMetadata {
+                filename: "2.jpg".into(),
+                stitch_with_next: true,
+                ..PageMetadata::default()
+            },
+            PageMetadata {
+                filename: "6.jpg".into(),
+                stitch_with_next: true,
+                ..PageMetadata::default()
+            },
+        ];
+        let layout = CustomSpreadLayout::from_manifest(&filenames, &pages);
+
+        assert_eq!(layout.spread_count(), 5);
+        assert_eq!(
+            (0..layout.spread_count())
+                .map(|spread| layout.page_at_spread(spread))
+                .collect::<Vec<_>>(),
+            vec![0, 1, 3, 4, 5]
+        );
+    }
+
+    #[test]
     fn custom_spreads_ignore_orphaned_and_overlapping_markers() {
         let filenames = (1..=3)
             .map(|page| format!("{page}.jpg"))

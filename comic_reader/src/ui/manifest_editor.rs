@@ -45,6 +45,7 @@ pub struct ManifestEditor<'a> {
     archive: &'a mut ImageArchive,
     preview_archive: Arc<Mutex<ImageArchive>>,
     default_reading: ReadingSettings,
+    effective_right_to_left: bool,
     state: &'a mut ManifestEditorState,
 }
 
@@ -53,12 +54,14 @@ impl<'a> ManifestEditor<'a> {
         archive: &'a mut ImageArchive,
         preview_archive: Arc<Mutex<ImageArchive>>,
         default_reading: ReadingSettings,
+        effective_right_to_left: bool,
         state: &'a mut ManifestEditorState,
     ) -> Self {
         Self {
             archive,
             preview_archive,
             default_reading,
+            effective_right_to_left,
             state,
         }
     }
@@ -72,6 +75,10 @@ impl<'a> ManifestEditor<'a> {
             self.state.dirty = false;
         }
         let manifest = self.state.draft.as_mut().expect("draft initialized");
+        let reading_right_to_left = manifest
+            .reading
+            .and_then(|reading| reading.right_to_left)
+            .unwrap_or(self.effective_right_to_left);
         let available_filenames = if manifest.meta.web_archive {
             manifest
                 .external_pages
@@ -275,9 +282,10 @@ impl<'a> ManifestEditor<'a> {
                         })
                         .map(|(index, _)| index)
                         .collect();
-                    let columns = ((ui.available_width() / 158.0).floor() as usize).max(1);
+                    let columns = ((ui.available_width() / 166.0).floor() as usize).max(1);
                     let page_rows = visible_pages.len().div_ceil(columns);
                     let mut visible_previews = HashSet::new();
+                    let card_size = egui::vec2(142.0, 150.0);
                     egui::ScrollArea::vertical()
                         .id_salt("comic_editor_page_grid_scroll")
                         .max_height(420.0)
@@ -288,81 +296,121 @@ impl<'a> ManifestEditor<'a> {
                                 .spacing([8.0, 8.0])
                                 .show(ui, |ui| {
                                     for row in rows {
-                                        for position in row * columns
-                                            ..((row + 1) * columns).min(visible_pages.len())
-                                        {
+                                        let row_start = row * columns;
+                                        let row_end = ((row + 1) * columns).min(visible_pages.len());
+                                        let positions: Vec<usize> = if reading_right_to_left {
+                                            (row_start..row_end).rev().collect()
+                                        } else {
+                                            (row_start..row_end).collect()
+                                        };
+                                        for position in positions {
                                             let index = visible_pages[position];
                                             let page = &manifest.pages[index];
                                             let filename = page.filename.clone();
                                             let selected = self.state.selected_page.as_deref()
                                                 == Some(filename.as_str());
-                                            let frame = if selected {
-                                                egui::Frame::group(ui.style()).stroke(
-                                                    egui::Stroke::new(
-                                                        2.0_f32,
-                                                        ui.visuals().selection.stroke.color,
-                                                    ),
-                                                )
-                                            } else {
-                                                egui::Frame::group(ui.style())
-                                            };
-                                            let (_, payload) =
+                                            let frame = egui::Frame::group(ui.style());
+                                            let (drop_response, payload) =
                                                 ui.dnd_drop_zone::<usize, _>(frame, |ui| {
-                                                    ui.dnd_drag_source(
-                                                        egui::Id::new((
-                                                            "comic_page_drag",
-                                                            &filename,
-                                                        )),
-                                                        index,
-                                                        |ui| {
-                                                            ui.set_min_size(egui::vec2(
-                                                                132.0, 150.0,
-                                                            ));
-                                                            ui.vertical_centered(|ui| {
-                                                                draw_page_preview(
-                                                                    ui,
-                                                                    &mut self.state
-                                                                        .preview_textures,
-                                                                    &self.state.previews,
-                                                                    &self.state.loading_previews,
-                                                                    self.preview_archive.clone(),
-                                                                    &filename,
-                                                                    ui.ctx().clone(),
-                                                                    &mut visible_previews,
-                                                                );
-                                                                if ui
-                                                                    .selectable_label(
-                                                                        selected,
-                                                                        format!(
-                                                                            "Page {:03}",
-                                                                            index + 1
+                                                    let mut draw_card = |ui: &mut Ui| {
+                                                        ui.allocate_ui_with_layout(
+                                                            card_size,
+                                                            egui::Layout::top_down(
+                                                                egui::Align::Center,
+                                                            ),
+                                                            |ui| {
+                                                                if selected {
+                                                                    let rect = ui.max_rect();
+                                                                    ui.painter().rect_filled(
+                                                                        rect,
+                                                                        4.0,
+                                                                        ui.visuals()
+                                                                            .selection
+                                                                            .bg_fill,
+                                                                    );
+                                                                    ui.painter().rect_stroke(
+                                                                        rect,
+                                                                        4.0,
+                                                                        egui::Stroke::new(
+                                                                            2.0_f32,
+                                                                            ui.visuals()
+                                                                                .selection
+                                                                                .stroke
+                                                                                .color,
                                                                         ),
-                                                                    )
-                                                                    .clicked()
-                                                                {
-                                                                    self.state.selected_page =
-                                                                        Some(filename.clone());
-                                                                }
-                                                                ui.add(
-                                                                    egui::Label::new(&filename)
-                                                                        .truncate()
-                                                                        .wrap_mode(
-                                                                            egui::TextWrapMode::Truncate,
-                                                                        ),
-                                                                );
-                                                                if !page.title.is_empty() {
-                                                                    ui.label(
-                                                                        egui::RichText::new(
-                                                                            &page.title,
-                                                                        )
-                                                                        .small()
-                                                                        .weak(),
+                                                                        egui::StrokeKind::Inside,
                                                                     );
                                                                 }
-                                                            });
-                                                        },
-                                                    );
+                                                                ui.set_max_width(card_size.x);
+                                                                ui.vertical_centered(|ui| {
+                                                                    draw_page_preview(
+                                                                        ui,
+                                                                        &mut self
+                                                                            .state
+                                                                            .preview_textures,
+                                                                        &self.state.previews,
+                                                                        &self.state
+                                                                            .loading_previews,
+                                                                        self.preview_archive
+                                                                            .clone(),
+                                                                        &filename,
+                                                                        ui.ctx().clone(),
+                                                                        &mut visible_previews,
+                                                                    );
+                                                                    ui.label(format!(
+                                                                        "Page {:03}",
+                                                                        index + 1
+                                                                    ));
+                                                                    ui.add(
+                                                                        egui::Label::new(&filename)
+                                                                            .truncate()
+                                                                            .wrap_mode(
+                                                                                egui::TextWrapMode::Truncate,
+                                                                            ),
+                                                                    );
+                                                                    if !page.title.is_empty() {
+                                                                        ui.add(
+                                                                            egui::Label::new(
+                                                                                egui::RichText::new(
+                                                                                    &page.title,
+                                                                                )
+                                                                                .small()
+                                                                                .weak(),
+                                                                            )
+                                                                            .truncate(),
+                                                                        );
+                                                                    }
+                                                                });
+                                                            },
+                                                        );
+                                                    };
+                                                    if selected {
+                                                        ui.dnd_drag_source(
+                                                            egui::Id::new((
+                                                                "comic_page_drag",
+                                                                &filename,
+                                                            )),
+                                                            index,
+                                                            draw_card,
+                                                        );
+                                                    } else {
+                                                        draw_card(ui);
+                                                    }
                                                 });
+                                            if !selected
+                                                && ui
+                                                    .interact(
+                                                        drop_response.response.rect,
+                                                        ui.id().with((
+                                                            "comic_page_select",
+                                                            &filename,
+                                                        )),
+                                                        egui::Sense::click(),
+                                                    )
+                                                    .clicked()
+                                            {
+                                                self.state.selected_page = Some(filename.clone());
+                                            }
                                             if let Some(from) = payload
                                                 && *from != index
                                             {
