@@ -140,8 +140,9 @@ pub struct ReadingSettings {
     pub dual_page_mode: bool,
     /// Which pages make up the first spread.
     pub spread_alignment: SpreadAlignment,
-    /// Whether pages are read from right to left.
-    pub right_to_left: bool,
+    /// Per-comic reading direction; `None` uses the application preference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right_to_left: Option<bool>,
 }
 
 /// Notes and descriptive metadata for an individual comic page.
@@ -265,7 +266,7 @@ mod tests {
             reading: Some(ReadingSettings {
                 dual_page_mode: true,
                 spread_alignment: SpreadAlignment::Pages2And3,
-                right_to_left: true,
+                right_to_left: Some(true),
             }),
             ..Manifest::default()
         };
@@ -274,6 +275,26 @@ mod tests {
         let parsed: Manifest = toml::from_str(&serialized).unwrap();
 
         assert_eq!(parsed.reading, manifest.reading);
+    }
+
+    #[test]
+    fn reading_direction_distinguishes_unspecified_from_explicit_left_to_right() {
+        let unspecified: ReadingSettings = toml::from_str("dual_page_mode = true").unwrap();
+        let explicit_left_to_right: ReadingSettings =
+            toml::from_str("right_to_left = false").unwrap();
+
+        assert_eq!(unspecified.right_to_left, None);
+        assert_eq!(explicit_left_to_right.right_to_left, Some(false));
+        assert!(
+            !toml::to_string(&unspecified)
+                .unwrap()
+                .contains("right_to_left")
+        );
+        assert!(
+            toml::to_string(&explicit_left_to_right)
+                .unwrap()
+                .contains("right_to_left = false")
+        );
     }
 
     #[test]

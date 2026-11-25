@@ -187,9 +187,36 @@ impl<'a> ManifestEditor<'a> {
                             )
                             .changed();
                     });
-                    changed |= ui
-                        .checkbox(&mut reading.right_to_left, "Read right to left")
-                        .changed();
+                    let direction_label = match reading.right_to_left {
+                        None => "Application default",
+                        Some(false) => "Left to right",
+                        Some(true) => "Right to left",
+                    };
+                    egui::ComboBox::from_label("Reading direction")
+                        .selected_text(direction_label)
+                        .show_ui(ui, |ui| {
+                            changed |= ui
+                                .selectable_value(
+                                    &mut reading.right_to_left,
+                                    None,
+                                    "Application default",
+                                )
+                                .changed();
+                            changed |= ui
+                                .selectable_value(
+                                    &mut reading.right_to_left,
+                                    Some(false),
+                                    "Left to right",
+                                )
+                                .changed();
+                            changed |= ui
+                                .selectable_value(
+                                    &mut reading.right_to_left,
+                                    Some(true),
+                                    "Right to left",
+                                )
+                                .changed();
+                        });
                     manifest.reading = Some(reading);
                 });
 

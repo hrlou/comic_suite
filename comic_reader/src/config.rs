@@ -63,8 +63,6 @@ pub struct AppConfig {
     pub appearance: Appearance,
     /// UI scale factor applied to the entire interface.
     pub ui_scale: f32,
-    /// Open comics in dual-page mode by default.
-    pub double_page_mode: bool,
     /// Open comics in right-to-left reading order by default.
     pub right_to_left: bool,
     /// Default slideshow delay in seconds.
@@ -85,7 +83,6 @@ impl Default for AppConfig {
             web_cache_to_temp_files: true,
             appearance: Appearance::System,
             ui_scale: 1.0,
-            double_page_mode: DEFAULT_DUAL_PAGE_MODE,
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
             slideshow_interval_secs: 5.0,
             last_folder_directory: None,
@@ -195,18 +192,23 @@ mod tests {
     #[test]
     fn older_settings_load_with_defaults_for_new_options() {
         let config: AppConfig =
-            toml::from_str("web_cache_to_temp_files = false").expect("valid legacy settings");
+            toml::from_str("web_cache_to_temp_files = false\ndouble_page_mode = true")
+                .expect("valid legacy settings");
 
         assert!(!config.web_cache_to_temp_files);
         assert_eq!(config.appearance, Appearance::System);
         assert_eq!(config.ui_scale, 1.0);
-        assert!(!config.double_page_mode);
         assert!(!config.right_to_left);
         assert_eq!(config.slideshow_interval_secs, 5.0);
         assert_eq!(config.last_folder_directory, None);
         assert!(config.recent_comics.is_empty());
         assert!(config.bookmarks.is_empty());
         assert!(config.show_recent_comics);
+        assert!(
+            !toml::to_string(&config)
+                .expect("settings serialize")
+                .contains("double_page_mode")
+        );
     }
 
     #[test]

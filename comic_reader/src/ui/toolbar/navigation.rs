@@ -66,17 +66,7 @@ pub(crate) fn set_double_page_mode(app: &mut CBZViewerApp, enabled: bool) {
         return;
     }
 
-    let mut config = app.config.clone();
-    config.double_page_mode = enabled;
-    if let Err(error) = config.save() {
-        if let Ok(mut logger) = app.ui_logger.lock() {
-            logger.error(format!("Failed to save settings: {error}"), None);
-        }
-        return;
-    }
-
     app.image_view_mode.double_page_mode = enabled;
-    app.config = config;
     if enabled {
         app.current_page = app
             .image_view_mode

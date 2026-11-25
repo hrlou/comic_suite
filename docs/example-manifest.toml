@@ -1,0 +1,36 @@
+version = 1
+
+[meta]
+title = "The Clockwork Garden"
+author = "Alex Example"
+series = "Sample Stories"
+publisher = "Example Press"
+volume = 1
+issue = "1"
+year = 2025
+language = "en"
+description = "A short example showing the Comic Suite metadata format."
+genres = ["Adventure", "Fantasy"]
+tags = ["sample", "example"]
+web_archive = false
+
+[reading]
+dual_page_mode = true
+spread_alignment = "2-3"
+right_to_left = true
+
+[[pages]]
+filename = "001-cover.jpg"
+title = "Cover"
+note = "The opening cover."
+tags = ["cover"]
+
+[[pages]]
+filename = "002-garden.jpg"
+title = "The Garden"
+note = "The story begins."
+
+[[pages]]
+filename = "003-clock.jpg"
+title = "The Clock"
+tags = ["clockwork"]

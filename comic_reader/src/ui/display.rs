@@ -13,7 +13,7 @@ impl CBZViewerApp {
         let default_reading = ReadingSettings {
             dual_page_mode: false,
             spread_alignment: self.image_view_mode.spread_alignment,
-            right_to_left: self.image_view_mode.right_to_left,
+            right_to_left: None,
         };
         let current_filename = self
             .filenames
@@ -88,7 +88,8 @@ impl CBZViewerApp {
                 || self.image_view_mode.spread_alignment != reading.spread_alignment;
             self.image_view_mode.double_page_mode = reading.dual_page_mode;
             self.image_view_mode.spread_alignment = reading.spread_alignment;
-            self.image_view_mode.right_to_left = reading.right_to_left;
+            self.image_view_mode.right_to_left =
+                reading.right_to_left.unwrap_or(self.config.right_to_left);
 
             if layout_changed {
                 if reading.dual_page_mode {

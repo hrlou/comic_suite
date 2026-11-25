@@ -128,55 +128,17 @@ Cargo places the executables in `%USERPROFILE%\.cargo\bin`. Make sure this direc
 
 ---
 
-## CBW: Comic Book Web File
+## Comic metadata and web comics
 
-Comic Suite supports "web archives"—CBZ files that reference images on the internet via a manifest.
-Downloaded pages are cached in a temporary directory under the operating system's standard
-application cache location and removed when the archive is closed.
+Comic Suite reads a `manifest.toml` at the root of a comic archive or image
+folder. The manifest format, supported fields, reading preferences, page
+ordering, and web-comic URL manifests are documented in the
+[Comic Metadata Standard](docs/comic-metadata.md), with a complete
+[example manifest](docs/example-manifest.toml).
 
-```
-webcomic.web.cbz
-├── manifest.toml   # TOML manifest
-└── thumb.jpg    	# optional: thumbnail
-```
-
-Example manifest:
-```toml
-# Example CBW (Comic Book Web) Manifest
-# Reference a comic from the internet
-
-[reading]
-dual_page_mode = true
-spread_alignment = "2-3" # Use page 1 alone, then display pages 2-3, 4-5, ...
-right_to_left = true
-
-[meta]
-title = "Foxes"
-author = "Google Images"
-web_archive = true
-
-[external_pages]
-urls = [
-    "https://upload.wikimedia.org/wikipedia/commons/3/30/Vulpes_vulpes_ssp_fulvus.jpg",
-    "https://i.natgeofe.com/k/6496b566-0510-4e92-84e8-7a0cf04aa505/red-fox-portrait_3x4.jpg",
-    "https://maymont.org/wp-content/uploads/2020/04/banner-red-fox.jpg",
-    "https://naturecanada.ca/wp-content/uploads/2022/01/January-2022-3.png",
-    "https://friendsofanimals.org/wp-content/uploads/2023/12/foxfb.png",
-]
-```
-
-The optional `[reading]` section stores preferences for that comic. Set
-`spread_alignment` to `"1-2"` to pair pages 1-2, 3-4, and so on, or `"2-3"` to
-leave page 1 alone and pair pages 2-3, 4-5, and so on. Dual-page mode defaults
-to off when the `[reading]` section is absent; the reading direction uses the
-application setting unless overridden in the manifest.
-
-Use **Tools → Edit Comic** to open the full-screen editor. It supports
-comic details (series, issue, publisher, volume, year, language, description,
-genres, and tags), per-comic reading preferences, page notes and tags, and
-drag-and-drop page ordering. Page order and notes are stored in the optional
-`[[pages]]` manifest entries, keyed by each archive-relative `filename`.
-Changes are staged until **Save Changes** is clicked.
+Use **Tools → Edit Comic** in the reader to edit metadata, per-comic reading
+preferences, page notes and tags, and page order. Changes are staged until
+**Save Changes** is clicked.
 
 ---
 

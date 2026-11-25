@@ -119,7 +119,6 @@ impl CBZViewerApp {
                     &mut self.config.show_recent_comics,
                     "Show recent comics on Home",
                 );
-                ui.checkbox(&mut self.config.double_page_mode, "Open in dual-page mode");
                 ui.checkbox(
                     &mut self.config.right_to_left,
                     "Read right to left by default",
@@ -190,12 +189,6 @@ impl CBZViewerApp {
             }
         }
 
-        if self.image_view_mode.double_page_mode != self.config.double_page_mode {
-            self.image_view_mode.double_page_mode = self.config.double_page_mode;
-            self.image_view_mode.has_initialised_zoom = false;
-            self.image_view_mode.texture_cache.clear();
-        }
-        self.image_view_mode.right_to_left = self.config.right_to_left;
         self.slideshow_interval_secs = self.config.slideshow_interval_secs;
         if visual_settings_changed {
             self.config.appearance.apply(ctx);

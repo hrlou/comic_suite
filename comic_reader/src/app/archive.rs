@@ -87,11 +87,7 @@ impl CBZViewerApp {
         new_self.show_settings = self.show_settings;
         new_self.show_about = self.show_about;
         new_self.open_editor_on_load = self.open_editor_on_load;
-        // We generally want the double_page_mode to be false when opening a new file, as most users expect to start reading from the first page in single-page mode. The user can then toggle double-page mode if desired.
-        // If it is set in the metadata of the archive, it will be applied after loading the archive.
-        new_self.image_view_mode.double_page_mode = self.config.double_page_mode;
-        // new_self.image_view_mode.double_page_mode = false;
-        new_self.image_view_mode.right_to_left = self.config.right_to_left;
+        new_self.image_view_mode.double_page_mode = false;
         new_self.slideshow_interval_secs = self.config.slideshow_interval_secs;
 
         let archive =
@@ -104,13 +100,11 @@ impl CBZViewerApp {
             new_self.filenames = Some(filenames);
             new_self.is_web_archive = guard.manifest.meta.web_archive;
             new_self.web_cache_monitor = guard.backend.web_cache_monitor();
-            if let Some(reading) = guard.manifest.reading {
-                new_self.image_view_mode.double_page_mode = reading.dual_page_mode;
-                new_self.image_view_mode.spread_alignment = reading.spread_alignment;
-                new_self.image_view_mode.right_to_left = reading.right_to_left;
-            } else {
-                new_self.image_view_mode.double_page_mode = false;
-            }
+            apply_reading_settings(
+                &mut new_self.image_view_mode,
+                guard.manifest.reading,
+                self.config.right_to_left,
+            );
         }
         new_self.archive_path = Some(path.clone());
         new_self.total_pages = new_self.filenames.as_ref().map_or(0, |f| f.len());
@@ -237,6 +231,17 @@ impl CBZViewerApp {
     }
 }
 
+fn apply_reading_settings(
+    image_view_mode: &mut crate::modes::ImageViewMode,
+    reading: Option<ReadingSettings>,
+    default_right_to_left: bool,
+) {
+    let reading = reading.unwrap_or_default();
+    image_view_mode.double_page_mode = reading.dual_page_mode;
+    image_view_mode.spread_alignment = reading.spread_alignment;
+    image_view_mode.right_to_left = reading.right_to_left.unwrap_or(default_right_to_left);
+}
+
 fn resume_page_after_reading(page: usize, total_pages: usize) -> usize {
     if total_pages > 0 && page >= total_pages - 1 {
         0
@@ -296,12 +301,59 @@ fn previous_spread_start(
 
 #[cfg(test)]
 mod tests {
-    use super::{has_matching_next_page, previous_spread_start, resume_page_after_reading};
+    use super::{
+        apply_reading_settings, has_matching_next_page, previous_spread_start,
+        resume_page_after_reading,
+    };
     use crate::{
         cache::new_image_cache,
-        prelude::{LoadedPage, SpreadAlignment},
+        modes::ImageViewMode,
+        prelude::{LoadedPage, ReadingSettings, SpreadAlignment},
     };
     use image::{DynamicImage, RgbaImage};
+
+    #[test]
+    fn archives_without_reading_preferences_open_in_single_page_mode() {
+        let mut mode = ImageViewMode::new();
+        apply_reading_settings(&mut mode, None, true);
+
+        assert!(!mode.double_page_mode);
+        assert!(mode.right_to_left);
+    }
+
+    #[test]
+    fn manifest_reading_preferences_override_defaults() {
+        let mut mode = ImageViewMode::new();
+        apply_reading_settings(
+            &mut mode,
+            Some(ReadingSettings {
+                dual_page_mode: true,
+                spread_alignment: SpreadAlignment::Pages2And3,
+                right_to_left: Some(false),
+            }),
+            true,
+        );
+
+        assert!(mode.double_page_mode);
+        assert_eq!(mode.spread_alignment, SpreadAlignment::Pages2And3);
+        assert!(!mode.right_to_left);
+    }
+
+    #[test]
+    fn unspecified_manifest_direction_uses_the_persistent_default() {
+        let mut mode = ImageViewMode::new();
+        apply_reading_settings(
+            &mut mode,
+            Some(ReadingSettings {
+                dual_page_mode: false,
+                spread_alignment: SpreadAlignment::Pages1And2,
+                right_to_left: None,
+            }),
+            true,
+        );
+
+        assert!(mode.right_to_left);
+    }
 
     #[test]
     fn dual_page_navigation_pairs_only_matching_resolutions() {

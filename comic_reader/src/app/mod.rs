@@ -123,7 +123,6 @@ impl CBZViewerApp {
         }
         app.config.appearance.apply(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(app.config.ui_scale);
-        app.image_view_mode.double_page_mode = app.config.double_page_mode;
         app.image_view_mode.right_to_left = app.config.right_to_left;
         app.slideshow_interval_secs = app.config.slideshow_interval_secs;
         app.folder_browser = FolderBrowserMode::new(
