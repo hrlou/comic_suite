@@ -111,7 +111,6 @@ impl Default for CBZViewerApp {
 impl CBZViewerApp {
     /// Create a new app instance from a given archive path.
     pub fn new(cc: &CreationContext, path: Option<PathBuf>) -> Result<Self, AppError> {
-        crate::ui::setup_fonts(&cc.egui_ctx);
         let mut app = Self::default();
         match AppConfig::load() {
             Ok(config) => app.config = config,
@@ -120,6 +119,14 @@ impl CBZViewerApp {
                     logger.warn(format!("Using default settings: {error}"), None);
                 }
             }
+        }
+        if let Err(error) =
+            crate::ui::setup_fonts(&cc.egui_ctx, app.config.system_font_family.as_deref())
+        {
+            if let Ok(mut logger) = app.ui_logger.lock() {
+                logger.warn(format!("Could not load selected text font: {error}"), None);
+            }
+            crate::ui::setup_fonts(&cc.egui_ctx, None).map_err(AppError::Other)?;
         }
         app.config.appearance.apply(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(app.config.ui_scale);
@@ -177,6 +184,7 @@ impl CBZViewerApp {
                 self.image_lru.clone(),
                 self.current_page,
                 self.total_pages,
+                self.config.arrow_keys_follow_reading_direction,
             ),
             ReaderMode::ThumbnailGrid => {
                 let source = crate::modes::thumbnail_mode::ThumbnailSource {

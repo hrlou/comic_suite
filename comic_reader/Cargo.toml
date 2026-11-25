@@ -16,6 +16,7 @@ zip = "0.6.6"
 eframe = "0.31.1"
 egui = "0.31.1"
 egui_extras = "0.31.1"
+fontdb = "0.23"
 rfd = "0.14.1"
 winapi = { version = "0.3.9", features = ["winuser", "windef"] }
 mime_guess = "2.0.4"

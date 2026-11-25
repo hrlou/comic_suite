@@ -63,8 +63,12 @@ pub struct AppConfig {
     pub appearance: Appearance,
     /// UI scale factor applied to the entire interface.
     pub ui_scale: f32,
+    /// Installed system font family for text, or automatic CJK-aware selection.
+    pub system_font_family: Option<String>,
     /// Open comics in right-to-left reading order by default.
     pub right_to_left: bool,
+    /// Whether horizontal arrow keys follow the comic's reading direction.
+    pub arrow_keys_follow_reading_direction: bool,
     /// Default slideshow delay in seconds.
     pub slideshow_interval_secs: f32,
     /// Last directory shown by the folder browser.
@@ -83,7 +87,9 @@ impl Default for AppConfig {
             web_cache_to_temp_files: true,
             appearance: Appearance::System,
             ui_scale: 1.0,
+            system_font_family: None,
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
+            arrow_keys_follow_reading_direction: true,
             slideshow_interval_secs: 5.0,
             last_folder_directory: None,
             recent_comics: Vec::new(),
@@ -198,7 +204,9 @@ mod tests {
         assert!(!config.web_cache_to_temp_files);
         assert_eq!(config.appearance, Appearance::System);
         assert_eq!(config.ui_scale, 1.0);
+        assert_eq!(config.system_font_family, None);
         assert!(!config.right_to_left);
+        assert!(config.arrow_keys_follow_reading_direction);
         assert_eq!(config.slideshow_interval_secs, 5.0);
         assert_eq!(config.last_folder_directory, None);
         assert!(config.recent_comics.is_empty());
@@ -224,6 +232,23 @@ mod tests {
         let serialized = toml::to_string(&config).expect("settings serialize");
         let restored: AppConfig = toml::from_str(&serialized).expect("settings deserialize");
         assert_eq!(restored.bookmarks, vec!["C:\\Comics\\series.cbz"]);
+    }
+
+    #[test]
+    fn text_font_and_arrow_key_preferences_round_trip() {
+        let config = AppConfig {
+            system_font_family: Some("Noto Sans CJK JP".to_string()),
+            arrow_keys_follow_reading_direction: false,
+            ..AppConfig::default()
+        };
+        let serialized = toml::to_string(&config).expect("settings serialize");
+        let restored: AppConfig = toml::from_str(&serialized).expect("settings deserialize");
+
+        assert_eq!(
+            restored.system_font_family.as_deref(),
+            Some("Noto Sans CJK JP")
+        );
+        assert!(!restored.arrow_keys_follow_reading_direction);
     }
 
     #[test]

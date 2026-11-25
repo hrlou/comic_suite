@@ -112,6 +112,40 @@ impl CBZViewerApp {
                         .step_by(0.05)
                         .text("Interface scale"),
                 );
+                ui.horizontal(|ui| {
+                    ui.label("Text font");
+                    egui::ComboBox::from_id_salt("system_text_font")
+                        .selected_text(
+                            self.config
+                                .system_font_family
+                                .as_deref()
+                                .unwrap_or("Automatic (CJK-aware)"),
+                        )
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(
+                                    self.config.system_font_family.is_none(),
+                                    "Automatic (CJK-aware)",
+                                )
+                                .clicked()
+                            {
+                                self.config.system_font_family = None;
+                            }
+                            for family in crate::ui::system_font_families() {
+                                if ui
+                                    .selectable_label(
+                                        self.config.system_font_family.as_deref()
+                                            == Some(family.as_str()),
+                                        family.as_str(),
+                                    )
+                                    .clicked()
+                                {
+                                    self.config.system_font_family = Some(family.clone());
+                                }
+                            }
+                        });
+                });
+                ui.label("Choose an installed font with the glyphs you need. Font Awesome remains reserved for icons.");
 
                 ui.add_space(12.0);
                 ui.heading("Reading");
@@ -122,6 +156,10 @@ impl CBZViewerApp {
                 ui.checkbox(
                     &mut self.config.right_to_left,
                     "Read right to left by default",
+                );
+                ui.checkbox(
+                    &mut self.config.arrow_keys_follow_reading_direction,
+                    "Arrow keys follow reading direction",
                 );
                 ui.add(
                     egui::Slider::new(&mut self.config.slideshow_interval_secs, 1.0..=60.0)
@@ -180,12 +218,32 @@ impl CBZViewerApp {
         let mut visual_settings_changed = false;
         if self.config != previous {
             if let Err(error) = self.config.save() {
-                self.config = previous;
+                self.config = previous.clone();
                 if let Ok(mut logger) = self.ui_logger.lock() {
                     logger.error(format!("Failed to save settings: {error}"), None);
                 }
             } else {
                 visual_settings_changed = true;
+            }
+        }
+        if self.config.system_font_family != previous.system_font_family
+            && let Err(error) =
+                crate::ui::setup_fonts(ctx, self.config.system_font_family.as_deref())
+        {
+            if let Ok(mut logger) = self.ui_logger.lock() {
+                logger.error(format!("Failed to apply text font: {error}"), None);
+            }
+            self.config.system_font_family = previous.system_font_family.clone();
+            if let Err(error) = self.config.save()
+                && let Ok(mut logger) = self.ui_logger.lock()
+            {
+                logger.error(format!("Failed to restore font settings: {error}"), None);
+            }
+            if let Err(error) =
+                crate::ui::setup_fonts(ctx, self.config.system_font_family.as_deref())
+                && let Ok(mut logger) = self.ui_logger.lock()
+            {
+                logger.error(format!("Failed to restore text font: {error}"), None);
             }
         }
 

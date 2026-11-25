@@ -54,6 +54,7 @@ impl ImageViewMode {
         image_lru: SharedImageCache,
         current_page: usize,
         total_pages: usize,
+        arrow_keys_follow_reading_direction: bool,
     ) -> ModeAction {
         if total_pages == 0 {
             return ModeAction::None;
@@ -65,7 +66,12 @@ impl ImageViewMode {
         ctx.input(|input| {
             let left = input.key_pressed(egui::Key::ArrowLeft);
             let right = input.key_pressed(egui::Key::ArrowRight);
-            if let Some(action) = horizontal_page_action(left, right, right_to_left) {
+            if let Some(action) = horizontal_page_action(
+                left,
+                right,
+                right_to_left,
+                arrow_keys_follow_reading_direction,
+            ) {
                 action
             } else if input.key_pressed(egui::Key::Space) || input.key_pressed(egui::Key::Escape) {
                 ModeAction::ShowThumbnails
@@ -206,8 +212,13 @@ pub(crate) fn same_resolution(first: &LoadedPage, second: &LoadedPage) -> bool {
     first.image.dimensions() == second.image.dimensions()
 }
 
-fn horizontal_page_action(left: bool, right: bool, right_to_left: bool) -> Option<ModeAction> {
-    let (previous, next) = if right_to_left {
+fn horizontal_page_action(
+    left: bool,
+    right: bool,
+    right_to_left: bool,
+    arrow_keys_follow_reading_direction: bool,
+) -> Option<ModeAction> {
+    let (previous, next) = if right_to_left && arrow_keys_follow_reading_direction {
         (right, left)
     } else {
         (left, right)
@@ -230,21 +241,33 @@ mod tests {
     #[test]
     fn horizontal_page_keys_follow_reading_direction() {
         assert_eq!(
-            horizontal_page_action(true, false, false),
+            horizontal_page_action(true, false, false, true),
             Some(ModeAction::PreviousPage)
         );
         assert_eq!(
-            horizontal_page_action(false, true, false),
+            horizontal_page_action(false, true, false, true),
             Some(ModeAction::NextPage)
         );
         assert_eq!(
-            horizontal_page_action(true, false, true),
+            horizontal_page_action(true, false, true, true),
             Some(ModeAction::NextPage)
         );
         assert_eq!(
-            horizontal_page_action(false, true, true),
+            horizontal_page_action(false, true, true, true),
             Some(ModeAction::PreviousPage)
         );
-        assert_eq!(horizontal_page_action(false, false, true), None);
+        assert_eq!(horizontal_page_action(false, false, true, true), None);
+    }
+
+    #[test]
+    fn horizontal_page_keys_can_ignore_reading_direction() {
+        assert_eq!(
+            horizontal_page_action(true, false, true, false),
+            Some(ModeAction::PreviousPage)
+        );
+        assert_eq!(
+            horizontal_page_action(false, true, true, false),
+            Some(ModeAction::NextPage)
+        );
     }
 }

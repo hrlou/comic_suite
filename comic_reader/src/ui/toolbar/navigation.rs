@@ -80,15 +80,22 @@ pub(crate) fn set_reading_direction(app: &mut CBZViewerApp, right_to_left: bool)
     if app.image_view_mode.right_to_left == right_to_left {
         return;
     }
-    let mut config = app.config.clone();
-    config.right_to_left = right_to_left;
-    if let Err(error) = config.save() {
-        if let Ok(mut logger) = app.ui_logger.lock() {
-            logger.error(format!("Failed to save settings: {error}"), None);
-        }
-        return;
-    }
-
     app.image_view_mode.right_to_left = right_to_left;
-    app.config = config;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::set_reading_direction;
+    use crate::CBZViewerApp;
+
+    #[test]
+    fn manual_reading_direction_does_not_change_the_default_preference() {
+        let mut app = CBZViewerApp::default();
+        app.config.right_to_left = false;
+
+        set_reading_direction(&mut app, true);
+
+        assert!(app.image_view_mode.right_to_left);
+        assert!(!app.config.right_to_left);
+    }
 }
