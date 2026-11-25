@@ -1,15 +1,15 @@
 # Comic Suite
 
-Comic Suite is a modular, cross-platform comic archive toolkit and reader. It provides a fast, modern comic book reader (`comic_reader`), a thumbnail generator CLI (`comic_thumbgen`), and a reusable Rust library (`comic_archive`) for working with comic book archives (CBZ, CBR, and web-based comics).
+Comic Suite is a modular, cross-platform comic archive toolkit and reader. It provides a fast, modern comic book reader (`comic_reader`), a thumbnail generator CLI (`comic_thumbgen`), and a reusable Rust library (`comic_archive`) for working with comic archives (CBZ and CBR) and comics containing URL-backed pages.
 
 ---
 
 ## Features
 
-- **Read CBZ (ZIP), CBR (RAR), and web-based comic archives**
+- **Read CBZ (ZIP) and CBR (RAR) archives, including comics with URL-backed pages**
 - **Browse folders from an editable path bar, open image folders as comics, and see cover thumbnails for supported archives**
 - **Fast, responsive UI with pan/zoom and dual/single page modes**
-- **Manifest support for metadata and web archives**
+- **Manifest support for metadata, per-page sources, and reading preferences**
 - **Thumbnail generation CLI for integration with file managers**
 - **Modular Rust library for archive handling, usable in other projects**
 - **Cross-platform: Windows and Linux support**
@@ -128,17 +128,19 @@ Cargo places the executables in `%USERPROFILE%\.cargo\bin`. Make sure this direc
 
 ---
 
-## Comic metadata and web comics
+## Comic metadata and URL-backed pages
 
 Comic Suite reads a `manifest.toml` at the root of a comic archive or image
-folder. The manifest format, supported fields, reading preferences, page
-ordering, and web-comic URL manifests are documented in the
+folder; CBZ files without a manifest continue to work. A page source can be a
+local image path or a direct HTTP(S) image URL. The manifest format, URL page
+behavior, compatibility, and supported fields are documented in the
 [Comic Metadata Standard](docs/comic-metadata.md), with a complete
 [example manifest](docs/example-manifest.toml).
 
-Use **Tools → Edit Comic** in the reader to edit metadata, per-comic reading
-preferences, page notes and tags, and page order. Changes are staged until
-**Save Changes** is clicked.
+Use **Tools → Edit Comic** in the reader to add local pages, download images
+from URLs, add URL-backed pages, manage local snapshots, and edit metadata,
+reading preferences, page notes and tags, and page order. Changes are staged
+until **Save Changes** is clicked.
 
 ---
 
@@ -154,6 +156,12 @@ See [LICENSE.md](LICENSE.md) for details.
 
 Contributions, bug reports, and feature requests are welcome!  
 Please open an issue or pull request on GitHub.
+
+---
+
+## TODO
+
+ - Command line tool for creating and modifying comics, which can be used by external programs to generate compliant comics
 
 ---
 

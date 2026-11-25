@@ -185,17 +185,59 @@ impl<T> WebImageArchive<T> {
 
         Ok(bytes)
     }
+
+    fn page_is_stored_locally(&self, source: &str) -> bool {
+        self.manifest
+            .pages
+            .iter()
+            .find(|page| page.filename == source)
+            .is_some_and(|page| page.store_locally)
+    }
+
+    fn add_remote_pages(&self, images: &mut Vec<String>) {
+        for page in &self.manifest.pages {
+            if crate::model::is_remote_source(&page.filename) && !images.contains(&page.filename) {
+                images.push(page.filename.clone());
+            }
+        }
+        if let Some(external_pages) = &self.manifest.external_pages {
+            for url in &external_pages.urls {
+                if !images.contains(url) {
+                    images.push(url.clone());
+                }
+            }
+        }
+    }
+
+    fn clear_cached(&mut self, source: &str) -> Result<(), ArchiveError> {
+        let mut cached_images = self
+            .cached_images
+            .lock()
+            .map_err(|_| ArchiveError::Other("Web image cache lock was poisoned".into()))?;
+        if let Some(cached) = cached_images.remove(source) {
+            let size_bytes = match cached {
+                CachedImage::File { path, size_bytes } => {
+                    fs::remove_file(path)?;
+                    size_bytes
+                }
+                CachedImage::Memory(bytes) => bytes.len() as u64,
+            };
+            self.monitor.cached_images.fetch_sub(1, Ordering::Relaxed);
+            self.monitor
+                .cached_bytes
+                .fetch_sub(size_bytes, Ordering::Relaxed);
+        }
+        Ok(())
+    }
 }
 
 #[cfg(feature = "async")]
 #[async_trait::async_trait]
 impl<T: ImageArchiveTrait + Send + Sync> ImageArchiveTrait for WebImageArchive<T> {
     fn list_images(&self) -> Vec<String> {
-        if let Some(images) = self.manifest.external_pages.clone() {
-            images.urls
-        } else {
-            vec![]
-        }
+        let mut images = self.inner.list_images();
+        self.add_remote_pages(&mut images);
+        images
     }
 
     fn network_bytes_downloaded(&self) -> u64 {
@@ -211,7 +253,19 @@ impl<T: ImageArchiveTrait + Send + Sync> ImageArchiveTrait for WebImageArchive<T
     }
 
     fn read_image_by_name_sync(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
+        if !crate::model::is_remote_source(filename) {
+            return self.inner.read_image_by_name_sync(filename);
+        }
+        let store_locally = self.page_is_stored_locally(filename);
+        let snapshot_path = crate::model::remote_page_snapshot_path(filename);
+        if store_locally && let Some(bytes) = self.inner.read_archive_asset_sync(&snapshot_path)? {
+            return Ok(bytes);
+        }
         if let Some(bytes) = self.read_cached_image(filename)? {
+            if store_locally {
+                self.inner
+                    .write_archive_asset_sync(&snapshot_path, &bytes)?;
+            }
             return Ok(bytes);
         }
 
@@ -253,11 +307,29 @@ impl<T: ImageArchiveTrait + Send + Sync> ImageArchiveTrait for WebImageArchive<T
                 .fetch_add(count as u64, Ordering::Relaxed);
         }
 
-        self.cache_image(filename, bytes)
+        let bytes = self.cache_image(filename, bytes)?;
+        if store_locally {
+            self.inner
+                .write_archive_asset_sync(&snapshot_path, &bytes)?;
+        }
+        Ok(bytes)
     }
 
     async fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
+        if !crate::model::is_remote_source(filename) {
+            return self.inner.read_image_by_name(filename).await;
+        }
+        let store_locally = self.page_is_stored_locally(filename);
+        let snapshot_path = crate::model::remote_page_snapshot_path(filename);
+        if store_locally && let Some(bytes) = self.inner.read_archive_asset_sync(&snapshot_path)? {
+            return Ok(bytes);
+        }
         if let Some(bytes) = self.read_cached_image(filename)? {
+            if store_locally {
+                self.inner
+                    .write_archive_asset(&snapshot_path, &bytes)
+                    .await?;
+            }
             return Ok(bytes);
         }
 
@@ -292,7 +364,45 @@ impl<T: ImageArchiveTrait + Send + Sync> ImageArchiveTrait for WebImageArchive<T
             bytes.extend_from_slice(&chunk);
         }
 
-        self.cache_image(filename, bytes)
+        let bytes = self.cache_image(filename, bytes)?;
+        if store_locally {
+            self.inner
+                .write_archive_asset(&snapshot_path, &bytes)
+                .await?;
+        }
+        Ok(bytes)
+    }
+
+    fn read_archive_asset_sync(&self, filename: &str) -> Result<Option<Vec<u8>>, ArchiveError> {
+        self.inner.read_archive_asset_sync(filename)
+    }
+
+    fn write_archive_asset_sync(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        self.inner.write_archive_asset_sync(filename, bytes)
+    }
+
+    fn remove_archive_asset_sync(&mut self, filename: &str) -> Result<(), ArchiveError> {
+        self.inner.remove_archive_asset_sync(filename)
+    }
+
+    async fn write_archive_asset(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        self.inner.write_archive_asset(filename, bytes).await
+    }
+
+    async fn remove_archive_asset(&mut self, filename: &str) -> Result<(), ArchiveError> {
+        self.inner.remove_archive_asset(filename).await
+    }
+
+    fn clear_cached_image(&mut self, source: &str) -> Result<(), ArchiveError> {
+        self.clear_cached(source)
     }
 
     async fn read_manifest_string(&self) -> Result<String, ArchiveError> {
@@ -316,11 +426,9 @@ impl<T: ImageArchiveTrait + Send + Sync> ImageArchiveTrait for WebImageArchive<T
 #[cfg(not(feature = "async"))]
 impl<T: ImageArchiveTrait> ImageArchiveTrait for WebImageArchive<T> {
     fn list_images(&self) -> Vec<String> {
-        if let Some(images) = self.manifest.external_pages.clone() {
-            images.urls
-        } else {
-            vec![]
-        }
+        let mut images = self.inner.list_images();
+        self.add_remote_pages(&mut images);
+        images
     }
 
     fn network_bytes_downloaded(&self) -> u64 {
@@ -336,7 +444,19 @@ impl<T: ImageArchiveTrait> ImageArchiveTrait for WebImageArchive<T> {
     }
 
     fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
+        if !crate::model::is_remote_source(filename) {
+            return self.inner.read_image_by_name(filename);
+        }
+        let store_locally = self.page_is_stored_locally(filename);
+        let snapshot_path = crate::model::remote_page_snapshot_path(filename);
+        if store_locally && let Some(bytes) = self.inner.read_archive_asset_sync(&snapshot_path)? {
+            return Ok(bytes);
+        }
         if let Some(bytes) = self.read_cached_image(filename)? {
+            if store_locally {
+                self.inner
+                    .write_archive_asset_sync(&snapshot_path, &bytes)?;
+            }
             return Ok(bytes);
         }
 
@@ -376,7 +496,32 @@ impl<T: ImageArchiveTrait> ImageArchiveTrait for WebImageArchive<T> {
                 .fetch_add(count as u64, Ordering::Relaxed);
         }
 
-        self.cache_image(filename, bytes)
+        let bytes = self.cache_image(filename, bytes)?;
+        if store_locally {
+            self.inner
+                .write_archive_asset_sync(&snapshot_path, &bytes)?;
+        }
+        Ok(bytes)
+    }
+
+    fn read_archive_asset_sync(&self, filename: &str) -> Result<Option<Vec<u8>>, ArchiveError> {
+        self.inner.read_archive_asset_sync(filename)
+    }
+
+    fn write_archive_asset_sync(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        self.inner.write_archive_asset_sync(filename, bytes)
+    }
+
+    fn remove_archive_asset_sync(&mut self, filename: &str) -> Result<(), ArchiveError> {
+        self.inner.remove_archive_asset_sync(filename)
+    }
+
+    fn clear_cached_image(&mut self, source: &str) -> Result<(), ArchiveError> {
+        self.clear_cached(source)
     }
 
     fn read_manifest_string(&self) -> Result<String, ArchiveError> {

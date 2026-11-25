@@ -57,8 +57,6 @@ impl Appearance {
 #[serde(default)]
 /// Persisted reader settings.
 pub struct AppConfig {
-    /// Store downloaded web-archive images as temporary files instead of memory.
-    pub web_cache_to_temp_files: bool,
     /// Application appearance; system follows the operating system.
     pub appearance: Appearance,
     /// UI scale factor applied to the entire interface.
@@ -84,7 +82,6 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            web_cache_to_temp_files: true,
             appearance: Appearance::System,
             ui_scale: 1.0,
             system_font_family: None,
@@ -201,7 +198,6 @@ mod tests {
             toml::from_str("web_cache_to_temp_files = false\ndouble_page_mode = true")
                 .expect("valid legacy settings");
 
-        assert!(!config.web_cache_to_temp_files);
         assert_eq!(config.appearance, Appearance::System);
         assert_eq!(config.ui_scale, 1.0);
         assert_eq!(config.system_font_family, None);

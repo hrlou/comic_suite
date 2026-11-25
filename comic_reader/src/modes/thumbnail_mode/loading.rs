@@ -24,8 +24,17 @@ pub(super) fn ensure_thumbnail_loaded(
         }
     }
 
-    let cached_image =
-        source
+    let filename = source
+        .filenames
+        .as_ref()
+        .and_then(|filenames| filenames.get(page_idx).cloned());
+    let Some(filename) = filename else {
+        return;
+    };
+    let remote_page = crate::prelude::is_remote_source(&filename);
+
+    if !remote_page {
+        let cached_image = source
             .image_lru
             .lock()
             .unwrap()
@@ -34,42 +43,35 @@ pub(super) fn ensure_thumbnail_loaded(
                 PageImage::Static(image) => Some(image.clone()),
                 _ => None,
             });
-    if let Some(image) = cached_image {
-        if !mark_thumbnail_loading(&ctx, page_idx) {
+        if let Some(image) = cached_image {
+            if !mark_thumbnail_loading(&ctx, page_idx) {
+                return;
+            }
+            let cache = thumbnail_cache.clone();
+            let load_ctx = ctx.clone();
+            tokio::spawn(async move {
+                let _loading_guard = ThumbnailLoadingGuard::new(load_ctx.clone(), page_idx);
+                let result = tokio::task::spawn_blocking(move || {
+                    image.resize(
+                        thumbnail_size,
+                        thumbnail_size,
+                        image::imageops::FilterType::Lanczos3,
+                    )
+                })
+                .await;
+                let Ok(thumbnail) = result else {
+                    return;
+                };
+                cache.lock().unwrap().insert(page_idx, thumbnail);
+                load_ctx.request_repaint();
+            });
             return;
         }
-        let cache = thumbnail_cache.clone();
-        let load_ctx = ctx.clone();
-        tokio::spawn(async move {
-            let _loading_guard = ThumbnailLoadingGuard::new(load_ctx.clone(), page_idx);
-            let result = tokio::task::spawn_blocking(move || {
-                image.resize(
-                    thumbnail_size,
-                    thumbnail_size,
-                    image::imageops::FilterType::Lanczos3,
-                )
-            })
-            .await;
-            let Ok(thumbnail) = result else {
-                return;
-            };
-            cache.lock().unwrap().insert(page_idx, thumbnail);
-            load_ctx.request_repaint();
-        });
-        return;
     }
 
     if source.loading_pages.lock().unwrap().contains(&page_idx) {
         return;
     }
-
-    let filename = source
-        .filenames
-        .as_ref()
-        .and_then(|filenames| filenames.get(page_idx).cloned());
-    let Some(filename) = filename else {
-        return;
-    };
 
     let Some(archive) = source.archive.clone() else {
         return;
@@ -81,7 +83,6 @@ pub(super) fn ensure_thumbnail_loaded(
 
     let cache = thumbnail_cache;
     let image_lru = source.image_lru.clone();
-    let is_web_archive = source.is_web_archive;
     let load_ctx = ctx.clone();
     tokio::spawn(async move {
         let _loading_guard = ThumbnailLoadingGuard::new(load_ctx.clone(), page_idx);
@@ -90,24 +91,34 @@ pub(super) fn ensure_thumbnail_loaded(
         };
         let lru_filename = filename.clone();
         let result = tokio::task::spawn_blocking(move || {
-            let image_data = {
-                let mut guard = archive.lock().unwrap();
+            let mut guard = archive.lock().unwrap();
+            let image_data = if remote_page {
+                guard.generate_thumbnail_sync(&filename).ok()?
+            } else {
                 guard.backend.read_image_by_name_sync(&filename).ok()?
             };
             let image = decode_thumbnail_image(&image_data)?;
-            let thumbnail = image.resize(
-                thumbnail_size,
-                thumbnail_size,
-                image::imageops::FilterType::Lanczos3,
-            );
-            Some((image, thumbnail))
+            let thumbnail = if remote_page {
+                image.resize(
+                    thumbnail_size,
+                    thumbnail_size,
+                    image::imageops::FilterType::Lanczos3,
+                )
+            } else {
+                image.resize(
+                    thumbnail_size,
+                    thumbnail_size,
+                    image::imageops::FilterType::Lanczos3,
+                )
+            };
+            Some(((!remote_page).then_some(image), thumbnail))
         })
         .await;
-        let Ok(Some((image, thumbnail))) = result else {
+        let Ok(Some((page_image, thumbnail))) = result else {
             return;
         };
 
-        if is_web_archive {
+        if let Some(image) = page_image {
             let mut lru = image_lru.lock().unwrap();
             lru.put(
                 page_idx,

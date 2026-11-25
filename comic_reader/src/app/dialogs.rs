@@ -21,7 +21,7 @@ impl CBZViewerApp {
         let total_pages = progress.total_pages;
         let current_page = progress.current_page;
         let network_bytes = progress.network_bytes;
-        let is_web_archive = progress.is_web_archive;
+        let has_remote_pages = progress.has_remote_pages;
         let result = progress.result.clone();
         drop(progress);
 
@@ -41,7 +41,7 @@ impl CBZViewerApp {
             if let Some(page) = current_page {
                 ui.label(format!("Downloading page {page} of {total_pages}..."));
             }
-            if is_web_archive {
+            if has_remote_pages {
                 ui.label(format!("Network usage: {}", format_bytes(network_bytes)));
             }
             match &result {
@@ -167,17 +167,6 @@ impl CBZViewerApp {
                         .suffix(" sec")
                         .text("Slideshow interval"),
                 );
-
-                ui.add_space(12.0);
-                ui.heading("Web comics");
-                let cache = ui.checkbox(
-                    &mut self.config.web_cache_to_temp_files,
-                    "Store downloaded pages in temporary files",
-                );
-                cache.on_hover_text(
-                    "Uses less memory for remote comics. Applies to comics opened after changing this setting.",
-                );
-                ui.label("Cached pages are removed when the comic is closed.");
 
                 ui.add_space(16.0);
                 ui.horizontal(|ui| {

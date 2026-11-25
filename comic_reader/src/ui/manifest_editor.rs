@@ -7,6 +7,8 @@ pub struct ManifestEditorState {
     draft: Option<Manifest>,
     selected_page: Option<String>,
     page_filter: String,
+    url_dialog: Option<PageUrlAction>,
+    url_input: String,
     dirty: bool,
     previews: Arc<Mutex<HashMap<String, Result<DynamicImage, String>>>>,
     loading_previews: Arc<Mutex<HashSet<String>>>,
@@ -19,6 +21,8 @@ impl Default for ManifestEditorState {
             draft: None,
             selected_page: None,
             page_filter: String::new(),
+            url_dialog: None,
+            url_input: String::new(),
             dirty: false,
             previews: Arc::new(Mutex::new(HashMap::new())),
             loading_previews: Arc::new(Mutex::new(HashSet::new())),
@@ -31,6 +35,12 @@ pub enum ManifestEditorAction {
     Continue,
     Saved,
     Exit,
+}
+
+#[derive(Clone, Copy)]
+enum PageUrlAction {
+    DownloadIntoComic,
+    KeepRemote,
 }
 
 impl ManifestEditorState {
@@ -79,18 +89,23 @@ impl<'a> ManifestEditor<'a> {
             .reading
             .and_then(|reading| reading.right_to_left)
             .unwrap_or(self.effective_right_to_left);
-        let available_filenames = if manifest.meta.web_archive {
-            manifest
-                .external_pages
-                .as_ref()
-                .map_or_else(Vec::new, |pages| pages.urls.clone())
-        } else {
-            self.archive.backend.list_images()
-        };
+        let mut available_filenames = self.archive.backend.list_images();
+        for page in &manifest.pages {
+            if crate::prelude::is_remote_source(&page.filename)
+                && !available_filenames.contains(&page.filename)
+            {
+                available_filenames.push(page.filename.clone());
+            }
+        }
         manifest.synchronize_pages(&available_filenames);
         let mut saved = false;
         let mut discard = false;
         let mut exit = false;
+        let mut request_local_page_picker = false;
+        let mut url_submission = None;
+        let mut store_locally_change = None;
+        let mut refresh_local_copy = None;
+        let mut actions_changed = false;
 
         ui.horizontal(|ui| {
             ui.heading("Edit Comic");
@@ -132,9 +147,6 @@ impl<'a> ManifestEditor<'a> {
                         changed |= edit_text(ui, "Publisher", &mut manifest.meta.publisher);
                         changed |= edit_text(ui, "Issue", &mut manifest.meta.issue);
                         changed |= edit_text(ui, "Language", &mut manifest.meta.language);
-                        changed |= ui
-                            .checkbox(&mut manifest.meta.web_archive, "Use external image URLs")
-                            .changed();
                         ui.horizontal(|ui| {
                             ui.label("Volume");
                             let mut volume = manifest.meta.volume.unwrap_or_default();
@@ -264,11 +276,12 @@ impl<'a> ManifestEditor<'a> {
                 });
 
                 ui.add_space(8.0);
-                ui.group(|ui| {
+                let mut requested_url_dialog = None;
+                let pages_group = ui.group(|ui| {
                     ui.horizontal(|ui| {
                         ui.heading("Pages");
                         ui.label(
-                            "Drag cards to change reading order. Select a card to edit its notes.",
+                            "Drag cards to change reading order. Select a card to edit it; right-click to add pages.",
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.add(
@@ -498,6 +511,20 @@ impl<'a> ManifestEditor<'a> {
                         let page = &mut manifest.pages[page_index];
                         ui.separator();
                         ui.heading(format!("Page {page_number} · {}", page.filename));
+                        if crate::prelude::is_remote_source(&page.filename) {
+                            let source = page.filename.clone();
+                            if ui
+                                .checkbox(&mut page.store_locally, "Store local copy in comic")
+                                .changed()
+                            {
+                                store_locally_change =
+                                    Some((source.clone(), page.store_locally));
+                                changed = true;
+                            }
+                            if page.store_locally && ui.button("Refresh local copy").clicked() {
+                                refresh_local_copy = Some(source);
+                            }
+                        }
                         if stitched_with_previous {
                             if page.stitch_with_next {
                                 changed |= ui
@@ -550,26 +577,176 @@ impl<'a> ManifestEditor<'a> {
                     }
                 });
 
-                if manifest.meta.web_archive {
-                    ui.add_space(8.0);
-                    ui.group(|ui| {
-                        ui.heading("Web comic");
-                        let urls = manifest
-                            .external_pages
-                            .get_or_insert_with(ExternalPages::default);
-                        changed |= edit_string_list(ui, "Page URLs", &mut urls.urls);
-                    });
+                pages_group.response.context_menu(|ui| {
+                    if ui.button("New Page").clicked() {
+                        request_local_page_picker = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("New Page from URL").clicked() {
+                        requested_url_dialog = Some(PageUrlAction::DownloadIntoComic);
+                        ui.close_menu();
+                    }
+                    if ui.button("Web Page").clicked() {
+                        requested_url_dialog = Some(PageUrlAction::KeepRemote);
+                        ui.close_menu();
+                    }
+                });
+                if let Some(action) = requested_url_dialog {
+                    self.state.url_dialog = Some(action);
+                    self.state.url_input.clear();
                 }
+
                 self.state.dirty |= changed;
             });
+
+        if let Some(action) = self.state.url_dialog {
+            let mut submit = false;
+            let mut cancel = false;
+            let title = match action {
+                PageUrlAction::DownloadIntoComic => "New Page from URL",
+                PageUrlAction::KeepRemote => "Web Page",
+            };
+            egui::Window::new(title)
+                .collapsible(false)
+                .resizable(false)
+                .show(ui.ctx(), |ui| {
+                    ui.label("Enter a direct HTTP(S) image URL.");
+                    ui.text_edit_singleline(&mut self.state.url_input);
+                    ui.horizontal(|ui| {
+                        if ui.button("Add").clicked() {
+                            submit = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            if submit {
+                url_submission = Some((action, self.state.url_input.trim().to_owned()));
+                self.state.url_dialog = None;
+            } else if cancel {
+                self.state.url_dialog = None;
+            }
+        }
 
         if discard {
             self.state.discard();
             return Ok(ManifestEditorAction::Exit);
         }
+
+        if request_local_page_picker
+            && let Some(paths) = rfd::FileDialog::new()
+                .add_filter("Images", &["png", "jpg", "jpeg", "gif", "bmp", "webp"])
+                .pick_files()
+        {
+            for path in paths {
+                let bytes = tokio::fs::read(&path).await?;
+                let extension = image_extension(&bytes)?;
+                let filename = next_local_page_source(
+                    manifest,
+                    &self.archive.backend.list_images(),
+                    &extension,
+                );
+                self.archive.write_archive_asset(&filename, &bytes).await?;
+                manifest.pages.push(PageMetadata {
+                    filename: filename.clone(),
+                    ..PageMetadata::default()
+                });
+                self.state.selected_page = Some(filename);
+                actions_changed = true;
+            }
+        }
+
+        if let Some((action, url)) = url_submission {
+            if !crate::prelude::is_remote_source(&url) {
+                return Err(AppError::Other(
+                    "Enter a valid HTTP or HTTPS image URL.".to_string(),
+                ));
+            }
+            match action {
+                PageUrlAction::KeepRemote => {
+                    if manifest.pages.iter().any(|page| page.filename == url) {
+                        return Err(AppError::Other(
+                            "That URL is already listed as a comic page.".to_string(),
+                        ));
+                    }
+                    manifest.pages.push(PageMetadata {
+                        filename: url.clone(),
+                        ..PageMetadata::default()
+                    });
+                    self.state.selected_page = Some(url);
+                }
+                PageUrlAction::DownloadIntoComic => {
+                    let bytes = self.archive.read_image_by_name(&url).await?;
+                    let extension = image_extension(&bytes)?;
+                    let filename = next_local_page_source(
+                        manifest,
+                        &self.archive.backend.list_images(),
+                        &extension,
+                    );
+                    self.archive.write_archive_asset(&filename, &bytes).await?;
+                    manifest.pages.push(PageMetadata {
+                        filename: filename.clone(),
+                        ..PageMetadata::default()
+                    });
+                    self.state.selected_page = Some(filename);
+                }
+            }
+            actions_changed = true;
+        }
+
+        if let Some((source, store_locally)) = store_locally_change
+            && store_locally
+        {
+            let bytes = self.archive.read_image_by_name(&source).await?;
+            image::load_from_memory(&bytes)?;
+            self.archive
+                .write_archive_asset(&crate::prelude::remote_page_snapshot_path(&source), &bytes)
+                .await?;
+            actions_changed = true;
+        }
+
+        if let Some(source) = refresh_local_copy {
+            self.archive.clear_cached_image(&source)?;
+            self.archive
+                .remove_archive_asset(&crate::prelude::remote_page_snapshot_path(&source))
+                .await?;
+            self.archive
+                .remove_archive_asset(&crate::prelude::remote_page_thumbnail_path(&source))
+                .await?;
+            let bytes = self.archive.read_image_by_name(&source).await?;
+            image::load_from_memory(&bytes)?;
+            self.archive
+                .write_archive_asset(&crate::prelude::remote_page_snapshot_path(&source), &bytes)
+                .await?;
+            self.state.preview_textures.remove(&source);
+            self.state
+                .previews
+                .lock()
+                .map_err(|_| AppError::Other("Page preview cache was poisoned".to_string()))?
+                .remove(&source);
+        }
+
+        self.state.dirty |= actions_changed;
         if saved {
+            let snapshot_paths_to_remove = self
+                .archive
+                .manifest
+                .pages
+                .iter()
+                .filter(|old_page| {
+                    old_page.store_locally
+                        && !manifest.pages.iter().any(|new_page| {
+                            new_page.filename == old_page.filename && new_page.store_locally
+                        })
+                })
+                .map(|page| crate::prelude::remote_page_snapshot_path(&page.filename))
+                .collect::<Vec<_>>();
             self.archive.write_manifest(manifest).await?;
             self.archive.manifest = manifest.clone();
+            for path in snapshot_paths_to_remove {
+                self.archive.remove_archive_asset(&path).await?;
+            }
             self.state.dirty = false;
             return Ok(ManifestEditorAction::Saved);
         }
@@ -579,6 +756,31 @@ impl<'a> ManifestEditor<'a> {
         } else {
             Ok(ManifestEditorAction::Continue)
         }
+    }
+}
+
+fn image_extension(bytes: &[u8]) -> Result<String, AppError> {
+    image::load_from_memory(bytes)?;
+    let format = image::guess_format(bytes)?;
+    let extension = format
+        .extensions_str()
+        .first()
+        .copied()
+        .filter(|extension| matches!(*extension, "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp"))
+        .ok_or_else(|| AppError::Other("The selected source is not a supported image.".into()))?;
+    Ok(extension.to_string())
+}
+
+fn next_local_page_source(manifest: &Manifest, archive_sources: &[String], ext: &str) -> String {
+    let mut index = 1;
+    loop {
+        let candidate = format!("page-{index:04}.{ext}");
+        if !archive_sources.contains(&candidate)
+            && !manifest.pages.iter().any(|page| page.filename == candidate)
+        {
+            return candidate;
+        }
+        index += 1;
     }
 }
 
@@ -621,12 +823,11 @@ fn draw_page_preview(
                     .lock()
                     .map_err(|error| format!("Could not lock archive: {error}"))?;
                 let bytes = archive
-                    .backend
-                    .read_image_by_name_sync(&image_filename)
-                    .map_err(|error| format!("Could not read page: {error}"))?;
+                    .generate_thumbnail_sync(&image_filename)
+                    .map_err(|error| format!("Could not generate page thumbnail: {error}"))?;
                 image::load_from_memory(&bytes)
                     .map(|image| image.thumbnail(116, 76))
-                    .map_err(|error| format!("Could not decode page: {error}"))
+                    .map_err(|error| format!("Could not decode page thumbnail: {error}"))
             })
             .await
             .map_err(|error| format!("Preview task failed: {error}"))

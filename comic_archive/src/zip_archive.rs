@@ -6,7 +6,7 @@ use crate::prelude::*;
 
 use std::fs::File;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use zip::read::ZipArchive;
 
@@ -23,7 +23,7 @@ impl ZipImageArchive {
         })
     }
 
-    /// Create an empty web-comic CBZ containing a default manifest.
+    /// Create an empty CBZ containing a default manifest.
     pub fn create_from_path(path: &Path) -> Result<(), ArchiveError> {
         use std::io::Write;
         use zip::{ZipWriter, write::FileOptions};
@@ -35,9 +35,7 @@ impl ZipImageArchive {
             .compression_method(zip::CompressionMethod::Stored)
             .unix_permissions(0o644);
 
-        let mut manifest = Manifest::default();
-        manifest.meta.web_archive = true;
-
+        let manifest = Manifest::default();
         let manifest_str = toml::to_string_pretty(&manifest)
             .map_err(|e| ArchiveError::ManifestError(format!("Couldn't serialize: {}", e)))?;
 
@@ -58,6 +56,61 @@ impl ZipImageArchive {
         file.read_to_end(&mut buf)?;
         Ok(buf)
     }
+
+    fn rewrite_asset(&self, filename: &str, bytes: Option<&[u8]>) -> Result<(), ArchiveError> {
+        validate_asset_name(filename)?;
+        use std::fs::{File, remove_file, rename};
+        use std::io::Write;
+        use zip::{ZipWriter, write::FileOptions};
+
+        let file = File::open(&self.path)?;
+        let mut zip = ZipArchive::new(file)?;
+        let temp_path = self.path.with_extension("asset-rebuild.tmp.zip");
+        let mut temp_file = File::create(&temp_path)?;
+        {
+            let mut writer = ZipWriter::new(&mut temp_file);
+            let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
+            for index in 0..zip.len() {
+                let mut file = zip.by_index(index)?;
+                let name = file.name().to_owned();
+                if name == filename {
+                    continue;
+                }
+                writer.start_file(name, options)?;
+                std::io::copy(&mut file, &mut writer)?;
+            }
+            if let Some(bytes) = bytes {
+                writer.start_file(filename, options)?;
+                writer.write_all(bytes)?;
+            }
+            writer.finish()?;
+        }
+        drop(zip);
+        drop(temp_file);
+        remove_file(&self.path)?;
+        rename(&temp_path, &self.path)?;
+        Ok(())
+    }
+}
+
+fn validate_asset_name(filename: &str) -> Result<(), ArchiveError> {
+    if filename.is_empty()
+        || Path::new(filename)
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(ArchiveError::Other(
+            "Archive asset path must be a non-empty relative path".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn is_page_image(name: &str) -> bool {
+    !name
+        .split(['/', '\\'])
+        .any(|component| component.starts_with("._"))
+        && is_supported_format!(name)
 }
 
 #[cfg(feature = "async")]
@@ -77,7 +130,7 @@ impl ImageArchiveTrait for ZipImageArchive {
         for i in 0..zip.len() {
             if let Ok(file) = zip.by_index(i) {
                 let name = file.name().to_string();
-                if is_supported_format!(&name) {
+                if is_page_image(&name) {
                     images.push(name);
                 }
             }
@@ -93,6 +146,58 @@ impl ImageArchiveTrait for ZipImageArchive {
         let mut buf = Vec::new();
         file.read_to_end(&mut buf)?;
         Ok(buf)
+    }
+
+    fn read_archive_asset_sync(&self, filename: &str) -> Result<Option<Vec<u8>>, ArchiveError> {
+        match self.read_file_by_name_sync(filename) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(ArchiveError::Zip(zip::result::ZipError::FileNotFound)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn write_archive_asset_sync(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        self.rewrite_asset(filename, Some(bytes))
+    }
+
+    fn remove_archive_asset_sync(&mut self, filename: &str) -> Result<(), ArchiveError> {
+        if self.read_archive_asset_sync(filename)?.is_some() {
+            self.rewrite_asset(filename, None)?;
+        }
+        Ok(())
+    }
+
+    async fn write_archive_asset(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        let path = self.path.clone();
+        let filename = filename.to_owned();
+        let bytes = bytes.to_vec();
+        tokio::task::spawn_blocking(move || {
+            ZipImageArchive { path }.rewrite_asset(&filename, Some(&bytes))
+        })
+        .await
+        .map_err(|error| ArchiveError::Other(format!("Asset write task failed: {error}")))?
+    }
+
+    async fn remove_archive_asset(&mut self, filename: &str) -> Result<(), ArchiveError> {
+        let path = self.path.clone();
+        let filename = filename.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let archive = ZipImageArchive { path };
+            if archive.read_archive_asset_sync(&filename)?.is_some() {
+                archive.rewrite_asset(&filename, None)?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|error| ArchiveError::Other(format!("Asset removal task failed: {error}")))?
     }
 
     async fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
@@ -163,6 +268,7 @@ impl ImageArchiveTrait for ZipImageArchive {
                 writer.finish()?;
             }
 
+            drop(zip);
             drop(temp_file);
 
             remove_file(&path).map_err(|e| {
@@ -197,7 +303,7 @@ impl ImageArchiveTrait for ZipImageArchive {
         for i in 0..zip.len() {
             if let Ok(file) = zip.by_index(i) {
                 let name = file.name().to_string();
-                if is_supported_format!(&name) {
+                if is_page_image(&name) {
                     images.push(name);
                 }
             }
@@ -222,6 +328,29 @@ impl ImageArchiveTrait for ZipImageArchive {
         let mut buf = Vec::new();
         file.read_to_end(&mut buf)?;
         Ok(buf)
+    }
+
+    fn read_archive_asset_sync(&self, filename: &str) -> Result<Option<Vec<u8>>, ArchiveError> {
+        match self.read_file_by_name_sync(filename) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(ArchiveError::Zip(zip::result::ZipError::FileNotFound)) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn write_archive_asset_sync(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        self.rewrite_asset(filename, Some(bytes))
+    }
+
+    fn remove_archive_asset_sync(&mut self, filename: &str) -> Result<(), ArchiveError> {
+        if self.read_archive_asset_sync(filename)?.is_some() {
+            self.rewrite_asset(filename, None)?;
+        }
+        Ok(())
     }
 
     /// Read the manifest.toml file as a raw string from the ZIP archive.
@@ -305,6 +434,7 @@ impl ImageArchiveTrait for ZipImageArchive {
             log::info!("Finished writing new manifest.toml");
         }
 
+        drop(zip);
         // Close temp_file before renaming
         drop(temp_file);
 
@@ -324,5 +454,96 @@ impl ImageArchiveTrait for ZipImageArchive {
 
         log::info!("Manifest successfully written to {:?}", &self.path);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::{ZipWriter, write::FileOptions};
+
+    fn create_test_archive(path: &Path) {
+        let file = File::create(path).unwrap();
+        let mut writer = ZipWriter::new(file);
+        let options = FileOptions::default();
+        let manifest = toml::to_string(&Manifest::default()).unwrap();
+
+        writer.start_file("manifest.toml", options).unwrap();
+        writer.write_all(manifest.as_bytes()).unwrap();
+        writer.start_file("001.png", options).unwrap();
+        writer.write_all(b"page").unwrap();
+        writer.finish().unwrap();
+    }
+
+    #[cfg(feature = "async")]
+    #[tokio::test]
+    async fn archive_assets_are_persisted_without_becoming_pages() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("test.cbz");
+        create_test_archive(&path);
+        let mut archive = ZipImageArchive::new(&path).unwrap();
+
+        archive
+            .write_archive_asset_sync("._thumbs/page.jpg", b"thumbnail")
+            .unwrap();
+        assert_eq!(archive.list_images(), vec!["001.png"]);
+        assert_eq!(
+            archive
+                .read_archive_asset_sync("._thumbs/page.jpg")
+                .unwrap(),
+            Some(b"thumbnail".to_vec())
+        );
+        archive
+            .remove_archive_asset_sync("._thumbs/page.jpg")
+            .unwrap();
+        assert!(
+            archive
+                .read_archive_asset_sync("._thumbs/page.jpg")
+                .unwrap()
+                .is_none()
+        );
+
+        let mut manifest = Manifest::default();
+        manifest.meta.title = "Updated title".to_string();
+        archive.write_manifest(&manifest).await.unwrap();
+        assert_eq!(
+            archive.read_manifest().await.unwrap().meta.title,
+            "Updated title"
+        );
+    }
+
+    #[cfg(not(feature = "async"))]
+    #[test]
+    fn archive_assets_are_persisted_without_becoming_pages() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("test.cbz");
+        create_test_archive(&path);
+        let mut archive = ZipImageArchive::new(&path).unwrap();
+
+        archive
+            .write_archive_asset_sync("._thumbs/page.jpg", b"thumbnail")
+            .unwrap();
+        assert_eq!(archive.list_images(), vec!["001.png"]);
+        assert_eq!(
+            archive
+                .read_archive_asset_sync("._thumbs/page.jpg")
+                .unwrap(),
+            Some(b"thumbnail".to_vec())
+        );
+        archive
+            .remove_archive_asset_sync("._thumbs/page.jpg")
+            .unwrap();
+        assert!(
+            archive
+                .read_archive_asset_sync("._thumbs/page.jpg")
+                .unwrap()
+                .is_none()
+        );
+
+        let mut manifest = Manifest::default();
+        manifest.meta.title = "Updated title".to_string();
+        archive.write_manifest(&manifest).unwrap();
+        assert_eq!(archive.read_manifest().unwrap().meta.title, "Updated title");
     }
 }

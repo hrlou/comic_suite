@@ -118,16 +118,14 @@ impl CBZViewerApp {
         new_self.image_view_mode.double_page_mode = false;
         new_self.slideshow_interval_secs = self.config.slideshow_interval_secs;
 
-        let archive =
-            ImageArchive::process_with_web_cache(&path, self.config.web_cache_to_temp_files)
-                .await?;
+        let archive = ImageArchive::process_with_web_cache(&path, false).await?;
 
         let archive = Arc::new(Mutex::new(archive));
         if let Ok(guard) = archive.lock() {
             let filenames = guard.list_images();
             new_self.image_view_mode.custom_spreads =
                 CustomSpreadLayout::from_manifest(&filenames, &guard.manifest.pages);
-            new_self.is_web_archive = guard.manifest.meta.web_archive;
+            new_self.has_remote_pages = guard.manifest.has_remote_pages();
             new_self.web_cache_monitor = guard.backend.web_cache_monitor();
             apply_reading_settings(
                 &mut new_self.image_view_mode,
@@ -144,7 +142,7 @@ impl CBZViewerApp {
         new_self.total_pages = new_self.filenames.as_ref().map_or(0, |f| f.len());
         new_self.archive = Some(Arc::clone(&archive));
         new_self.thumbnail_mode.thumb_semaphore =
-            Arc::new(tokio::sync::Semaphore::new(if new_self.is_web_archive {
+            Arc::new(tokio::sync::Semaphore::new(if new_self.has_remote_pages {
                 2
             } else {
                 8
@@ -227,7 +225,12 @@ impl CBZViewerApp {
 
         // Preload images for current view and next pages
         let mut pages_to_preload = vec![self.current_page];
-        let read_ahead = if self.is_web_archive {
+        let current_page_is_remote = self
+            .filenames
+            .as_ref()
+            .and_then(|filenames| filenames.get(self.current_page))
+            .is_some_and(|source| crate::prelude::is_remote_source(source));
+        let read_ahead = if current_page_is_remote {
             READ_AHEAD_WEB
         } else {
             READ_AHEAD

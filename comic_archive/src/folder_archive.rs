@@ -3,7 +3,7 @@
 #[cfg(not(feature = "async"))]
 use std::fs;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::error::ArchiveError;
 use crate::model::Manifest;
@@ -27,6 +27,20 @@ impl FolderImageArchive {
 
     fn manifest_path(&self) -> PathBuf {
         self.path.join("manifest.toml")
+    }
+
+    fn asset_path(&self, filename: &str) -> Result<PathBuf, ArchiveError> {
+        let relative = Path::new(filename);
+        if filename.is_empty()
+            || relative
+                .components()
+                .any(|component| !matches!(component, Component::Normal(_)))
+        {
+            return Err(ArchiveError::Other(
+                "Archive asset path must be a non-empty relative path".to_string(),
+            ));
+        }
+        Ok(self.path.join(relative))
     }
 }
 
@@ -58,6 +72,60 @@ impl ImageArchiveTrait for FolderImageArchive {
         file.read_to_end(&mut buf)
             .map_err(|e| ArchiveError::IoError(format!("Failed to read image: {}", e)))?;
         Ok(buf)
+    }
+
+    fn read_archive_asset_sync(&self, filename: &str) -> Result<Option<Vec<u8>>, ArchiveError> {
+        let path = self.asset_path(filename)?;
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn write_archive_asset_sync(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        let path = self.asset_path(filename)?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, bytes)?;
+        Ok(())
+    }
+
+    fn remove_archive_asset_sync(&mut self, filename: &str) -> Result<(), ArchiveError> {
+        let path = self.asset_path(filename)?;
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    async fn write_archive_asset(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        use tokio::fs;
+
+        let path = self.asset_path(filename)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).await?;
+        }
+        fs::write(path, bytes).await?;
+        Ok(())
+    }
+
+    async fn remove_archive_asset(&mut self, filename: &str) -> Result<(), ArchiveError> {
+        match tokio::fs::remove_file(self.asset_path(filename)?).await {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
     }
 
     async fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
@@ -133,6 +201,37 @@ impl ImageArchiveTrait for FolderImageArchive {
         file.read_to_end(&mut buf)
             .map_err(|e| ArchiveError::IoError(format!("Failed to read image: {}", e)))?;
         Ok(buf)
+    }
+
+    fn read_archive_asset_sync(&self, filename: &str) -> Result<Option<Vec<u8>>, ArchiveError> {
+        let path = self.asset_path(filename)?;
+        match fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn write_archive_asset_sync(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        let path = self.asset_path(filename)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, bytes)?;
+        Ok(())
+    }
+
+    fn remove_archive_asset_sync(&mut self, filename: &str) -> Result<(), ArchiveError> {
+        let path = self.asset_path(filename)?;
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
     }
 
     fn read_manifest_string(&self) -> Result<String, ArchiveError> {

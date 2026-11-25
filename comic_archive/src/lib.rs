@@ -50,7 +50,7 @@ macro_rules! is_supported_format {
     };
 }
 
-/// Construct a backend, parse its manifest, and wrap web archives when needed.
+/// Construct a backend, migrate legacy URL manifests, and wrap URL-backed pages.
 ///
 /// The macro expects an archive type implementing [`ImageArchiveTrait`], a
 /// filesystem path expression, and optionally whether remote pages are cached
@@ -65,7 +65,7 @@ macro_rules! archive_case {
     ) => {{
         async {
             let archive = <$archive_ty>::new($path)?;
-            let manifest = match archive.read_manifest_string().await {
+            let mut manifest = match archive.read_manifest_string().await {
                 Ok(manifest_str) => {
                     match $crate::model::Manifest::upgrade_from_v0_to_v1(&manifest_str) {
                         Ok(upgraded) => upgraded,
@@ -76,17 +76,12 @@ macro_rules! archive_case {
                 }
                 Err(_) => Manifest::default(),
             };
-            let is_web = manifest.meta.web_archive;
+            manifest.migrate_legacy_external_pages();
 
-            let backend: Box<dyn ImageArchiveTrait> = if is_web {
-                Box::new(WebImageArchive::new_with_temp_files(
-                    archive,
-                    manifest.clone(),
-                    $use_temp_files,
-                )?)
-            } else {
-                Box::new(archive)
-            };
+            let use_temp_files = $use_temp_files && manifest.has_remote_pages();
+            let backend: Box<dyn ImageArchiveTrait> = Box::new(
+                WebImageArchive::new_with_temp_files(archive, manifest.clone(), use_temp_files)?,
+            );
 
             Ok(ImageArchive {
                 path: $path.to_path_buf(),
@@ -121,6 +116,42 @@ pub trait ImageArchiveTrait: Send + Sync {
     fn web_cache_monitor(&self) -> Option<WebCacheMonitor> {
         None
     }
+    /// Read a non-page asset stored inside the comic, if it exists.
+    fn read_archive_asset_sync(&self, _filename: &str) -> Result<Option<Vec<u8>>, ArchiveError> {
+        Ok(None)
+    }
+    /// Add or replace a non-page asset synchronously.
+    fn write_archive_asset_sync(
+        &mut self,
+        _filename: &str,
+        _bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        Err(ArchiveError::Other(
+            "This archive backend does not support storing assets".to_string(),
+        ))
+    }
+    /// Remove a non-page asset synchronously.
+    fn remove_archive_asset_sync(&mut self, _filename: &str) -> Result<(), ArchiveError> {
+        Err(ArchiveError::Other(
+            "This archive backend does not support removing assets".to_string(),
+        ))
+    }
+    /// Add or replace a non-page asset.
+    async fn write_archive_asset(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        self.write_archive_asset_sync(filename, bytes)
+    }
+    /// Remove a non-page asset.
+    async fn remove_archive_asset(&mut self, filename: &str) -> Result<(), ArchiveError> {
+        self.remove_archive_asset_sync(filename)
+    }
+    /// Invalidate a backend's in-memory copy of a remote source.
+    fn clear_cached_image(&mut self, _source: &str) -> Result<(), ArchiveError> {
+        Ok(())
+    }
     /// Read one image using a blocking backend operation.
     fn read_image_by_name_sync(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError>;
     /// Read an image by its path as returned by [`Self::list_images`].
@@ -152,6 +183,30 @@ pub trait ImageArchiveTrait: Send + Sync {
     /// A live monitor for cache counters, when available.
     fn web_cache_monitor(&self) -> Option<WebCacheMonitor> {
         None
+    }
+    /// Read a non-page asset stored inside the comic, if it exists.
+    fn read_archive_asset_sync(&self, _filename: &str) -> Result<Option<Vec<u8>>, ArchiveError> {
+        Ok(None)
+    }
+    /// Add or replace a non-page asset synchronously.
+    fn write_archive_asset_sync(
+        &mut self,
+        _filename: &str,
+        _bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        Err(ArchiveError::Other(
+            "This archive backend does not support storing assets".to_string(),
+        ))
+    }
+    /// Remove a non-page asset synchronously.
+    fn remove_archive_asset_sync(&mut self, _filename: &str) -> Result<(), ArchiveError> {
+        Err(ArchiveError::Other(
+            "This archive backend does not support removing assets".to_string(),
+        ))
+    }
+    /// Invalidate a backend's in-memory copy of a remote source.
+    fn clear_cached_image(&mut self, _source: &str) -> Result<(), ArchiveError> {
+        Ok(())
     }
     /// Read an image by its path as returned by [`Self::list_images`].
     fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError>;
@@ -257,7 +312,7 @@ impl ImageArchive {
 
         if path.is_dir() {
             FolderImageArchive::new(path).and_then(|archive| {
-                let manifest = match archive.read_manifest_string() {
+                let mut manifest = match archive.read_manifest_string() {
                     Ok(manifest_str) => {
                         match crate::model::Manifest::upgrade_from_v0_to_v1(&manifest_str) {
                             Ok(upgraded) => upgraded,
@@ -267,7 +322,10 @@ impl ImageArchive {
                     }
                     Err(_) => Manifest::default(),
                 };
-                let backend: Box<dyn ImageArchiveTrait> = Box::new(archive);
+                manifest.migrate_legacy_external_pages();
+                let backend: Box<dyn ImageArchiveTrait> = Box::new(
+                    WebImageArchive::new_with_temp_files(archive, manifest.clone(), false)?,
+                );
                 Ok(ImageArchive {
                     path: path.to_path_buf(),
                     manifest,
@@ -277,7 +335,7 @@ impl ImageArchive {
         } else {
             match ext.as_str() {
                 "cbz" | "zip" => ZipImageArchive::new(path).and_then(|archive| {
-                    let manifest = match archive.read_manifest_string() {
+                    let mut manifest = match archive.read_manifest_string() {
                         Ok(manifest_str) => {
                             match crate::model::Manifest::upgrade_from_v0_to_v1(&manifest_str) {
                                 Ok(upgraded) => upgraded,
@@ -287,7 +345,10 @@ impl ImageArchive {
                         }
                         Err(_) => Manifest::default(),
                     };
-                    let backend: Box<dyn ImageArchiveTrait> = Box::new(archive);
+                    manifest.migrate_legacy_external_pages();
+                    let backend: Box<dyn ImageArchiveTrait> = Box::new(
+                        WebImageArchive::new_with_temp_files(archive, manifest.clone(), false)?,
+                    );
                     Ok(ImageArchive {
                         path: path.to_path_buf(),
                         manifest,
@@ -296,7 +357,7 @@ impl ImageArchive {
                 }),
                 #[cfg(feature = "rar")]
                 "cbr" | "rar" => RarImageArchive::new(path).and_then(|archive| {
-                    let manifest = match archive.read_manifest_string() {
+                    let mut manifest = match archive.read_manifest_string() {
                         Ok(manifest_str) => {
                             match crate::model::Manifest::upgrade_from_v0_to_v1(&manifest_str) {
                                 Ok(upgraded) => upgraded,
@@ -306,7 +367,10 @@ impl ImageArchive {
                         }
                         Err(_) => Manifest::default(),
                     };
-                    let backend: Box<dyn ImageArchiveTrait> = Box::new(archive);
+                    manifest.migrate_legacy_external_pages();
+                    let backend: Box<dyn ImageArchiveTrait> = Box::new(
+                        WebImageArchive::new_with_temp_files(archive, manifest.clone(), false)?,
+                    );
                     Ok(ImageArchive {
                         path: path.to_path_buf(),
                         manifest,
@@ -315,7 +379,7 @@ impl ImageArchive {
                 }),
                 #[cfg(feature = "7z")]
                 "cb7" | "7z" => SevenZipImageArchive::new(path).and_then(|archive| {
-                    let manifest = match archive.read_manifest_string() {
+                    let mut manifest = match archive.read_manifest_string() {
                         Ok(manifest_str) => {
                             match crate::model::Manifest::upgrade_from_v0_to_v1(&manifest_str) {
                                 Ok(upgraded) => upgraded,
@@ -325,7 +389,10 @@ impl ImageArchive {
                         }
                         Err(_) => Manifest::default(),
                     };
-                    let backend: Box<dyn ImageArchiveTrait> = Box::new(archive);
+                    manifest.migrate_legacy_external_pages();
+                    let backend: Box<dyn ImageArchiveTrait> = Box::new(
+                        WebImageArchive::new_with_temp_files(archive, manifest.clone(), false)?,
+                    );
                     Ok(ImageArchive {
                         path: path.to_path_buf(),
                         manifest,
@@ -341,41 +408,59 @@ impl ImageArchive {
     #[cfg(feature = "async")]
     /// Generate a 200-by-200-bounded JPEG preview at quality 80.
     pub async fn generate_thumbnail(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
-        let image_data = self.read_image_by_name(filename).await?;
-        let img = image::load_from_memory(&image_data).map_err(|e| {
-            ArchiveError::ImageProcessingError(format!("Failed to load image: {}", e))
-        })?;
-
-        let thumbnail = img.resize(200, 200, image::imageops::FilterType::Lanczos3);
-        let mut buffer = Vec::new();
-        {
-            let mut encoder = JpegEncoder::new_with_quality(&mut buffer, 80);
-            encoder.encode_image(&thumbnail).map_err(|e| {
-                ArchiveError::ImageProcessingError(format!("Failed to write thumbnail: {}", e))
-            })?;
+        if crate::model::is_remote_source(filename) {
+            let cache_path = crate::model::remote_page_thumbnail_path(filename);
+            if let Some(bytes) = self.backend.read_archive_asset_sync(&cache_path)?
+                && image::load_from_memory(&bytes).is_ok()
+            {
+                return Ok(bytes);
+            }
         }
 
-        Ok(buffer)
+        let image_data = self.read_image_by_name(filename).await?;
+        let thumbnail = Self::encode_thumbnail(&image_data)?;
+        if crate::model::is_remote_source(filename) {
+            self.backend
+                .write_archive_asset(
+                    &crate::model::remote_page_thumbnail_path(filename),
+                    &thumbnail,
+                )
+                .await?;
+        }
+
+        Ok(thumbnail)
+    }
+
+    /// Generate a 200-by-200-bounded JPEG preview at quality 80.
+    pub fn generate_thumbnail_sync(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
+        if crate::model::is_remote_source(filename) {
+            let cache_path = crate::model::remote_page_thumbnail_path(filename);
+            if let Some(bytes) = self.backend.read_archive_asset_sync(&cache_path)?
+                && image::load_from_memory(&bytes).is_ok()
+            {
+                return Ok(bytes);
+            }
+        }
+
+        #[cfg(feature = "async")]
+        let image_data = self.backend.read_image_by_name_sync(filename)?;
+        #[cfg(not(feature = "async"))]
+        let image_data = self.backend.read_image_by_name(filename)?;
+        let thumbnail = Self::encode_thumbnail(&image_data)?;
+        if crate::model::is_remote_source(filename) {
+            self.backend.write_archive_asset_sync(
+                &crate::model::remote_page_thumbnail_path(filename),
+                &thumbnail,
+            )?;
+        }
+
+        Ok(thumbnail)
     }
 
     #[cfg(not(feature = "async"))]
     /// Generate a 200-by-200-bounded JPEG preview at quality 80.
     pub fn generate_thumbnail(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
-        let image_data = self.read_image_by_name(filename)?;
-        let img = image::load_from_memory(&image_data).map_err(|e| {
-            ArchiveError::ImageProcessingError(format!("Failed to load image: {}", e))
-        })?;
-
-        let thumbnail = img.resize(200, 200, image::imageops::FilterType::Lanczos3);
-        let mut buffer = Vec::new();
-        {
-            let mut encoder = JpegEncoder::new_with_quality(&mut buffer, 80);
-            encoder.encode_image(&thumbnail).map_err(|e| {
-                ArchiveError::ImageProcessingError(format!("Failed to write thumbnail: {}", e))
-            })?;
-        }
-
-        Ok(buffer)
+        self.generate_thumbnail_sync(filename)
     }
 
     /// List image paths in archive reading order.
@@ -383,10 +468,65 @@ impl ImageArchive {
         self.manifest.order_filenames(self.backend.list_images())
     }
 
+    /// Read a non-page asset stored inside the comic, if it exists.
+    pub fn read_archive_asset_sync(&self, filename: &str) -> Result<Option<Vec<u8>>, ArchiveError> {
+        self.backend.read_archive_asset_sync(filename)
+    }
+
+    /// Add or replace an archive asset.
+    #[cfg(feature = "async")]
+    pub async fn write_archive_asset(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        self.backend.write_archive_asset(filename, bytes).await
+    }
+
+    /// Add or replace an archive asset.
+    #[cfg(not(feature = "async"))]
+    pub fn write_archive_asset(
+        &mut self,
+        filename: &str,
+        bytes: &[u8],
+    ) -> Result<(), ArchiveError> {
+        self.backend.write_archive_asset_sync(filename, bytes)
+    }
+
+    /// Remove an archive asset.
+    #[cfg(feature = "async")]
+    pub async fn remove_archive_asset(&mut self, filename: &str) -> Result<(), ArchiveError> {
+        self.backend.remove_archive_asset(filename).await
+    }
+
+    /// Remove an archive asset.
+    #[cfg(not(feature = "async"))]
+    pub fn remove_archive_asset(&mut self, filename: &str) -> Result<(), ArchiveError> {
+        self.backend.remove_archive_asset_sync(filename)
+    }
+
+    /// Clear a remote source's response cache, if the backend has one.
+    pub fn clear_cached_image(&mut self, source: &str) -> Result<(), ArchiveError> {
+        self.backend.clear_cached_image(source)
+    }
+
     #[cfg(feature = "async")]
     /// Read an image by its archive-relative path.
     pub async fn read_image_by_name(&mut self, filename: &str) -> Result<Vec<u8>, ArchiveError> {
         self.backend.read_image_by_name(filename).await
+    }
+
+    fn encode_thumbnail(image_data: &[u8]) -> Result<Vec<u8>, ArchiveError> {
+        let img = image::load_from_memory(image_data).map_err(|e| {
+            ArchiveError::ImageProcessingError(format!("Failed to load image: {}", e))
+        })?;
+        let thumbnail = img.resize(200, 200, image::imageops::FilterType::Lanczos3);
+        let mut buffer = Vec::new();
+        let mut encoder = JpegEncoder::new_with_quality(&mut buffer, 80);
+        encoder.encode_image(&thumbnail).map_err(|e| {
+            ArchiveError::ImageProcessingError(format!("Failed to write thumbnail: {}", e))
+        })?;
+        Ok(buffer)
     }
 
     #[cfg(not(feature = "async"))]

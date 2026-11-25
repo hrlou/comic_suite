@@ -84,7 +84,7 @@ pub(super) fn export_comic_as_cbz(
     spread_settings: &SpreadExportSettings,
     output_path: &std::path::Path,
     progress: &Mutex<ComicExportProgress>,
-    is_web_archive: bool,
+    has_remote_pages: bool,
     ctx: &Context,
 ) -> Result<(), String> {
     use std::{io::Write, path::Path};
@@ -196,7 +196,7 @@ pub(super) fn export_comic_as_cbz(
                 .map_err(|_| "Comic export progress state was poisoned".to_string())?;
             progress.completed_pages = source_index;
             progress.current_page = None;
-            if is_web_archive {
+            if has_remote_pages {
                 progress.network_bytes = network_bytes.saturating_sub(initial_network_bytes);
             }
             ctx.request_repaint();

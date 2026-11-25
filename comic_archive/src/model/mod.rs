@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
-/// Metadata about a comic archive, such as title, author, web archive flag, and optional page comments.
+/// Metadata about a comic archive, such as title, author, and optional comments.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Metadata {
     /// The title of the comic.
@@ -34,11 +35,16 @@ pub struct Metadata {
     /// Optional user-defined tags.
     #[serde(default)]
     pub tags: Vec<String>,
-    /// Whether this archive is a web archive (uses external URLs).
+    /// Legacy flag retained while reading older manifests.
+    #[serde(default, skip_serializing_if = "is_false")]
     pub web_archive: bool,
     /// Optional comments for each page.
     #[serde(default)]
     pub comments: Option<Vec<String>>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl Default for Metadata {
@@ -61,7 +67,7 @@ impl Default for Metadata {
     }
 }
 
-/// A list of external page URLs for web archives.
+/// A legacy list of external page URLs.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ExternalPages {
     /// URLs of external pages (images).
@@ -158,11 +164,12 @@ pub struct ReadingSettings {
     pub right_to_left: Option<bool>,
 }
 
-/// Notes and descriptive metadata for an individual comic page.
+/// Source and descriptive metadata for an individual comic page.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct PageMetadata {
-    /// Archive-relative image filename.
+    /// Local archive-relative path or an HTTP(S) image URL.
+    #[serde(rename = "source", alias = "filename")]
     pub filename: String,
     /// Optional page title.
     pub title: String,
@@ -172,6 +179,9 @@ pub struct PageMetadata {
     pub tags: Vec<String>,
     /// Whether this page should be stitched together with the following page.
     pub stitch_with_next: bool,
+    /// Keep a remote page's downloaded image bytes inside this comic.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub store_locally: bool,
 }
 
 /// The manifest for a comic archive, containing metadata, page order, and reading preferences.
@@ -188,7 +198,8 @@ pub struct Manifest {
     /// Pages in reading order, with optional per-image metadata.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<PageMetadata>,
-    /// Optional list of external pages (for web archives).
+    /// Legacy list of external pages, migrated into `pages` when loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_pages: Option<ExternalPages>,
 }
 
@@ -196,6 +207,28 @@ impl Manifest {
     /// The default manifest version.
     pub fn default_version() -> u32 {
         1
+    }
+
+    /// Move URLs from the legacy archive-wide list into per-page metadata.
+    pub fn migrate_legacy_external_pages(&mut self) {
+        if let Some(external_pages) = self.external_pages.take() {
+            for url in external_pages.urls {
+                if !self.pages.iter().any(|page| page.filename == url) {
+                    self.pages.push(PageMetadata {
+                        filename: url,
+                        ..PageMetadata::default()
+                    });
+                }
+            }
+        }
+        self.meta.web_archive = false;
+    }
+
+    /// Whether at least one page is backed by an HTTP(S) URL.
+    pub fn has_remote_pages(&self) -> bool {
+        self.pages
+            .iter()
+            .any(|page| is_remote_source(&page.filename))
     }
 
     /// Order available filenames using the manifest page order, then append new files.
@@ -240,8 +273,30 @@ impl Manifest {
         if manifest.meta.comments.is_none() {
             manifest.meta.comments = None;
         }
+        manifest.migrate_legacy_external_pages();
         Ok(manifest)
     }
+}
+
+/// Whether a page source is an HTTP or HTTPS URL.
+pub fn is_remote_source(source: &str) -> bool {
+    reqwest::Url::parse(source).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
+}
+
+/// Archive entry used for a page's optional local image snapshot.
+pub fn remote_page_snapshot_path(source: &str) -> String {
+    hidden_asset_path("._pages", source, "bin")
+}
+
+/// Archive entry used for a page's persistent thumbnail.
+pub fn remote_page_thumbnail_path(source: &str) -> String {
+    hidden_asset_path("._thumbs", source, "jpg")
+}
+
+fn hidden_asset_path(directory: &str, source: &str, extension: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    source.hash(&mut hasher);
+    format!("{directory}/{:016x}.{extension}", hasher.finish())
 }
 
 impl Default for Manifest {
@@ -382,5 +437,56 @@ mod tests {
 
         let old_reading: ReadingSettings = toml::from_str("dual_page_mode = true").unwrap();
         assert_eq!(old_reading.spread_mode, SpreadMode::Aligned);
+    }
+
+    #[test]
+    fn legacy_page_filenames_and_external_urls_migrate_to_sources() {
+        let manifest = Manifest::upgrade_from_v0_to_v1(
+            r#"
+                [meta]
+                title = "Mixed comic"
+                author = "Author"
+                web_archive = true
+
+                [[pages]]
+                filename = "local.jpg"
+
+                [external_pages]
+                urls = ["https://example.com/remote.jpg"]
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            manifest
+                .pages
+                .iter()
+                .map(|page| page.filename.as_str())
+                .collect::<Vec<_>>(),
+            ["local.jpg", "https://example.com/remote.jpg"]
+        );
+        assert!(manifest.external_pages.is_none());
+        assert!(!manifest.meta.web_archive);
+        assert!(manifest.has_remote_pages());
+
+        let serialized = toml::to_string(&manifest).unwrap();
+        assert!(serialized.contains("source = \"local.jpg\""));
+        assert!(!serialized.contains("filename = "));
+        assert!(!serialized.contains("web_archive"));
+        assert!(!serialized.contains("external_pages"));
+    }
+
+    #[test]
+    fn remote_local_copy_setting_round_trips_and_defaults_off() {
+        let defaults: PageMetadata = toml::from_str("source = \"page.jpg\"").unwrap();
+        assert!(!defaults.store_locally);
+
+        let page: PageMetadata =
+            toml::from_str("source = \"https://example.com/page.jpg\"\nstore_locally = true")
+                .unwrap();
+        assert!(page.store_locally);
+        let serialized = toml::to_string(&page).unwrap();
+        assert!(serialized.contains("source = \"https://example.com/page.jpg\""));
+        assert!(serialized.contains("store_locally = true"));
     }
 }

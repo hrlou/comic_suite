@@ -207,7 +207,11 @@ impl CBZViewerApp {
                 .file_stem()
                 .and_then(|name| name.to_str())
                 .unwrap_or("Comic");
-            let suffix = if self.is_web_archive { "local" } else { "copy" };
+            let suffix = if self.has_remote_pages {
+                "local"
+            } else {
+                "copy"
+            };
             let output_name = format!("{stem} {suffix}.cbz");
             if let Some(output_path) = rfd::FileDialog::new()
                 .set_title("Save Comic as CBZ")
@@ -222,11 +226,11 @@ impl CBZViewerApp {
                     total_pages: filenames.len(),
                     current_page: None,
                     network_bytes: 0,
-                    is_web_archive: self.is_web_archive,
+                    has_remote_pages: self.has_remote_pages,
                     result: None,
                 }));
                 self.comic_export_progress = Some(Arc::clone(&progress));
-                let is_web_archive = self.is_web_archive;
+                let has_remote_pages = self.has_remote_pages;
                 let spread_settings = SpreadExportSettings {
                     dual_page_mode: self.image_view_mode.double_page_mode,
                     spread_mode: self.image_view_mode.spread_mode,
@@ -241,7 +245,7 @@ impl CBZViewerApp {
                         &spread_settings,
                         &output_path,
                         &progress,
-                        is_web_archive,
+                        has_remote_pages,
                         &ctx,
                     );
 

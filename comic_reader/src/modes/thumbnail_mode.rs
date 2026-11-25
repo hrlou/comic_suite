@@ -25,7 +25,6 @@ pub(crate) struct ThumbnailSource {
     pub(crate) filenames: Option<Arc<Vec<String>>>,
     pub(crate) image_lru: SharedImageCache,
     pub(crate) loading_pages: Arc<Mutex<HashSet<usize>>>,
-    pub(crate) is_web_archive: bool,
     pub(crate) right_to_left: bool,
     pub(crate) dual_page_mode: bool,
     pub(crate) spread_mode: SpreadMode,
