@@ -127,13 +127,12 @@ impl ThumbnailMode {
                 source.right_to_left,
                 scroll_offset,
                 |ui, page_idx, rect| {
-                    let first_page = if source.dual_page_mode {
-                        source.spread_alignment.page_at_spread(page_idx)
-                    } else {
-                        page_idx
-                    };
-                    let second_page = (source.dual_page_mode && first_page + 1 < total_pages)
-                        .then_some(first_page + 1);
+                    let (first_page, second_page) = thumbnail_pages_for_item(
+                        page_idx,
+                        total_pages,
+                        source.dual_page_mode,
+                        source.spread_alignment,
+                    );
                     if self.draw_thumbnail(
                         ui,
                         first_page,
@@ -201,6 +200,26 @@ impl ThumbnailMode {
     }
 }
 
+fn thumbnail_pages_for_item(
+    item_idx: usize,
+    total_pages: usize,
+    dual_page_mode: bool,
+    spread_alignment: SpreadAlignment,
+) -> (usize, Option<usize>) {
+    let first_page = if dual_page_mode {
+        spread_alignment.page_at_spread(item_idx)
+    } else {
+        item_idx
+    };
+    let second_page = if dual_page_mode && spread_alignment.is_spread_start(first_page) {
+        first_page.checked_add(1).filter(|page| *page < total_pages)
+    } else {
+        None
+    };
+
+    (first_page, second_page)
+}
+
 fn handle_thumbnail_grid_input(
     ctx: &egui::Context,
     current_page: &mut usize,
@@ -247,8 +266,29 @@ fn handle_thumbnail_grid_input(
 
 #[cfg(test)]
 mod tests {
-    use super::handle_thumbnail_grid_input;
+    use super::{handle_thumbnail_grid_input, thumbnail_pages_for_item};
     use crate::modes::{ModeAction, grid::grid_item_order};
+    use crate::prelude::SpreadAlignment;
+
+    #[test]
+    fn thumbnail_spreads_follow_selected_spread_alignment() {
+        assert_eq!(
+            thumbnail_pages_for_item(0, 5, true, SpreadAlignment::Pages2And3),
+            (0, None)
+        );
+        assert_eq!(
+            thumbnail_pages_for_item(1, 5, true, SpreadAlignment::Pages2And3),
+            (1, Some(2))
+        );
+        assert_eq!(
+            thumbnail_pages_for_item(2, 5, true, SpreadAlignment::Pages2And3),
+            (3, Some(4))
+        );
+        assert_eq!(
+            thumbnail_pages_for_item(0, 5, true, SpreadAlignment::Pages1And2),
+            (0, Some(1))
+        );
+    }
 
     #[test]
     fn right_to_left_thumbnail_rows_render_in_reverse_page_order() {
