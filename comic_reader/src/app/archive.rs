@@ -87,7 +87,10 @@ impl CBZViewerApp {
         new_self.show_settings = self.show_settings;
         new_self.show_about = self.show_about;
         new_self.open_editor_on_load = self.open_editor_on_load;
+        // We generally want the double_page_mode to be false when opening a new file, as most users expect to start reading from the first page in single-page mode. The user can then toggle double-page mode if desired.
+        // If it is set in the metadata of the archive, it will be applied after loading the archive.
         new_self.image_view_mode.double_page_mode = self.config.double_page_mode;
+        // new_self.image_view_mode.double_page_mode = false;
         new_self.image_view_mode.right_to_left = self.config.right_to_left;
         new_self.slideshow_interval_secs = self.config.slideshow_interval_secs;
 

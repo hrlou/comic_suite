@@ -29,3 +29,5 @@ Thumbs.db
 /debug/
 .release/
 *.dSYM/
+
+AGENTS.md
