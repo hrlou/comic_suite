@@ -328,7 +328,7 @@ impl<'a> ManifestEditor<'a> {
                         ui.heading("Pages");
                         ui.label(
                             if supports_advanced_editor {
-                                "Drag cards to change reading order. Select a card to edit it; right-click to add pages."
+                                "Select a card to edit it; drag the selected card to reorder. Right-click to add pages."
                             } else {
                                 "Page details and page arrangement are available after conversion to CBZ."
                             },
@@ -363,38 +363,44 @@ impl<'a> ManifestEditor<'a> {
                         })
                         .map(|(index, _)| index)
                         .collect();
-                    let columns = ((ui.available_width() / 166.0).floor() as usize).max(1);
-                    let grid_item_count = visible_pages.len() + 1;
-                    let page_rows = grid_item_count.div_ceil(columns);
-                    let mut visible_previews = HashSet::new();
                     let card_size = egui::vec2(142.0, 190.0);
-                    let grid_max_height = ui.available_height().max(206.0);
+                    let grid_spacing = 8.0;
+                    let grid_columns = (((crate::modes::grid::scrollable_grid_width(ui)
+                        + grid_spacing)
+                        / (card_size.x + grid_spacing))
+                        .floor() as usize)
+                        .max(1);
+                    let grid_item_count = visible_pages.len() + 1;
+                    let page_rows = grid_item_count.div_ceil(grid_columns);
+                    let mut visible_previews = HashSet::new();
+                    let details_height = 220.0;
+                    let grid_max_height =
+                        (ui.available_height() - details_height).max(206.0);
                     egui::ScrollArea::vertical()
                         .id_salt("comic_editor_page_grid_scroll")
                         .max_height(grid_max_height)
                         .auto_shrink([false, false])
-                        .show_rows(ui, 206.0, page_rows, |ui, rows| {
-                            egui::Grid::new("comic_editor_page_grid")
-                                .num_columns(columns)
-                                .spacing([8.0, 8.0])
-                                .show(ui, |ui| {
-                                    for row in rows {
-                                        let row_start = row * columns;
-                                        let row_end = ((row + 1) * columns).min(grid_item_count);
-                                        let positions: Vec<usize> = if reading_right_to_left {
-                                            (row_start..row_end).rev().collect()
+                        .show_rows(ui, card_size.y, page_rows, |ui, rows| {
+                            for row in rows {
+                                let row_start = row * grid_columns;
+                                let row_end = ((row + 1) * grid_columns).min(grid_item_count);
+                                let positions: Vec<usize> = if reading_right_to_left {
+                                    (row_start..row_end).rev().collect()
+                                } else {
+                                    (row_start..row_end).collect()
+                                };
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = grid_spacing;
+                                    for position in positions {
+                                        if position == visible_pages.len() {
+                                            let card_rect = ui.allocate_space(card_size).1;
+                                            add_page_card(
+                                                ui,
+                                                card_rect,
+                                                &mut request_local_page_picker,
+                                                &mut requested_url_dialog,
+                                            );
                                         } else {
-                                            (row_start..row_end).collect()
-                                        };
-                                        for position in positions {
-                                            if position == visible_pages.len() {
-                                                add_page_card(
-                                                    ui,
-                                                    card_size,
-                                                    &mut request_local_page_picker,
-                                                    &mut requested_url_dialog,
-                                                );
-                                            } else {
                                             let index = visible_pages[position];
                                             let page = &manifest.pages[index];
                                             let filename = page.filename.clone();
@@ -414,18 +420,26 @@ impl<'a> ManifestEditor<'a> {
                                             } else {
                                                 None
                                             };
-                                            let (card_rect, _) =
-                                                ui.allocate_exact_size(card_size, egui::Sense::hover());
-                                            let card_fill = if selected {
+                                            let card_response =
+                                                page_card_button(ui, card_size, selected);
+                                            let card_rect = card_response.rect;
+                                            let clicked = card_response.clicked();
+                                            if !selected && clicked {
+                                                self.state.selected_page = Some(filename.clone());
+                                            }
+                                            let selected_now = selected || clicked;
+                                            let card_fill = if selected_now {
                                                 ui.visuals().selection.bg_fill
                                             } else {
                                                 ui.visuals().widgets.noninteractive.bg_fill
                                             };
-                                            let card_stroke = if selected {
+                                            let card_stroke = if selected_now {
                                                 egui::Stroke::new(
-                                                    2.0_f32,
-                                                    ui.visuals().selection.stroke.color,
+                                                    3.0_f32,
+                                                    egui::Color32::LIGHT_BLUE,
                                                 )
+                                            } else if card_response.hovered() {
+                                                ui.visuals().widgets.hovered.bg_stroke
                                             } else {
                                                 ui.visuals().widgets.noninteractive.bg_stroke
                                             };
@@ -494,15 +508,9 @@ impl<'a> ManifestEditor<'a> {
                                                     });
                                                 },
                                             );
-                                            let card_response = ui.interact(
-                                                card_rect,
-                                                ui.make_persistent_id(("comic_page_action", &filename)),
-                                                egui::Sense::click_and_drag(),
-                                            );
-                                            if card_response.clicked() {
-                                                self.state.selected_page = Some(filename.clone());
+                                            if selected {
+                                                card_response.dnd_set_drag_payload(index);
                                             }
-                                            card_response.dnd_set_drag_payload(index);
                                             if let Some(from) =
                                                 card_response.dnd_release_payload::<usize>()
                                                 && *from != index
@@ -521,10 +529,9 @@ impl<'a> ManifestEditor<'a> {
                                                 );
                                             }
                                             }
-                                        }
-                                        ui.end_row();
                                     }
                                 });
+                            }
                         });
                     self.state
                         .preview_textures
@@ -535,15 +542,11 @@ impl<'a> ManifestEditor<'a> {
                         .unwrap()
                         .retain(|filename, _| visible_previews.contains(filename));
 
-                    if let Some((from, to)) = drop_move
-                        && from < manifest.pages.len()
-                        && to < manifest.pages.len()
-                    {
-                        let page = manifest.pages.remove(from);
-                        manifest.pages.insert(to, page);
-                        changed = true;
-                    }
-
+                    egui::ScrollArea::vertical()
+                        .id_salt("comic_editor_selected_page_details")
+                        .max_height(details_height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
                     if let Some(selected_filename) = self.state.selected_page.as_deref()
                         && let Some(page_index) = manifest
                             .pages
@@ -640,6 +643,19 @@ impl<'a> ManifestEditor<'a> {
                             )
                             .changed();
                         changed |= edit_string_list(ui, "Page tags", &mut page.tags);
+                    } else {
+                        ui.centered_and_justified(|ui| {
+                            ui.label("Select a page to edit its metadata and stitching.");
+                        });
+                    }
+                    });
+                    if let Some((from, to)) = drop_move
+                        && from < manifest.pages.len()
+                        && to < manifest.pages.len()
+                    {
+                        let page = manifest.pages.remove(from);
+                        manifest.pages.insert(to, page);
+                        changed = true;
                     }
                     } else {
                         ui.small("Pages are shown read-only in RAR and 7z archives.");
@@ -947,17 +963,27 @@ fn checkbox_field(ui: &mut Ui, label: &str, value: &mut bool, enabled: bool) -> 
 
 fn add_page_card(
     ui: &mut Ui,
-    card_size: egui::Vec2,
+    rect: egui::Rect,
     request_local_page_picker: &mut bool,
     requested_url_dialog: &mut Option<PageUrlAction>,
 ) {
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.set_min_size(card_size);
-        ui.vertical_centered(|ui| {
-            ui.add_space(24.0);
+    ui.painter()
+        .rect_filled(rect, 4.0, ui.visuals().widgets.noninteractive.bg_fill);
+    ui.painter().rect_stroke(
+        rect,
+        4.0,
+        ui.visuals().widgets.noninteractive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink(8.0))
+            .layout(egui::Layout::top_down(egui::Align::Center)),
+        |ui| {
+            ui.add_space(12.0);
             ui.scope(|ui| {
                 let mut style = ui.style().as_ref().clone();
-                style.spacing.button_padding = egui::vec2(54.0, 34.0);
+                style.spacing.button_padding = egui::vec2(36.0, 20.0);
                 ui.set_style(style);
                 ui.menu_button(egui::RichText::new("+").size(42.0), |ui| {
                     add_page_menu(ui, request_local_page_picker, requested_url_dialog);
@@ -967,8 +993,19 @@ fn add_page_card(
             });
             ui.add_space(6.0);
             ui.label("Add page");
-        });
-    });
+        },
+    );
+}
+
+fn page_card_button(ui: &mut Ui, card_size: egui::Vec2, selected: bool) -> egui::Response {
+    ui.add_sized(
+        card_size,
+        egui::Button::new("").frame(false).sense(if selected {
+            egui::Sense::click_and_drag()
+        } else {
+            egui::Sense::click()
+        }),
+    )
 }
 
 fn add_page_menu(
@@ -1139,4 +1176,61 @@ fn edit_string_list(ui: &mut Ui, label: &str, values: &mut Vec<String>) -> bool 
             .collect();
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn page_card_button_selects_when_clicked() {
+        let context = egui::Context::default();
+        let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
+        let card_size = egui::vec2(142.0, 190.0);
+        let card_rect = Cell::new(egui::Rect::NOTHING);
+        let selected = Cell::new(false);
+        let frame = |events| {
+            let _ = context.run(
+                egui::RawInput {
+                    screen_rect: Some(screen_rect),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let response = page_card_button(ui, card_size, false);
+                        card_rect.set(response.rect);
+                        if response.clicked() {
+                            selected.set(true);
+                        }
+                    });
+                },
+            );
+        };
+
+        frame(Vec::new());
+        let click_position = card_rect.get().center();
+        frame(vec![
+            egui::Event::PointerMoved(click_position),
+            egui::Event::PointerButton {
+                pos: click_position,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        frame(vec![
+            egui::Event::PointerMoved(click_position),
+            egui::Event::PointerButton {
+                pos: click_position,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+
+        assert_eq!(card_rect.get().size(), card_size);
+        assert!(selected.get());
+    }
 }
