@@ -16,6 +16,7 @@ web_archive = false
 
 [reading]
 dual_page_mode = true
+spread_mode = "aligned"
 spread_alignment = "2-3"
 right_to_left = true
 

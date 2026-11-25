@@ -68,10 +68,7 @@ pub(crate) fn set_double_page_mode(app: &mut CBZViewerApp, enabled: bool) {
 
     app.image_view_mode.double_page_mode = enabled;
     if enabled {
-        app.current_page = app
-            .image_view_mode
-            .spread_alignment
-            .spread_start(app.current_page);
+        app.current_page = app.image_view_mode.spread_start(app.current_page);
     }
     app.image_view_mode.on_page_changed();
 }

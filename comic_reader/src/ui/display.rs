@@ -12,6 +12,7 @@ impl CBZViewerApp {
     pub fn display_manifest_editor(&mut self, ctx: &egui::Context) {
         let default_reading = ReadingSettings {
             dual_page_mode: false,
+            spread_mode: SpreadMode::Aligned,
             spread_alignment: self.image_view_mode.spread_alignment,
             right_to_left: None,
         };
@@ -60,6 +61,11 @@ impl CBZViewerApp {
                     && let Ok(archive) = archive.lock()
                 {
                     let filenames = archive.list_images();
+                    self.image_view_mode.custom_spreads =
+                        crate::modes::CustomSpreadLayout::from_manifest(
+                            &filenames,
+                            &archive.manifest.pages,
+                        );
                     self.current_page = current_filename
                         .as_ref()
                         .and_then(|filename| filenames.iter().position(|name| name == filename))
@@ -68,6 +74,11 @@ impl CBZViewerApp {
                     self.filenames = Some(filenames);
                     self.image_lru = new_image_cache(CACHE_SIZE);
                     self.image_view_mode.on_page_changed();
+                    if self.image_view_mode.double_page_mode
+                        && self.image_view_mode.spread_mode == SpreadMode::Custom
+                    {
+                        self.current_page = self.image_view_mode.spread_start(self.current_page);
+                    }
                     self.thumbnail_mode.thumbnail_cache.lock().unwrap().clear();
                     crate::modes::thumbnail_mode::clear_grid_texture_cache(ctx);
                 }
@@ -85,15 +96,17 @@ impl CBZViewerApp {
                 .and_then(|archive| archive.manifest.reading)
         }) {
             let layout_changed = self.image_view_mode.double_page_mode != reading.dual_page_mode
+                || self.image_view_mode.spread_mode != reading.spread_mode
                 || self.image_view_mode.spread_alignment != reading.spread_alignment;
             self.image_view_mode.double_page_mode = reading.dual_page_mode;
+            self.image_view_mode.spread_mode = reading.spread_mode;
             self.image_view_mode.spread_alignment = reading.spread_alignment;
             self.image_view_mode.right_to_left =
                 reading.right_to_left.unwrap_or(self.config.right_to_left);
 
             if layout_changed {
                 if reading.dual_page_mode {
-                    self.current_page = reading.spread_alignment.spread_start(self.current_page);
+                    self.current_page = self.image_view_mode.spread_start(self.current_page);
                 }
                 self.image_view_mode.on_page_changed();
             }

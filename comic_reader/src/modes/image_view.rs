@@ -1,6 +1,10 @@
 //! Single- and double-page presentation, zoom/pan state, and image-area input.
 
-use crate::{cache::SharedImageCache, modes::ModeAction, prelude::*};
+use crate::{
+    cache::SharedImageCache,
+    modes::{CustomSpreadLayout, ModeAction},
+    prelude::*,
+};
 
 /// State local to the image-reading mode.
 pub(crate) struct ImageViewMode {
@@ -10,7 +14,9 @@ pub(crate) struct ImageViewMode {
     pub(crate) original_pan_offset: Vec2,
     pub(crate) drag_start: Option<egui::Pos2>,
     pub(crate) double_page_mode: bool,
+    pub(crate) spread_mode: SpreadMode,
     pub(crate) spread_alignment: SpreadAlignment,
+    pub(crate) custom_spreads: CustomSpreadLayout,
     pub(crate) right_to_left: bool,
     pub(crate) has_initialised_zoom: bool,
 }
@@ -24,7 +30,9 @@ impl ImageViewMode {
             original_pan_offset: Vec2::ZERO,
             drag_start: None,
             double_page_mode: DEFAULT_DUAL_PAGE_MODE,
+            spread_mode: SpreadMode::default(),
             spread_alignment: SpreadAlignment::default(),
+            custom_spreads: CustomSpreadLayout::default(),
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
             has_initialised_zoom: false,
         }
@@ -44,6 +52,28 @@ impl ImageViewMode {
         self.has_initialised_zoom = false;
         self.texture_cache.clear();
         self.pan_offset = Vec2::ZERO;
+    }
+
+    pub(crate) fn spread_start(&self, page: usize) -> usize {
+        match self.spread_mode {
+            SpreadMode::Aligned => self.spread_alignment.spread_start(page),
+            SpreadMode::Custom => self.custom_spreads.spread_start(page),
+        }
+    }
+
+    pub(crate) fn paired_page(&self, page: usize, total_pages: usize) -> Option<usize> {
+        if !self.double_page_mode {
+            return None;
+        }
+        match self.spread_mode {
+            SpreadMode::Aligned => (self.spread_alignment.is_spread_start(page)
+                && page.checked_add(1).is_some_and(|next| next < total_pages))
+            .then(|| page + 1),
+            SpreadMode::Custom => self
+                .custom_spreads
+                .second_page(page)
+                .filter(|next| *next < total_pages),
+        }
     }
 }
 
@@ -112,12 +142,12 @@ impl ImageViewMode {
                 )
             };
 
-            let should_pair = self.double_page_mode
-                && self.spread_alignment.is_spread_start(current_page)
-                && matches!(
-                    (&loaded1, &loaded2),
-                    (Some(first), Some(second)) if same_resolution(first, second)
-                );
+            let should_pair = self.paired_page(current_page, total_pages).is_some()
+                && (self.spread_mode == SpreadMode::Custom
+                    || matches!(
+                        (&loaded1, &loaded2),
+                        (Some(first), Some(second)) if same_resolution(first, second)
+                    ));
             let total_size = if should_pair {
                 if let (Some(l1), Some(l2)) = (&loaded1, &loaded2) {
                     let (w1, h1) = l1.image.dimensions();

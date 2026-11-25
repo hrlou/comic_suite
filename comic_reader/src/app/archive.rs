@@ -1,6 +1,7 @@
 //! Opens archives, navigates pages, and schedules page loading.
 
 use super::CBZViewerApp;
+use crate::modes::CustomSpreadLayout;
 use crate::prelude::*;
 
 impl CBZViewerApp {
@@ -12,11 +13,17 @@ impl CBZViewerApp {
             return;
         }
         let new_page = if self.image_view_mode.double_page_mode {
-            previous_spread_start(
-                &self.image_lru,
-                self.current_page,
-                self.image_view_mode.spread_alignment,
-            )
+            match self.image_view_mode.spread_mode {
+                SpreadMode::Aligned => previous_spread_start(
+                    &self.image_lru,
+                    self.current_page,
+                    self.image_view_mode.spread_alignment,
+                ),
+                SpreadMode::Custom => self
+                    .image_view_mode
+                    .custom_spreads
+                    .previous_spread_start(self.current_page),
+            }
         } else {
             self.current_page - 1
         };
@@ -24,14 +31,28 @@ impl CBZViewerApp {
     }
 
     pub(crate) fn goto_next_page(&mut self) {
-        let step = if self.image_view_mode.double_page_mode
-            && has_matching_next_page(
-                &self.image_lru,
-                self.current_page,
-                self.total_pages,
-                self.image_view_mode.spread_alignment,
-            ) {
-            2
+        let step = if self.image_view_mode.double_page_mode {
+            match self.image_view_mode.spread_mode {
+                SpreadMode::Aligned
+                    if has_matching_next_page(
+                        &self.image_lru,
+                        self.current_page,
+                        self.total_pages,
+                        self.image_view_mode.spread_alignment,
+                    ) =>
+                {
+                    2
+                }
+                SpreadMode::Custom
+                    if self
+                        .image_view_mode
+                        .custom_spreads
+                        .has_pair_start(self.current_page) =>
+                {
+                    2
+                }
+                _ => 1,
+            }
         } else {
             1
         };
@@ -53,7 +74,7 @@ impl CBZViewerApp {
                 return false;
             }
             self.current_page = if self.image_view_mode.double_page_mode {
-                self.image_view_mode.spread_alignment.spread_start(page)
+                self.image_view_mode.spread_start(page)
             } else {
                 page
             };
@@ -97,6 +118,8 @@ impl CBZViewerApp {
         let archive = Arc::new(Mutex::new(archive));
         if let Ok(guard) = archive.lock() {
             let filenames = guard.list_images();
+            new_self.image_view_mode.custom_spreads =
+                CustomSpreadLayout::from_manifest(&filenames, &guard.manifest.pages);
             new_self.filenames = Some(filenames);
             new_self.is_web_archive = guard.manifest.meta.web_archive;
             new_self.web_cache_monitor = guard.backend.web_cache_monitor();
@@ -127,10 +150,7 @@ impl CBZViewerApp {
             }
         };
         if new_self.image_view_mode.double_page_mode {
-            new_self.current_page = new_self
-                .image_view_mode
-                .spread_alignment
-                .spread_start(new_self.current_page);
+            new_self.current_page = new_self.image_view_mode.spread_start(new_self.current_page);
         }
         new_self.mode = if new_self.open_editor_on_load {
             new_self.open_editor_on_load = false;
@@ -238,6 +258,7 @@ fn apply_reading_settings(
 ) {
     let reading = reading.unwrap_or_default();
     image_view_mode.double_page_mode = reading.dual_page_mode;
+    image_view_mode.spread_mode = reading.spread_mode;
     image_view_mode.spread_alignment = reading.spread_alignment;
     image_view_mode.right_to_left = reading.right_to_left.unwrap_or(default_right_to_left);
 }
@@ -306,9 +327,10 @@ mod tests {
         resume_page_after_reading,
     };
     use crate::{
+        CBZViewerApp,
         cache::new_image_cache,
-        modes::ImageViewMode,
-        prelude::{LoadedPage, ReadingSettings, SpreadAlignment},
+        modes::{CustomSpreadLayout, ImageViewMode},
+        prelude::{LoadedPage, PageMetadata, ReadingSettings, SpreadAlignment, SpreadMode},
     };
     use image::{DynamicImage, RgbaImage};
 
@@ -328,6 +350,7 @@ mod tests {
             &mut mode,
             Some(ReadingSettings {
                 dual_page_mode: true,
+                spread_mode: SpreadMode::Aligned,
                 spread_alignment: SpreadAlignment::Pages2And3,
                 right_to_left: Some(false),
             }),
@@ -335,6 +358,7 @@ mod tests {
         );
 
         assert!(mode.double_page_mode);
+        assert_eq!(mode.spread_mode, SpreadMode::Aligned);
         assert_eq!(mode.spread_alignment, SpreadAlignment::Pages2And3);
         assert!(!mode.right_to_left);
     }
@@ -346,6 +370,7 @@ mod tests {
             &mut mode,
             Some(ReadingSettings {
                 dual_page_mode: false,
+                spread_mode: SpreadMode::Aligned,
                 spread_alignment: SpreadAlignment::Pages1And2,
                 right_to_left: None,
             }),
@@ -405,6 +430,35 @@ mod tests {
             previous_spread_start(&cache, 3, SpreadAlignment::Pages2And3),
             1
         );
+    }
+
+    #[test]
+    fn custom_page_navigation_uses_only_marked_pairs() {
+        let filenames = (1..=5)
+            .map(|page| format!("{page}.jpg"))
+            .collect::<Vec<_>>();
+        let mut app = CBZViewerApp::default();
+        app.filenames = Some(filenames.clone());
+        app.total_pages = filenames.len();
+        app.image_view_mode.double_page_mode = true;
+        app.image_view_mode.spread_mode = SpreadMode::Custom;
+        app.image_view_mode.custom_spreads = CustomSpreadLayout::from_manifest(
+            &filenames,
+            &[PageMetadata {
+                filename: "2.jpg".into(),
+                stitch_with_next: true,
+                ..PageMetadata::default()
+            }],
+        );
+
+        app.goto_next_page();
+        assert_eq!(app.current_page, 1);
+        app.goto_next_page();
+        assert_eq!(app.current_page, 3);
+        app.goto_prev_page();
+        assert_eq!(app.current_page, 1);
+        app.goto_prev_page();
+        assert_eq!(app.current_page, 0);
     }
 
     #[test]

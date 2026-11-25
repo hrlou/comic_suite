@@ -6,7 +6,7 @@ pub use crate::RarImageArchive;
 pub use crate::SevenZipImageArchive;
 pub use crate::error::ArchiveError;
 pub use crate::model::{
-    ExternalPages, Manifest, Metadata, PageMetadata, ReadingSettings, SpreadAlignment,
+    ExternalPages, Manifest, Metadata, PageMetadata, ReadingSettings, SpreadAlignment, SpreadMode,
 };
 pub use crate::{
     ImageArchive, ImageArchiveTrait, WebCacheMonitor, WebCacheStats, WebImageArchive,

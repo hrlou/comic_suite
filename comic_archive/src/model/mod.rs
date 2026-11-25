@@ -132,12 +132,25 @@ impl SpreadAlignment {
     }
 }
 
+/// How dual-page spreads are selected for a comic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SpreadMode {
+    /// Pair pages according to the selected spread alignment.
+    #[default]
+    Aligned,
+    /// Pair only pages explicitly marked with `stitch_with_next`.
+    Custom,
+}
+
 /// Per-comic reading preferences stored in its manifest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, Default)]
 #[serde(default)]
 pub struct ReadingSettings {
     /// Whether to display matching pages as a spread.
     pub dual_page_mode: bool,
+    /// Whether page pairs follow an alignment or explicit page metadata.
+    pub spread_mode: SpreadMode,
     /// Which pages make up the first spread.
     pub spread_alignment: SpreadAlignment,
     /// Per-comic reading direction; `None` uses the application preference.
@@ -157,6 +170,8 @@ pub struct PageMetadata {
     pub note: String,
     /// Optional page-specific tags.
     pub tags: Vec<String>,
+    /// Whether this page should be stitched together with the following page.
+    pub stitch_with_next: bool,
 }
 
 /// The manifest for a comic archive, containing metadata, page order, and reading preferences.
@@ -243,7 +258,7 @@ impl Default for Manifest {
 
 #[cfg(test)]
 mod tests {
-    use super::{Manifest, PageMetadata, ReadingSettings, SpreadAlignment};
+    use super::{Manifest, PageMetadata, ReadingSettings, SpreadAlignment, SpreadMode};
 
     #[test]
     fn older_manifests_default_without_reading_preferences() {
@@ -265,6 +280,7 @@ mod tests {
         let manifest = Manifest {
             reading: Some(ReadingSettings {
                 dual_page_mode: true,
+                spread_mode: SpreadMode::Aligned,
                 spread_alignment: SpreadAlignment::Pages2And3,
                 right_to_left: Some(true),
             }),
@@ -317,6 +333,7 @@ mod tests {
                 PageMetadata {
                     filename: "second.png".into(),
                     note: "A note".into(),
+                    stitch_with_next: true,
                     ..PageMetadata::default()
                 },
                 PageMetadata {
@@ -338,5 +355,32 @@ mod tests {
         let serialized = toml::to_string(&manifest).unwrap();
         let parsed: Manifest = toml::from_str(&serialized).unwrap();
         assert_eq!(parsed.pages, manifest.pages);
+    }
+
+    #[test]
+    fn custom_spread_metadata_round_trips_and_defaults_to_aligned() {
+        let manifest: Manifest = toml::from_str(
+            r#"
+                [meta]
+                title = "Comic"
+                author = "Author"
+                web_archive = false
+
+                [reading]
+                dual_page_mode = true
+                spread_mode = "custom"
+
+                [[pages]]
+                filename = "page-1.jpg"
+                stitch_with_next = true
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(manifest.reading.unwrap().spread_mode, SpreadMode::Custom);
+        assert!(manifest.pages[0].stitch_with_next);
+
+        let old_reading: ReadingSettings = toml::from_str("dual_page_mode = true").unwrap();
+        assert_eq!(old_reading.spread_mode, SpreadMode::Aligned);
     }
 }

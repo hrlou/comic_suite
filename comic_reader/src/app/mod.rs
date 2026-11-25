@@ -167,10 +167,7 @@ impl CBZViewerApp {
         }
 
         if self.mode == ReaderMode::ImageView && self.image_view_mode.double_page_mode {
-            let aligned_page = self
-                .image_view_mode
-                .spread_alignment
-                .spread_start(self.current_page);
+            let aligned_page = self.image_view_mode.spread_start(self.current_page);
             if aligned_page != self.current_page {
                 self.current_page = aligned_page;
                 self.image_view_mode.on_page_changed();
@@ -195,7 +192,9 @@ impl CBZViewerApp {
                     is_web_archive: self.is_web_archive,
                     right_to_left: self.image_view_mode.right_to_left,
                     dual_page_mode: self.image_view_mode.double_page_mode,
+                    spread_mode: self.image_view_mode.spread_mode,
                     spread_alignment: self.image_view_mode.spread_alignment,
+                    custom_spreads: self.image_view_mode.custom_spreads.clone(),
                 };
                 let (selected_page, action) =
                     self.thumbnail_mode

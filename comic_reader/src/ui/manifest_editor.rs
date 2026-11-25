@@ -172,20 +172,44 @@ impl<'a> ManifestEditor<'a> {
                         .checkbox(&mut reading.dual_page_mode, "Dual-page mode")
                         .changed();
                     ui.add_enabled_ui(reading.dual_page_mode, |ui| {
-                        changed |= ui
-                            .radio_value(
-                                &mut reading.spread_alignment,
-                                SpreadAlignment::Pages1And2,
-                                "Pages 1–2, 3–4 (odd to even)",
-                            )
-                            .changed();
-                        changed |= ui
-                            .radio_value(
-                                &mut reading.spread_alignment,
-                                SpreadAlignment::Pages2And3,
-                                "Page 1 alone, then 2–3, 4–5 (even to odd)",
-                            )
-                            .changed();
+                        ui.horizontal(|ui| {
+                            ui.label("Pairing");
+                            changed |= ui
+                                .radio_value(
+                                    &mut reading.spread_mode,
+                                    SpreadMode::Aligned,
+                                    "Aligned",
+                                )
+                                .changed();
+                            changed |= ui
+                                .radio_value(
+                                    &mut reading.spread_mode,
+                                    SpreadMode::Custom,
+                                    "Custom",
+                                )
+                                .changed();
+                        });
+                        match reading.spread_mode {
+                            SpreadMode::Aligned => {
+                                changed |= ui
+                                    .radio_value(
+                                        &mut reading.spread_alignment,
+                                        SpreadAlignment::Pages1And2,
+                                        "Pages 1–2, 3–4 (odd to even)",
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .radio_value(
+                                        &mut reading.spread_alignment,
+                                        SpreadAlignment::Pages2And3,
+                                        "Page 1 alone, then 2–3, 4–5 (even to odd)",
+                                    )
+                                    .changed();
+                            }
+                            SpreadMode::Custom => {
+                                ui.label("Choose a page below to stitch it to the next page.");
+                            }
+                        }
                     });
                     let direction_label = match reading.right_to_left {
                         None => "Application default",
@@ -374,9 +398,51 @@ impl<'a> ManifestEditor<'a> {
                             .position(|page| page.filename == selected_filename)
                     {
                         let page_number = page_index + 1;
+                        let stitched_with_previous = page_index > 0
+                            && manifest.pages[page_index - 1].stitch_with_next;
+                        let has_next_page = page_index + 1 < manifest.pages.len();
                         let page = &mut manifest.pages[page_index];
                         ui.separator();
                         ui.heading(format!("Page {page_number} · {}", page.filename));
+                        if stitched_with_previous {
+                            if page.stitch_with_next {
+                                changed |= ui
+                                    .checkbox(
+                                    &mut page.stitch_with_next,
+                                    "Stitch this page to the next page",
+                                    )
+                                    .changed();
+                                ui.small("Uncheck this to remove the overlapping pair.");
+                            } else {
+                                ui.add_enabled(
+                                    false,
+                                    egui::Checkbox::new(
+                                        &mut page.stitch_with_next,
+                                        "Stitch this page to the next page",
+                                    ),
+                                );
+                                ui.small("This page is already stitched to the previous page.");
+                            }
+                        } else if has_next_page || page.stitch_with_next {
+                            changed |= ui
+                                .checkbox(
+                                    &mut page.stitch_with_next,
+                                    "Stitch this page to the next page",
+                                )
+                                .changed();
+                            if !has_next_page {
+                                ui.small("There is no following page; uncheck to remove this pair.");
+                            }
+                        } else {
+                            ui.add_enabled(
+                                false,
+                                egui::Checkbox::new(
+                                    &mut page.stitch_with_next,
+                                    "Stitch this page to the next page",
+                                ),
+                            );
+                            ui.small("There is no following page to stitch.");
+                        }
                         changed |= edit_text(ui, "Page title", &mut page.title);
                         ui.label("Notes");
                         changed |= ui

@@ -47,20 +47,18 @@ pub fn ui_page_nav(app: &mut CBZViewerApp, ui: &mut Ui, total_pages: usize) {
     ui.label(page_number_label(
         app.current_page,
         total_pages,
-        app.image_view_mode.double_page_mode,
-        app.image_view_mode.spread_alignment,
+        app.image_view_mode
+            .paired_page(app.current_page, total_pages),
     ));
 }
 
 fn page_number_label(
     current_page: usize,
     total_pages: usize,
-    dual_page_mode: bool,
-    spread_alignment: SpreadAlignment,
+    second_page: Option<usize>,
 ) -> String {
-    let next_page = current_page + 1;
-    if dual_page_mode && spread_alignment.is_spread_start(current_page) && next_page < total_pages {
-        format!("{}-{}/{}", current_page + 1, next_page + 1, total_pages)
+    if let Some(second_page) = second_page {
+        format!("{}-{}/{}", current_page + 1, second_page + 1, total_pages)
     } else {
         format!("{}/{}", current_page + 1, total_pages)
     }
@@ -69,25 +67,12 @@ fn page_number_label(
 #[cfg(test)]
 mod tests {
     use super::page_number_label;
-    use crate::prelude::SpreadAlignment;
 
     #[test]
     fn dual_page_number_label_shows_the_current_spread() {
-        assert_eq!(
-            page_number_label(0, 10, true, SpreadAlignment::Pages1And2),
-            "1-2/10"
-        );
-        assert_eq!(
-            page_number_label(1, 10, true, SpreadAlignment::Pages2And3),
-            "2-3/10"
-        );
-        assert_eq!(
-            page_number_label(0, 10, false, SpreadAlignment::Pages1And2),
-            "1/10"
-        );
-        assert_eq!(
-            page_number_label(9, 10, true, SpreadAlignment::Pages1And2),
-            "10/10"
-        );
+        assert_eq!(page_number_label(0, 10, Some(1)), "1-2/10");
+        assert_eq!(page_number_label(1, 10, Some(2)), "2-3/10");
+        assert_eq!(page_number_label(0, 10, None), "1/10");
+        assert_eq!(page_number_label(9, 10, None), "10/10");
     }
 }
