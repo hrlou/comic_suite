@@ -29,7 +29,7 @@ pub(crate) struct ThumbnailSource {
     pub(crate) right_to_left: bool,
     pub(crate) dual_page_mode: bool,
     pub(crate) spread_mode: SpreadMode,
-    pub(crate) spread_alignment: SpreadAlignment,
+    pub(crate) aligned_spreads: CustomSpreadLayout,
     pub(crate) custom_spreads: CustomSpreadLayout,
 }
 
@@ -75,19 +75,17 @@ impl ThumbnailMode {
             .as_ref()
             .map_or(0, |archive| Arc::as_ptr(archive) as usize);
         let textures = grid_texture_cache(ctx, archive_id);
+        let spread_layout = match source.spread_mode {
+            SpreadMode::Aligned => &source.aligned_spreads,
+            SpreadMode::Custom => &source.custom_spreads,
+        };
         let item_count = if source.dual_page_mode {
-            match source.spread_mode {
-                SpreadMode::Aligned => source.spread_alignment.spread_count(total_pages),
-                SpreadMode::Custom => source.custom_spreads.spread_count(),
-            }
+            spread_layout.spread_count()
         } else {
             total_pages
         };
         let mut selected_item = if source.dual_page_mode {
-            match source.spread_mode {
-                SpreadMode::Aligned => source.spread_alignment.spread_index(current_page),
-                SpreadMode::Custom => source.custom_spreads.spread_index(current_page),
-            }
+            spread_layout.spread_index(current_page)
         } else {
             current_page
         };
@@ -139,9 +137,7 @@ impl ThumbnailMode {
                         page_idx,
                         total_pages,
                         source.dual_page_mode,
-                        source.spread_mode,
-                        source.spread_alignment,
-                        &source.custom_spreads,
+                        spread_layout,
                     );
                     if self.draw_thumbnail(
                         ui,
@@ -156,13 +152,7 @@ impl ThumbnailMode {
                         &source,
                     ) {
                         action = ModeAction::SelectPage(if source.dual_page_mode {
-                            page_at_spread(
-                                selected_item,
-                                source.spread_mode,
-                                source.spread_alignment,
-                                &source.custom_spreads,
-                                total_pages,
-                            )
+                            page_at_spread(selected_item, spread_layout, total_pages)
                         } else {
                             selected_item
                         });
@@ -181,13 +171,7 @@ impl ThumbnailMode {
             let last_item =
                 ((output.visible_rows.end + 2).saturating_mul(layout.columns)).min(item_count);
             let first_page = if source.dual_page_mode {
-                page_at_spread(
-                    first_item,
-                    source.spread_mode,
-                    source.spread_alignment,
-                    &source.custom_spreads,
-                    total_pages,
-                )
+                page_at_spread(first_item, spread_layout, total_pages)
             } else {
                 first_item
             };
@@ -195,27 +179,15 @@ impl ThumbnailMode {
                 0
             } else {
                 let last_spread_page = if source.dual_page_mode {
-                    page_at_spread(
-                        last_item.saturating_sub(1),
-                        source.spread_mode,
-                        source.spread_alignment,
-                        &source.custom_spreads,
-                        total_pages,
-                    )
+                    page_at_spread(last_item.saturating_sub(1), spread_layout, total_pages)
                 } else {
                     last_item - 1
                 };
                 if source.dual_page_mode {
-                    paired_page(
-                        last_spread_page,
-                        total_pages,
-                        source.spread_mode,
-                        source.spread_alignment,
-                        &source.custom_spreads,
-                    )
-                    .unwrap_or(last_spread_page)
-                    .saturating_add(1)
-                    .min(total_pages)
+                    paired_page(last_spread_page, total_pages, spread_layout)
+                        .unwrap_or(last_spread_page)
+                        .saturating_add(1)
+                        .min(total_pages)
                 } else {
                     last_spread_page.saturating_add(1).min(total_pages)
                 }
@@ -231,13 +203,7 @@ impl ThumbnailMode {
                 .retain(|page, _| (first_page..last_page).contains(page));
         });
         let current_page = if source.dual_page_mode {
-            page_at_spread(
-                selected_item,
-                source.spread_mode,
-                source.spread_alignment,
-                &source.custom_spreads,
-                total_pages,
-            )
+            page_at_spread(selected_item, spread_layout, total_pages)
         } else {
             selected_item
         };
@@ -249,59 +215,29 @@ fn thumbnail_pages_for_item(
     item_idx: usize,
     total_pages: usize,
     dual_page_mode: bool,
-    spread_mode: SpreadMode,
-    spread_alignment: SpreadAlignment,
-    custom_spreads: &CustomSpreadLayout,
+    spread_layout: &CustomSpreadLayout,
 ) -> (usize, Option<usize>) {
     if !dual_page_mode {
         return (item_idx, None);
     }
-    let first_page = page_at_spread(
-        item_idx,
-        spread_mode,
-        spread_alignment,
-        custom_spreads,
-        total_pages,
-    );
-    let second_page = paired_page(
-        first_page,
-        total_pages,
-        spread_mode,
-        spread_alignment,
-        custom_spreads,
-    );
+    let first_page = page_at_spread(item_idx, spread_layout, total_pages);
+    let second_page = paired_page(first_page, total_pages, spread_layout);
 
     (first_page, second_page)
 }
 
-fn page_at_spread(
-    spread: usize,
-    spread_mode: SpreadMode,
-    spread_alignment: SpreadAlignment,
-    custom_spreads: &CustomSpreadLayout,
-    total_pages: usize,
-) -> usize {
-    match spread_mode {
-        SpreadMode::Aligned => spread_alignment.page_at_spread(spread),
-        SpreadMode::Custom => custom_spreads.page_at_spread(spread).min(total_pages),
-    }
+fn page_at_spread(spread: usize, spread_layout: &CustomSpreadLayout, total_pages: usize) -> usize {
+    spread_layout.page_at_spread(spread).min(total_pages)
 }
 
 fn paired_page(
     page: usize,
     total_pages: usize,
-    spread_mode: SpreadMode,
-    spread_alignment: SpreadAlignment,
-    custom_spreads: &CustomSpreadLayout,
+    spread_layout: &CustomSpreadLayout,
 ) -> Option<usize> {
-    match spread_mode {
-        SpreadMode::Aligned => (spread_alignment.is_spread_start(page)
-            && page.checked_add(1).is_some_and(|next| next < total_pages))
-        .then(|| page + 1),
-        SpreadMode::Custom => custom_spreads
-            .second_page(page)
-            .filter(|next| *next < total_pages),
-    }
+    spread_layout
+        .second_page(page)
+        .filter(|next| *next < total_pages)
 }
 
 fn handle_thumbnail_grid_input(
@@ -354,52 +290,44 @@ mod tests {
         handle_thumbnail_grid_input, pending_thumbnail_spinner_rect, thumbnail_pages_for_item,
     };
     use crate::modes::{CustomSpreadLayout, ModeAction, grid::grid_item_order};
-    use crate::prelude::{PageMetadata, SpreadAlignment, SpreadMode};
+    use crate::prelude::{PageMetadata, SpreadAlignment};
 
     #[test]
     fn thumbnail_spreads_follow_selected_spread_alignment() {
+        let pages1_and2 = CustomSpreadLayout::from_alignment(
+            &[
+                "1.jpg".into(),
+                "2.jpg".into(),
+                "3.jpg".into(),
+                "4.jpg".into(),
+                "5.jpg".into(),
+            ],
+            SpreadAlignment::Pages1And2,
+        );
+        let pages2_and3 = CustomSpreadLayout::from_alignment(
+            &[
+                "1.jpg".into(),
+                "2.jpg".into(),
+                "3.jpg".into(),
+                "4.jpg".into(),
+                "5.jpg".into(),
+            ],
+            SpreadAlignment::Pages2And3,
+        );
         assert_eq!(
-            thumbnail_pages_for_item(
-                0,
-                5,
-                true,
-                SpreadMode::Aligned,
-                SpreadAlignment::Pages2And3,
-                &CustomSpreadLayout::default(),
-            ),
+            thumbnail_pages_for_item(0, 5, true, &pages2_and3),
             (0, None)
         );
         assert_eq!(
-            thumbnail_pages_for_item(
-                1,
-                5,
-                true,
-                SpreadMode::Aligned,
-                SpreadAlignment::Pages2And3,
-                &CustomSpreadLayout::default(),
-            ),
+            thumbnail_pages_for_item(1, 5, true, &pages2_and3),
             (1, Some(2))
         );
         assert_eq!(
-            thumbnail_pages_for_item(
-                2,
-                5,
-                true,
-                SpreadMode::Aligned,
-                SpreadAlignment::Pages2And3,
-                &CustomSpreadLayout::default(),
-            ),
+            thumbnail_pages_for_item(2, 5, true, &pages2_and3),
             (3, Some(4))
         );
         assert_eq!(
-            thumbnail_pages_for_item(
-                0,
-                5,
-                true,
-                SpreadMode::Aligned,
-                SpreadAlignment::Pages1And2,
-                &CustomSpreadLayout::default(),
-            ),
+            thumbnail_pages_for_item(0, 5, true, &pages1_and2),
             (0, Some(1))
         );
     }
@@ -419,36 +347,15 @@ mod tests {
         );
 
         assert_eq!(
-            thumbnail_pages_for_item(
-                0,
-                5,
-                true,
-                SpreadMode::Custom,
-                SpreadAlignment::Pages2And3,
-                &custom_spreads,
-            ),
+            thumbnail_pages_for_item(0, 5, true, &custom_spreads),
             (0, None)
         );
         assert_eq!(
-            thumbnail_pages_for_item(
-                1,
-                5,
-                true,
-                SpreadMode::Custom,
-                SpreadAlignment::Pages2And3,
-                &custom_spreads,
-            ),
+            thumbnail_pages_for_item(1, 5, true, &custom_spreads),
             (1, Some(2))
         );
         assert_eq!(
-            thumbnail_pages_for_item(
-                2,
-                5,
-                true,
-                SpreadMode::Custom,
-                SpreadAlignment::Pages2And3,
-                &custom_spreads,
-            ),
+            thumbnail_pages_for_item(2, 5, true, &custom_spreads),
             (3, None)
         );
     }

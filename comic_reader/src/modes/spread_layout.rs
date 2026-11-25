@@ -1,4 +1,4 @@
-use crate::prelude::PageMetadata;
+use crate::prelude::{PageMetadata, SpreadAlignment};
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -16,11 +16,28 @@ impl CustomSpreadLayout {
         let mut pair_starts = vec![false; filenames.len()];
         let mut page = 0;
         while page + 1 < filenames.len() {
-            if marked_pages.contains(filenames[page].as_str()) {
+            if marked_pages.contains(filenames[page].as_str())
+                && !is_gif_filename(&filenames[page])
+                && !is_gif_filename(&filenames[page + 1])
+            {
                 pair_starts[page] = true;
                 page += 2;
             } else {
                 page += 1;
+            }
+        }
+
+        Self { pair_starts }
+    }
+
+    pub(crate) fn from_alignment(filenames: &[String], alignment: SpreadAlignment) -> Self {
+        let mut pair_starts = vec![false; filenames.len()];
+        for page in 0..filenames.len().saturating_sub(1) {
+            if alignment.is_spread_start(page)
+                && !is_gif_filename(&filenames[page])
+                && !is_gif_filename(&filenames[page + 1])
+            {
+                pair_starts[page] = true;
             }
         }
 
@@ -74,26 +91,22 @@ impl CustomSpreadLayout {
         }
         spread
     }
+}
 
-    pub(crate) fn previous_spread_start(&self, current_page: usize) -> usize {
-        let mut page = 0;
-        let mut previous = 0;
-        while page < current_page {
-            previous = page;
-            page += if self.has_pair_start(page) { 2 } else { 1 };
-        }
-        if page == current_page {
-            previous
-        } else {
-            current_page.saturating_sub(1)
-        }
-    }
+pub(crate) fn is_gif_filename(filename: &str) -> bool {
+    filename
+        .split(['?', '#'])
+        .next()
+        .and_then(|path| std::path::Path::new(path).extension())
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("gif"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::CustomSpreadLayout;
+    use super::{CustomSpreadLayout, is_gif_filename};
     use crate::prelude::PageMetadata;
+    use crate::prelude::SpreadAlignment;
 
     #[test]
     fn custom_spreads_only_pair_marked_adjacent_pages() {
@@ -122,7 +135,6 @@ mod tests {
         assert_eq!(layout.second_page(4), Some(5));
         assert_eq!(layout.spread_index(2), 1);
         assert_eq!(layout.spread_start(2), 1);
-        assert_eq!(layout.previous_spread_start(4), 3);
     }
 
     #[test]
@@ -181,5 +193,27 @@ mod tests {
         assert_eq!(layout.second_page(0), Some(1));
         assert_eq!(layout.second_page(1), None);
         assert_eq!(layout.second_page(2), None);
+    }
+
+    #[test]
+    fn gif_pages_are_not_included_in_custom_or_aligned_spreads() {
+        let filenames = vec![
+            "1.jpg".into(),
+            "2.gif".into(),
+            "3.jpg".into(),
+            "4.jpg".into(),
+        ];
+        let pages = vec![PageMetadata {
+            filename: "3.jpg".into(),
+            stitch_with_next: true,
+            ..PageMetadata::default()
+        }];
+        let custom = CustomSpreadLayout::from_manifest(&filenames, &pages);
+        let aligned = CustomSpreadLayout::from_alignment(&filenames, SpreadAlignment::Pages1And2);
+
+        assert_eq!(custom.second_page(2), Some(3));
+        assert_eq!(custom.second_page(0), None);
+        assert_eq!(aligned.second_page(0), None);
+        assert!(is_gif_filename("https://example.com/page.GIF?x=1"));
     }
 }

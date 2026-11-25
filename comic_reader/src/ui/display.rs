@@ -102,6 +102,13 @@ impl CBZViewerApp {
             self.image_view_mode.double_page_mode = reading.dual_page_mode;
             self.image_view_mode.spread_mode = reading.spread_mode;
             self.image_view_mode.spread_alignment = reading.spread_alignment;
+            if let Some(filenames) = &self.filenames {
+                self.image_view_mode.aligned_spreads =
+                    crate::modes::CustomSpreadLayout::from_alignment(
+                        filenames,
+                        reading.spread_alignment,
+                    );
+            }
             self.image_view_mode.right_to_left =
                 reading.right_to_left.unwrap_or(self.config.right_to_left);
 

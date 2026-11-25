@@ -1,11 +1,87 @@
 //! Exports loaded pages or a complete comic archive.
 
 use super::ComicExportProgress;
+use crate::modes::CustomSpreadLayout;
 use crate::prelude::*;
+
+#[derive(Clone)]
+pub(super) struct SpreadExportSettings {
+    pub(super) dual_page_mode: bool,
+    pub(super) spread_mode: SpreadMode,
+    pub(super) right_to_left: bool,
+    pub(super) aligned_spreads: CustomSpreadLayout,
+    pub(super) custom_spreads: CustomSpreadLayout,
+}
+
+pub(super) fn compose_pair_if_applicable(
+    first_bytes: &[u8],
+    second_bytes: &[u8],
+    force_pair: bool,
+    first_on_left: bool,
+) -> Result<Option<Vec<u8>>, String> {
+    if is_gif(first_bytes) || is_gif(second_bytes) {
+        return Ok(None);
+    }
+
+    let first = match image::load_from_memory(first_bytes) {
+        Ok(image) => image,
+        Err(_) if !force_pair => return Ok(None),
+        Err(error) => return Err(format!("Could not decode first stitched page: {error}")),
+    };
+    let second = match image::load_from_memory(second_bytes) {
+        Ok(image) => image,
+        Err(_) if !force_pair => return Ok(None),
+        Err(error) => return Err(format!("Could not decode second stitched page: {error}")),
+    };
+
+    if !force_pair && first.dimensions() != second.dimensions() {
+        return Ok(None);
+    }
+
+    let stitched = compose_spread_images(&first, &second, first_on_left);
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    stitched
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .map_err(|error| format!("Could not encode stitched pages: {error}"))?;
+    Ok(Some(encoded.into_inner()))
+}
+
+fn compose_spread_images(
+    first: &image::DynamicImage,
+    second: &image::DynamicImage,
+    first_on_left: bool,
+) -> image::DynamicImage {
+    let (first_width, first_height) = first.dimensions();
+    let (second_width, second_height) = second.dimensions();
+    let mut canvas = image::RgbaImage::new(
+        first_width.saturating_add(second_width),
+        first_height.max(second_height),
+    );
+    let first_x = if first_on_left { 0 } else { second_width };
+    let second_x = if first_on_left { first_width } else { 0 };
+    let first_y = (canvas.height() - first_height) / 2;
+    let second_y = (canvas.height() - second_height) / 2;
+
+    image::imageops::overlay(
+        &mut canvas,
+        &first.to_rgba8(),
+        i64::from(first_x),
+        i64::from(first_y),
+    );
+    image::imageops::overlay(
+        &mut canvas,
+        &second.to_rgba8(),
+        i64::from(second_x),
+        i64::from(second_y),
+    );
+
+    image::DynamicImage::ImageRgba8(canvas)
+}
 
 pub(super) fn export_comic_as_cbz(
     archive: &Arc<Mutex<ImageArchive>>,
     filenames: &[String],
+    spread_settings: &SpreadExportSettings,
     output_path: &std::path::Path,
     progress: &Mutex<ComicExportProgress>,
     is_web_archive: bool,
@@ -39,48 +115,86 @@ pub(super) fn export_comic_as_cbz(
             .compression_method(zip::CompressionMethod::Stored)
             .unix_permissions(0o644);
 
-        for (index, filename) in filenames.iter().enumerate() {
+        let mut source_index = 0;
+        let mut output_index = 0;
+        let mut pending_image: Option<(usize, String, Vec<u8>, u64)> = None;
+        let mut exported_pages = Vec::new();
+
+        while source_index < filenames.len() {
             if let Ok(mut progress) = progress.lock() {
-                progress.current_page = Some(index + 1);
+                progress.current_page = Some(source_index + 1);
             } else {
                 return Err("Comic export progress state was poisoned".to_string());
             }
             ctx.request_repaint();
 
-            let (image, network_bytes) = {
-                let mut archive = archive
-                    .lock()
-                    .map_err(|_| "Comic archive lock was poisoned".to_string())?;
-                let image = archive
-                    .backend
-                    .read_image_by_name_sync(filename)
-                    .map_err(|error| format!("Failed to read page {filename}: {error}"))?;
-                let network_bytes = archive.backend.network_bytes_downloaded();
-                (image, network_bytes)
-            };
-            let extension = filename
-                .split(['?', '#'])
-                .next()
-                .and_then(|name| std::path::Path::new(name).extension())
-                .and_then(|extension| extension.to_str())
-                .filter(|extension| {
-                    !extension.is_empty() && extension.chars().all(|ch| ch.is_ascii_alphanumeric())
-                })
-                .map(str::to_ascii_lowercase)
-                .or_else(|| {
-                    image::guess_format(&image).ok().and_then(|format| {
-                        format.extensions_str().first().map(|ext| ext.to_string())
-                    })
-                })
-                .unwrap_or_else(|| "img".to_string());
-            let entry_name = format!("{:04}.{extension}", index + 1);
-            zip.start_file(entry_name, options)
+            let (page_index, filename, image, mut network_bytes) =
+                if let Some(pending) = pending_image.take() {
+                    pending
+                } else {
+                    read_export_page(archive, filenames, source_index)?
+                };
+            if page_index != source_index {
+                return Err("Comic export page order became inconsistent".to_string());
+            }
+
+            let pair_candidate = spread_settings.dual_page_mode
+                && source_index + 1 < filenames.len()
+                && match spread_settings.spread_mode {
+                    SpreadMode::Aligned => {
+                        spread_settings.aligned_spreads.has_pair_start(source_index)
+                    }
+                    SpreadMode::Custom => {
+                        spread_settings.custom_spreads.has_pair_start(source_index)
+                    }
+                };
+            let mut paired_filename = None;
+            let mut output_image = image.clone();
+            let mut output_extension =
+                image_extension(&filename, &image).unwrap_or_else(|| "img".to_string());
+
+            if pair_candidate {
+                let second = read_export_page(archive, filenames, source_index + 1)?;
+                network_bytes = second.3;
+                let force_pair = spread_settings.spread_mode == SpreadMode::Custom;
+                if let Some(stitched) = compose_pair_if_applicable(
+                    &image,
+                    &second.2,
+                    force_pair,
+                    !spread_settings.right_to_left,
+                )? {
+                    output_image = stitched;
+                    output_extension = "png".to_string();
+                    paired_filename = Some(second.1);
+                } else {
+                    pending_image = Some(second);
+                }
+            }
+
+            let entry_name = format!("{:04}.{output_extension}", output_index + 1);
+            zip.start_file(&entry_name, options)
                 .map_err(|error| error.to_string())?;
-            zip.write_all(&image).map_err(|error| error.to_string())?;
+            if let Some(second_filename) = paired_filename {
+                zip.write_all(&output_image)
+                    .map_err(|error| error.to_string())?;
+                exported_pages.push(merged_page_metadata(
+                    &manifest,
+                    &filename,
+                    &second_filename,
+                    &entry_name,
+                ));
+                source_index += 2;
+            } else {
+                zip.write_all(&image).map_err(|error| error.to_string())?;
+                exported_pages.push(single_page_metadata(&manifest, &filename, &entry_name));
+                source_index += 1;
+            };
+
+            output_index += 1;
             let mut progress = progress
                 .lock()
                 .map_err(|_| "Comic export progress state was poisoned".to_string())?;
-            progress.completed_pages = index + 1;
+            progress.completed_pages = source_index;
             progress.current_page = None;
             if is_web_archive {
                 progress.network_bytes = network_bytes.saturating_sub(initial_network_bytes);
@@ -88,6 +202,11 @@ pub(super) fn export_comic_as_cbz(
             ctx.request_repaint();
         }
 
+        manifest.pages = exported_pages;
+        let mut reading = manifest.reading.unwrap_or_default();
+        reading.dual_page_mode = false;
+        reading.spread_mode = SpreadMode::Aligned;
+        manifest.reading = Some(reading);
         manifest.meta.web_archive = false;
         manifest.external_pages = None;
         let manifest = toml::to_string_pretty(&manifest).map_err(|error| error.to_string())?;
@@ -102,6 +221,132 @@ pub(super) fn export_comic_as_cbz(
         .persist(output_path)
         .map_err(|error| error.error.to_string())?;
     Ok(())
+}
+
+fn is_gif(data: &[u8]) -> bool {
+    image::guess_format(data).is_ok_and(|format| format == image::ImageFormat::Gif)
+}
+
+fn read_export_page(
+    archive: &Arc<Mutex<ImageArchive>>,
+    filenames: &[String],
+    index: usize,
+) -> Result<(usize, String, Vec<u8>, u64), String> {
+    let filename = filenames
+        .get(index)
+        .ok_or_else(|| format!("Page index {index} is out of bounds"))?
+        .clone();
+    let mut archive = archive
+        .lock()
+        .map_err(|_| "Comic archive lock was poisoned".to_string())?;
+    let image = archive
+        .backend
+        .read_image_by_name_sync(&filename)
+        .map_err(|error| format!("Failed to read page {filename}: {error}"))?;
+    let network_bytes = archive.backend.network_bytes_downloaded();
+    Ok((index, filename, image, network_bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{compose_pair_if_applicable, compose_spread_images};
+    use image::{DynamicImage, GenericImageView, ImageBuffer, ImageFormat, Rgba};
+    use std::io::Cursor;
+
+    fn png_bytes(color: Rgba<u8>) -> Vec<u8> {
+        let image = ImageBuffer::from_pixel(1, 1, color);
+        let mut bytes = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(image)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    #[test]
+    fn spread_composition_places_pages_in_reading_order() {
+        let first = DynamicImage::ImageRgba8(ImageBuffer::from_pixel(1, 1, Rgba([255, 0, 0, 255])));
+        let second =
+            DynamicImage::ImageRgba8(ImageBuffer::from_pixel(1, 1, Rgba([0, 0, 255, 255])));
+
+        let spread = compose_spread_images(&first, &second, false);
+
+        assert_eq!(spread.dimensions(), (2, 1));
+        assert_eq!(spread.get_pixel(0, 0), Rgba([0, 0, 255, 255]));
+        assert_eq!(spread.get_pixel(1, 0), Rgba([255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn gif_pages_are_never_composed_even_when_forced() {
+        let gif = b"GIF89a";
+        let page = png_bytes(Rgba([255, 0, 0, 255]));
+
+        assert_eq!(
+            compose_pair_if_applicable(gif, &page, true, true).unwrap(),
+            None
+        );
+    }
+}
+
+fn image_extension(filename: &str, data: &[u8]) -> Option<String> {
+    filename
+        .split(['?', '#'])
+        .next()
+        .and_then(|name| std::path::Path::new(name).extension())
+        .and_then(|extension| extension.to_str())
+        .filter(|extension| {
+            !extension.is_empty() && extension.chars().all(|ch| ch.is_ascii_alphanumeric())
+        })
+        .map(str::to_ascii_lowercase)
+        .or_else(|| {
+            image::guess_format(data)
+                .ok()
+                .and_then(|format| format.extensions_str().first().map(|ext| ext.to_string()))
+        })
+}
+
+fn single_page_metadata(manifest: &Manifest, source: &str, output: &str) -> PageMetadata {
+    let mut page = manifest
+        .pages
+        .iter()
+        .find(|page| page.filename == source)
+        .cloned()
+        .unwrap_or_default();
+    page.filename = output.to_string();
+    page.stitch_with_next = false;
+    page
+}
+
+fn merged_page_metadata(
+    manifest: &Manifest,
+    first_source: &str,
+    second_source: &str,
+    output: &str,
+) -> PageMetadata {
+    let mut first = single_page_metadata(manifest, first_source, output);
+    let second = manifest
+        .pages
+        .iter()
+        .find(|page| page.filename == second_source);
+    if let Some(second) = second {
+        if first.title.is_empty() {
+            first.title = second.title.clone();
+        } else if !second.title.is_empty() {
+            first.title = format!("{} / {}", first.title, second.title);
+        }
+        if !second.note.is_empty() {
+            if first.note.is_empty() {
+                first.note = second.note.clone();
+            } else {
+                first.note = format!("{}\n\n{}", first.note, second.note);
+            }
+        }
+        for tag in &second.tags {
+            if !first.tags.contains(tag) {
+                first.tags.push(tag.clone());
+            }
+        }
+    }
+    first
 }
 
 pub(super) fn format_bytes(bytes: u64) -> String {

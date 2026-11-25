@@ -193,7 +193,7 @@ impl CBZViewerApp {
                     right_to_left: self.image_view_mode.right_to_left,
                     dual_page_mode: self.image_view_mode.double_page_mode,
                     spread_mode: self.image_view_mode.spread_mode,
-                    spread_alignment: self.image_view_mode.spread_alignment,
+                    aligned_spreads: self.image_view_mode.aligned_spreads.clone(),
                     custom_spreads: self.image_view_mode.custom_spreads.clone(),
                 };
                 let (selected_page, action) =

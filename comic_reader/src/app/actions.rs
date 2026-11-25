@@ -1,6 +1,6 @@
 //! Dispatches user actions from the UI to reader and archive operations.
 
-use super::export::export_comic_as_cbz;
+use super::export::{SpreadExportSettings, compose_pair_if_applicable, export_comic_as_cbz};
 use super::{CBZViewerApp, ComicExportProgress};
 use crate::prelude::*;
 
@@ -65,6 +65,10 @@ impl CBZViewerApp {
             let archive = self.archive.clone();
             let filenames = self.filenames.clone();
             let current_page = self.current_page;
+            let total_pages = self.total_pages;
+            let paired_page = self.image_view_mode.paired_page(current_page, total_pages);
+            let force_pair = self.image_view_mode.spread_mode == SpreadMode::Custom;
+            let first_on_left = !self.image_view_mode.right_to_left;
             // Spawn a background task to avoid blocking the UI
             tokio::spawn(async move {
                 if let Some(archive_mutex) = archive {
@@ -83,28 +87,76 @@ impl CBZViewerApp {
                     // Lock the archive, extract what is needed, and drop the guard before await
                     let image_data = {
                         let mut archive_guard = archive_clone.lock().unwrap();
-                        // Clone the data needed for the async call
                         let filename_owned = filename_clone.clone();
-                        // Call the async function and await it while holding the lock
-                        // If possible, refactor read_image_by_name to not borrow self
                         futures::executor::block_on(
                             archive_guard.read_image_by_name(&filename_owned),
                         )
                     };
 
                     if let Ok(image) = image_data {
-                        let image_vec: Vec<u8> = image.into();
+                        let mut image_vec: Vec<u8> = image.into();
 
                         use std::path::Path;
                         let basename = Path::new(&filename)
                             .file_name()
                             .and_then(|n| n.to_str())
                             .unwrap_or(&filename);
-                        log::info!("Saving image as {}", basename);
+                        let mut save_name = basename.to_string();
+
+                        if let Some(second_page) = paired_page {
+                            if let Some(second_filename) =
+                                filenames.as_ref().and_then(|pages| pages.get(second_page))
+                            {
+                                let second_data = {
+                                    let mut archive_guard = archive_clone.lock().unwrap();
+                                    futures::executor::block_on(
+                                        archive_guard.read_image_by_name(second_filename),
+                                    )
+                                };
+                                let second_data = match second_data {
+                                    Ok(image) => Vec::<u8>::from(image),
+                                    Err(error) => {
+                                        if let Ok(mut logger) = ui_logger.lock() {
+                                            logger.error(
+                                                format!("Failed to read stitched page: {error}"),
+                                                None,
+                                            );
+                                        }
+                                        return;
+                                    }
+                                };
+
+                                match compose_pair_if_applicable(
+                                    &image_vec,
+                                    &second_data,
+                                    force_pair,
+                                    first_on_left,
+                                ) {
+                                    Ok(Some(stitched)) => {
+                                        image_vec = stitched;
+                                        let stem = Path::new(basename)
+                                            .file_stem()
+                                            .and_then(|name| name.to_str())
+                                            .unwrap_or(basename);
+                                        save_name = format!("{stem}-spread.png");
+                                    }
+                                    Ok(None) => {}
+                                    Err(error) => {
+                                        if let Ok(mut logger) = ui_logger.lock() {
+                                            logger.error(
+                                                format!("Failed to stitch pages: {error}"),
+                                                None,
+                                            );
+                                        }
+                                        return;
+                                    }
+                                }
+                            }
+                        }
 
                         if let Some(save_path) = rfd::FileDialog::new()
                             .set_title("Save Image")
-                            .set_file_name(basename)
+                            .set_file_name(&save_name)
                             .save_file()
                         {
                             use tokio::io::AsyncWriteExt;
@@ -175,10 +227,18 @@ impl CBZViewerApp {
                 }));
                 self.comic_export_progress = Some(Arc::clone(&progress));
                 let is_web_archive = self.is_web_archive;
+                let spread_settings = SpreadExportSettings {
+                    dual_page_mode: self.image_view_mode.double_page_mode,
+                    spread_mode: self.image_view_mode.spread_mode,
+                    right_to_left: self.image_view_mode.right_to_left,
+                    aligned_spreads: self.image_view_mode.aligned_spreads.clone(),
+                    custom_spreads: self.image_view_mode.custom_spreads.clone(),
+                };
                 tokio::task::spawn_blocking(move || {
                     let result = export_comic_as_cbz(
                         &archive,
                         &filenames,
+                        &spread_settings,
                         &output_path,
                         &progress,
                         is_web_archive,

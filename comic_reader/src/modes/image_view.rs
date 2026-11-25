@@ -16,6 +16,7 @@ pub(crate) struct ImageViewMode {
     pub(crate) double_page_mode: bool,
     pub(crate) spread_mode: SpreadMode,
     pub(crate) spread_alignment: SpreadAlignment,
+    pub(crate) aligned_spreads: CustomSpreadLayout,
     pub(crate) custom_spreads: CustomSpreadLayout,
     pub(crate) right_to_left: bool,
     pub(crate) has_initialised_zoom: bool,
@@ -32,6 +33,7 @@ impl ImageViewMode {
             double_page_mode: DEFAULT_DUAL_PAGE_MODE,
             spread_mode: SpreadMode::default(),
             spread_alignment: SpreadAlignment::default(),
+            aligned_spreads: CustomSpreadLayout::default(),
             custom_spreads: CustomSpreadLayout::default(),
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
             has_initialised_zoom: false,
@@ -56,7 +58,7 @@ impl ImageViewMode {
 
     pub(crate) fn spread_start(&self, page: usize) -> usize {
         match self.spread_mode {
-            SpreadMode::Aligned => self.spread_alignment.spread_start(page),
+            SpreadMode::Aligned => self.aligned_spreads.spread_start(page),
             SpreadMode::Custom => self.custom_spreads.spread_start(page),
         }
     }
@@ -66,9 +68,10 @@ impl ImageViewMode {
             return None;
         }
         match self.spread_mode {
-            SpreadMode::Aligned => (self.spread_alignment.is_spread_start(page)
-                && page.checked_add(1).is_some_and(|next| next < total_pages))
-            .then(|| page + 1),
+            SpreadMode::Aligned => self
+                .aligned_spreads
+                .second_page(page)
+                .filter(|next| *next < total_pages),
             SpreadMode::Custom => self
                 .custom_spreads
                 .second_page(page)
@@ -143,11 +146,14 @@ impl ImageViewMode {
             };
 
             let should_pair = self.paired_page(current_page, total_pages).is_some()
-                && (self.spread_mode == SpreadMode::Custom
-                    || matches!(
-                        (&loaded1, &loaded2),
-                        (Some(first), Some(second)) if same_resolution(first, second)
-                    ));
+                && matches!(
+                    (&loaded1, &loaded2),
+                    (Some(first), Some(second))
+                        if !matches!(&first.image, PageImage::AnimatedGif { .. })
+                            && !matches!(&second.image, PageImage::AnimatedGif { .. })
+                            && (self.spread_mode == SpreadMode::Custom
+                                || same_resolution(first, second))
+                );
             let total_size = if should_pair {
                 if let (Some(l1), Some(l2)) = (&loaded1, &loaded2) {
                     let (w1, h1) = l1.image.dimensions();
