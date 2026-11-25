@@ -126,33 +126,20 @@ impl ImageViewMode {
 
             let response = ui.allocate_rect(image_area, egui::Sense::click_and_drag());
 
+            let second_page = self.paired_page(current_page, total_pages);
             let (loaded1, loaded2, single_loaded) = {
                 let mut image_lru = image_lru.lock().unwrap();
-                let page2 = if current_page + 1 < total_pages {
-                    current_page + 1
-                } else {
-                    usize::MAX
-                };
-
                 (
                     image_lru.get(&current_page).cloned(),
-                    if page2 != usize::MAX {
-                        image_lru.get(&page2).cloned()
-                    } else {
-                        None
-                    },
+                    second_page.and_then(|page| image_lru.get(&page).cloned()),
                     image_lru.get(&current_page).cloned(),
                 )
             };
 
-            let should_pair = self.paired_page(current_page, total_pages).is_some()
+            let should_pair = second_page.is_some()
                 && matches!(
                     (&loaded1, &loaded2),
-                    (Some(first), Some(second))
-                        if !matches!(&first.image, PageImage::AnimatedGif { .. })
-                            && !matches!(&second.image, PageImage::AnimatedGif { .. })
-                            && (self.spread_mode == SpreadMode::Custom
-                                || same_resolution(first, second))
+                    (Some(first), Some(second)) if can_render_pair(first, second)
                 );
             let total_size = if should_pair {
                 if let (Some(l1), Some(l2)) = (&loaded1, &loaded2) {
@@ -244,8 +231,9 @@ impl ImageViewMode {
     }
 }
 
-pub(crate) fn same_resolution(first: &LoadedPage, second: &LoadedPage) -> bool {
-    first.image.dimensions() == second.image.dimensions()
+fn can_render_pair(first: &LoadedPage, second: &LoadedPage) -> bool {
+    !matches!(&first.image, PageImage::AnimatedGif { .. })
+        && !matches!(&second.image, PageImage::AnimatedGif { .. })
 }
 
 fn horizontal_page_action(
@@ -271,8 +259,9 @@ fn horizontal_page_action(
 
 #[cfg(test)]
 mod tests {
-    use super::horizontal_page_action;
-    use crate::modes::ModeAction;
+    use super::{can_render_pair, horizontal_page_action};
+    use crate::{cache::image_cache::PageImage, modes::ModeAction, prelude::LoadedPage};
+    use image::{DynamicImage, RgbaImage};
 
     #[test]
     fn horizontal_page_keys_follow_reading_direction() {
@@ -305,5 +294,34 @@ mod tests {
             horizontal_page_action(false, true, true, false),
             Some(ModeAction::NextPage)
         );
+    }
+
+    #[test]
+    fn image_view_pairs_static_pages_with_different_resolutions() {
+        let first = test_page(0, 100, 100);
+        let second = test_page(1, 200, 100);
+
+        assert!(can_render_pair(&first, &second));
+    }
+
+    #[test]
+    fn image_view_does_not_pair_animated_gif_pages() {
+        let first = test_page(0, 100, 100);
+        let mut second = test_page(1, 200, 100);
+        second.image = PageImage::AnimatedGif {
+            frames: Vec::new(),
+            delays: Vec::new(),
+            start_time: std::time::Instant::now(),
+        };
+
+        assert!(!can_render_pair(&first, &second));
+    }
+
+    fn test_page(index: usize, width: u32, height: u32) -> LoadedPage {
+        LoadedPage {
+            image: PageImage::Static(DynamicImage::ImageRgba8(RgbaImage::new(width, height))),
+            index,
+            filename: format!("{index}.png"),
+        }
     }
 }

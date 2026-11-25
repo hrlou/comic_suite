@@ -15,26 +15,21 @@ lru = "0.12.3"
 zip = "0.6.6"
 eframe = "0.31.1"
 egui = "0.31.1"
-egui_extras = "0.31.1"
 fontdb = "0.23"
 rfd = "0.14.1"
-winapi = { version = "0.3.9", features = ["winuser", "windef"] }
-mime_guess = "2.0.4"
 thiserror = "1.0.61"
 toml = "0.8.12"
 serde = { version = "1.0.203", features = ["derive"] }
 directories = "6.0"
-base64ct = "1.7.0"
 tempfile = "3.10.1"
 which = "8.0.0"
 webp-animation = { version = "0.9.0", optional = true }
-async-trait = "0.1.88"
 sysinfo = "0.36.1"
 
 [build-dependencies]
 winres = "0.1.12"
 embed-resource = "2.4.1"
-which = "6"
+which = "8"
 
 [[bin]]
 name = "comic_reader"
