@@ -350,7 +350,9 @@ fn handle_thumbnail_grid_input(
 
 #[cfg(test)]
 mod tests {
-    use super::{handle_thumbnail_grid_input, thumbnail_pages_for_item};
+    use super::{
+        handle_thumbnail_grid_input, pending_thumbnail_spinner_rect, thumbnail_pages_for_item,
+    };
     use crate::modes::{CustomSpreadLayout, ModeAction, grid::grid_item_order};
     use crate::prelude::{PageMetadata, SpreadAlignment, SpreadMode};
 
@@ -452,6 +454,36 @@ mod tests {
     }
 
     #[test]
+    fn stitched_thumbnail_shows_at_most_one_loading_spinner() {
+        let spread = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 100.0));
+        let page_rects = [
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(100.0, 100.0)),
+            egui::Rect::from_min_max(egui::pos2(100.0, 0.0), egui::pos2(200.0, 100.0)),
+        ];
+
+        assert_eq!(
+            pending_thumbnail_spinner_rect(spread, page_rects, false, Some(false)),
+            Some(spread)
+        );
+        assert_eq!(
+            pending_thumbnail_spinner_rect(spread, page_rects, false, Some(true)),
+            Some(page_rects[0])
+        );
+        assert_eq!(
+            pending_thumbnail_spinner_rect(spread, page_rects, true, Some(false)),
+            Some(page_rects[1])
+        );
+        assert_eq!(
+            pending_thumbnail_spinner_rect(spread, page_rects, true, Some(true)),
+            None
+        );
+        assert_eq!(
+            pending_thumbnail_spinner_rect(spread, page_rects, false, None),
+            Some(spread)
+        );
+    }
+
+    #[test]
     fn right_to_left_thumbnail_rows_render_in_reverse_page_order() {
         assert_eq!(grid_item_order(0, 5, true), vec![4, 3, 2, 1, 0]);
         assert_eq!(grid_item_order(5, 10, true), vec![9, 8, 7, 6, 5]);
@@ -528,7 +560,7 @@ impl ThumbnailMode {
         } else {
             [rect, egui::Rect::NOTHING]
         };
-        self.draw_page_thumbnail(
+        let first_ready = self.draw_page_thumbnail(
             ui,
             page_idx,
             page_rects[0],
@@ -536,7 +568,7 @@ impl ThumbnailMode {
             textures,
             source,
         );
-        if let Some(second_page_idx) = second_page_idx {
+        let second_ready = second_page_idx.map(|second_page_idx| {
             self.draw_page_thumbnail(
                 ui,
                 second_page_idx,
@@ -544,7 +576,12 @@ impl ThumbnailMode {
                 thumbnail_size,
                 textures,
                 source,
-            );
+            )
+        });
+        if let Some(spinner_rect) =
+            pending_thumbnail_spinner_rect(rect, page_rects, first_ready, second_ready)
+        {
+            ui.put(spinner_rect, egui::Spinner::new());
         }
 
         let response = ui.interact(
@@ -581,7 +618,7 @@ impl ThumbnailMode {
         thumbnail_size: u32,
         textures: &Arc<Mutex<GridTextureCache>>,
         source: &ThumbnailSource,
-    ) {
+    ) -> bool {
         if ui.is_rect_visible(rect) {
             loading::ensure_thumbnail_loaded(
                 self.thumbnail_cache.clone(),
@@ -602,9 +639,25 @@ impl ThumbnailMode {
                 egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
             );
+            true
         } else {
-            ui.put(rect, egui::Spinner::new());
+            false
         }
+    }
+}
+
+fn pending_thumbnail_spinner_rect(
+    spread_rect: egui::Rect,
+    page_rects: [egui::Rect; 2],
+    first_ready: bool,
+    second_ready: Option<bool>,
+) -> Option<egui::Rect> {
+    match (first_ready, second_ready) {
+        (false, Some(false)) => Some(spread_rect),
+        (false, Some(true)) => Some(page_rects[0]),
+        (true, Some(false)) => Some(page_rects[1]),
+        (false, None) => Some(spread_rect),
+        (true, _) => None,
     }
 }
 
