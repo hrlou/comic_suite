@@ -100,9 +100,12 @@ impl ThumbnailMode {
                 layout.columns,
                 source.right_to_left,
             );
-            if input_action != ModeAction::None {
-                action = input_action;
-            }
+            action = map_thumbnail_action(
+                input_action,
+                total_pages,
+                source.dual_page_mode,
+                spread_layout,
+            );
             let pointer_moved = ctx.input(|input| input.pointer.delta() != egui::Vec2::ZERO);
             let row_height = layout.thumbnail_size as f32 + GRID_BORDER;
             let previous_anchor = ctx.data(|data| {
@@ -150,11 +153,12 @@ impl ThumbnailMode {
                         &textures,
                         &source,
                     ) {
-                        action = ModeAction::SelectPage(if source.dual_page_mode {
-                            page_at_spread(selected_item, spread_layout, total_pages)
-                        } else {
-                            selected_item
-                        });
+                        action = ModeAction::SelectPage(page_for_grid_item(
+                            selected_item,
+                            total_pages,
+                            source.dual_page_mode,
+                            spread_layout,
+                        ));
                     }
                 },
             );
@@ -201,12 +205,43 @@ impl ThumbnailMode {
                 .textures
                 .retain(|page, _| (first_page..last_page).contains(page));
         });
-        let current_page = if source.dual_page_mode {
-            page_at_spread(selected_item, spread_layout, total_pages)
-        } else {
-            selected_item
-        };
+        let current_page = page_for_grid_item(
+            selected_item,
+            total_pages,
+            source.dual_page_mode,
+            spread_layout,
+        );
         (current_page.min(total_pages.saturating_sub(1)), action)
+    }
+}
+
+fn map_thumbnail_action(
+    action: ModeAction,
+    total_pages: usize,
+    dual_page_mode: bool,
+    spread_layout: &CustomSpreadLayout,
+) -> ModeAction {
+    match action {
+        ModeAction::SelectPage(item_idx) => ModeAction::SelectPage(page_for_grid_item(
+            item_idx,
+            total_pages,
+            dual_page_mode,
+            spread_layout,
+        )),
+        action => action,
+    }
+}
+
+fn page_for_grid_item(
+    item_idx: usize,
+    total_pages: usize,
+    dual_page_mode: bool,
+    spread_layout: &CustomSpreadLayout,
+) -> usize {
+    if dual_page_mode {
+        page_at_spread(item_idx, spread_layout, total_pages)
+    } else {
+        item_idx
     }
 }
 
@@ -286,7 +321,8 @@ fn handle_thumbnail_grid_input(
 #[cfg(test)]
 mod tests {
     use super::{
-        handle_thumbnail_grid_input, pending_thumbnail_spinner_rect, thumbnail_pages_for_item,
+        handle_thumbnail_grid_input, map_thumbnail_action, pending_thumbnail_spinner_rect,
+        thumbnail_pages_for_item,
     };
     use crate::modes::{CustomSpreadLayout, ModeAction, grid::grid_item_order};
     use crate::prelude::{PageMetadata, SpreadAlignment};
@@ -357,6 +393,38 @@ mod tests {
             thumbnail_pages_for_item(2, 5, true, &custom_spreads),
             (3, None)
         );
+    }
+
+    #[test]
+    fn keyboard_selection_opens_the_first_page_of_a_custom_spread() {
+        let filenames = (1..=5)
+            .map(|page| format!("{page}.jpg"))
+            .collect::<Vec<_>>();
+        let spread_layout = CustomSpreadLayout::from_manifest(
+            &filenames,
+            &[PageMetadata {
+                filename: "2.jpg".into(),
+                stitch_with_next: true,
+                ..PageMetadata::default()
+            }],
+        );
+        let context = egui::Context::default();
+        let mut selected_item = 2;
+        let mut input = egui::RawInput::default();
+        input.events.push(egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        context.begin_pass(input);
+
+        let (_, action) = handle_thumbnail_grid_input(&context, &mut selected_item, 4, 3, false);
+        let action = map_thumbnail_action(action, 5, true, &spread_layout);
+
+        assert_eq!(action, ModeAction::SelectPage(3));
+        let _ = context.end_pass();
     }
 
     #[test]

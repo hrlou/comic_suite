@@ -12,6 +12,9 @@ pub struct ManifestEditorState {
     url_error: Option<String>,
     conversion_confirmation: bool,
     dirty: bool,
+    manifest_text_editor_open: bool,
+    manifest_text: String,
+    manifest_text_error: Option<String>,
     previews: Arc<Mutex<HashMap<String, Result<DynamicImage, String>>>>,
     loading_previews: Arc<Mutex<HashSet<String>>>,
     preview_textures: HashMap<String, TextureHandle>,
@@ -29,6 +32,9 @@ impl Default for ManifestEditorState {
             url_error: None,
             conversion_confirmation: false,
             dirty: false,
+            manifest_text_editor_open: false,
+            manifest_text: String::new(),
+            manifest_text_error: None,
             previews: Arc::new(Mutex::new(HashMap::new())),
             loading_previews: Arc::new(Mutex::new(HashSet::new())),
             preview_textures: HashMap::new(),
@@ -57,6 +63,9 @@ impl ManifestEditorState {
         self.url_dialog = None;
         self.url_error = None;
         self.conversion_confirmation = false;
+        self.manifest_text_editor_open = false;
+        self.manifest_text.clear();
+        self.manifest_text_error = None;
         self.staged_assets.clear();
         self.dirty = false;
     }
@@ -116,9 +125,10 @@ impl<'a> ManifestEditor<'a> {
         let mut saved = false;
         let mut discard = false;
         let mut exit = false;
+        let mut open_manifest_text_editor = false;
         let mut request_local_page_picker = false;
         let mut url_submission = None;
-        let mut store_locally_change = None;
+        let mut store_locally_changes = Vec::new();
         let mut refresh_local_copy = None;
         let mut actions_changed = false;
         let mut pages_field_rect = None;
@@ -147,8 +157,18 @@ impl<'a> ManifestEditor<'a> {
                 {
                     saved = true;
                 }
+                if ui.button("Edit Manifest").clicked() {
+                    open_manifest_text_editor = true;
+                }
             });
         });
+        if open_manifest_text_editor {
+            self.state.manifest_text = toml::to_string_pretty(manifest).map_err(|error| {
+                AppError::Other(format!("Could not serialize the comic manifest: {error}"))
+            })?;
+            self.state.manifest_text_error = None;
+            self.state.manifest_text_editor_open = true;
+        }
         ui.separator();
 
         egui::ScrollArea::vertical()
@@ -606,8 +626,7 @@ impl<'a> ManifestEditor<'a> {
                                 &mut page.store_locally,
                                 true,
                             ) {
-                                store_locally_change =
-                                    Some((source.clone(), page.store_locally));
+                                store_locally_changes.push((source.clone(), page.store_locally));
                                 changed = true;
                             }
                             if page.store_locally && ui.button("Refresh local copy").clicked() {
@@ -720,6 +739,101 @@ impl<'a> ManifestEditor<'a> {
             });
 
         let overlay_anchor = pages_field_rect.unwrap_or_else(|| ui.max_rect());
+        if self.state.manifest_text_editor_open {
+            let mut apply = false;
+            let mut cancel = false;
+            let mut open = self.state.manifest_text_editor_open;
+            egui::Window::new("Edit manifest TOML")
+                .id(egui::Id::new("manifest-text-editor-window-v2"))
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_size(egui::vec2(820.0, 520.0))
+                .min_width(460.0)
+                .min_height(340.0)
+                .max_height(680.0)
+                .show(ui.ctx(), |ui| {
+                    ui.label(
+                        "Apply validates and updates the draft. Use Save Changes to write it to the comic.",
+                    );
+                    let editor_height = (ui.available_height() - 44.0).max(240.0);
+                    let response = egui::ScrollArea::vertical()
+                        .id_salt("manifest-text-editor-scroll")
+                        .auto_shrink([false, true])
+                        .max_height(editor_height.min(400.0))
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::multiline(&mut self.state.manifest_text)
+                                    .font(egui::TextStyle::Monospace)
+                                    .code_editor()
+                                    .desired_rows(24)
+                                    .desired_width(ui.available_width()),
+                            )
+                        })
+                        .inner;
+                    if response.changed() {
+                        self.state.manifest_text_error = None;
+                    }
+                    if let Some(error) = &self.state.manifest_text_error {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Apply to Draft").clicked() {
+                            apply = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
+                    if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                        cancel = true;
+                    }
+                });
+            if cancel {
+                open = false;
+                self.state.manifest_text_error = None;
+            } else if apply {
+                match toml::from_str::<Manifest>(&self.state.manifest_text) {
+                    Ok(mut edited_manifest) => {
+                        let mut edited_filenames = self.archive.backend.list_images();
+                        for page in &edited_manifest.pages {
+                            if crate::prelude::is_remote_source(&page.filename)
+                                && !edited_filenames.contains(&page.filename)
+                            {
+                                edited_filenames.push(page.filename.clone());
+                            }
+                        }
+                        edited_manifest.synchronize_pages(&edited_filenames);
+                        for page in &edited_manifest.pages {
+                            let was_stored = manifest
+                                .pages
+                                .iter()
+                                .find(|current| current.filename == page.filename)
+                                .is_some_and(|current| current.store_locally);
+                            if was_stored != page.store_locally
+                                && crate::prelude::is_remote_source(&page.filename)
+                            {
+                                store_locally_changes
+                                    .push((page.filename.clone(), page.store_locally));
+                            }
+                        }
+                        *manifest = edited_manifest;
+                        if self.state.selected_page.as_ref().is_some_and(|selected| {
+                            !manifest.pages.iter().any(|page| &page.filename == selected)
+                        }) {
+                            self.state.selected_page = None;
+                        }
+                        self.state.dirty = true;
+                        open = false;
+                        self.state.manifest_text_error = None;
+                    }
+                    Err(error) => {
+                        self.state.manifest_text_error = Some(error.to_string());
+                    }
+                }
+            }
+            self.state.manifest_text_editor_open = open;
+        }
         if let Some(action) = self.state.url_dialog {
             let mut submit = false;
             let mut cancel = false;
@@ -819,15 +933,15 @@ impl<'a> ManifestEditor<'a> {
             return Ok(ManifestEditorAction::Exit);
         }
 
-        let new_snapshot = if let Some((source, true)) = &store_locally_change {
-            let path = crate::prelude::remote_page_snapshot_path(source);
-            self.archive
-                .read_archive_asset_sync(&path)?
-                .is_none()
-                .then_some(path)
-        } else {
-            None
-        };
+        let mut new_snapshots = Vec::new();
+        for (source, store_locally) in &store_locally_changes {
+            if *store_locally {
+                let path = crate::prelude::remote_page_snapshot_path(source);
+                if self.archive.read_archive_asset_sync(&path)?.is_none() {
+                    new_snapshots.push(path);
+                }
+            }
+        }
         let new_refreshed_snapshot = if let Some(source) = &refresh_local_copy {
             let path = crate::prelude::remote_page_snapshot_path(source);
             self.archive
@@ -884,7 +998,10 @@ impl<'a> ManifestEditor<'a> {
             }
         }
 
-        if let Some((source, store_locally)) = store_locally_change {
+        for (source, store_locally) in store_locally_changes {
+            let new_snapshot = store_locally
+                .then(|| crate::prelude::remote_page_snapshot_path(&source))
+                .filter(|path| new_snapshots.contains(path));
             editor.set_store_locally(&source, store_locally).await?;
             if let Some(asset) = new_snapshot {
                 if !self.state.staged_assets.contains(&asset) {

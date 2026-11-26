@@ -184,6 +184,7 @@ Please open an issue or pull request on GitHub.
 ## TODO
 
  - Command line tool for creating and modifying comics, which can be used by external programs to generate compliant comics
+ - Fix stitching, maybe with a field which is an array of stitches [ (2, 3), (6, 7), ...]
 
 ---
 

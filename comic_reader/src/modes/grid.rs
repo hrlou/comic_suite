@@ -208,20 +208,45 @@ pub(crate) fn move_grid_selection(
     }
 
     let selected = selected.min(count - 1);
-    let (previous, next) = if right_to_left {
-        (right, left)
+    let columns = columns.max(1);
+    let row = selected / columns;
+    let row_start = row * columns;
+    let row_len = (count - row_start).min(columns);
+    let column_in_row = selected - row_start;
+    let visual_column = if right_to_left {
+        row_len - 1 - column_in_row
     } else {
-        (left, right)
+        column_in_row
     };
 
-    if previous {
-        selected.saturating_sub(1)
-    } else if next {
-        selected.saturating_add(1).min(count - 1)
-    } else if up {
-        selected.saturating_sub(columns.max(1))
-    } else if down {
-        selected.saturating_add(columns.max(1)).min(count - 1)
+    if left || right {
+        let target_column = if left {
+            visual_column.saturating_sub(1)
+        } else {
+            (visual_column + 1).min(row_len - 1)
+        };
+        if (left && visual_column == 0) || (right && visual_column + 1 == row_len) {
+            return selected;
+        }
+        let target_index = if right_to_left {
+            row_start + row_len - 1 - target_column
+        } else {
+            row_start + target_column
+        };
+        target_index
+    } else if up || down {
+        if (up && row == 0) || (down && row + 1 >= count.div_ceil(columns)) {
+            return selected;
+        }
+        let target_row = if up { row - 1 } else { row + 1 };
+        let target_start = target_row * columns;
+        let target_len = (count - target_start).min(columns);
+        let target_column = visual_column.min(target_len - 1);
+        if right_to_left {
+            target_start + target_len - 1 - target_column
+        } else {
+            target_start + target_column
+        }
     } else {
         selected
     }
@@ -267,6 +292,38 @@ mod tests {
         assert_eq!(
             move_grid_selection(0, 10, 5, true, false, false, false, false),
             0
+        );
+    }
+
+    #[test]
+    fn horizontal_navigation_follows_visual_cells_without_wrapping_rows() {
+        assert_eq!(
+            move_grid_selection(4, 10, 5, false, true, false, false, false),
+            4
+        );
+        assert_eq!(
+            move_grid_selection(5, 10, 5, true, false, false, false, false),
+            5
+        );
+        assert_eq!(
+            move_grid_selection(4, 10, 5, true, false, false, false, true),
+            4
+        );
+        assert_eq!(
+            move_grid_selection(4, 10, 5, false, true, false, false, true),
+            3
+        );
+    }
+
+    #[test]
+    fn vertical_navigation_preserves_visual_column_in_partial_rtl_rows() {
+        assert_eq!(
+            move_grid_selection(6, 7, 5, false, false, true, false, true),
+            4
+        );
+        assert_eq!(
+            move_grid_selection(4, 7, 5, false, false, false, true, true),
+            6
         );
     }
 
