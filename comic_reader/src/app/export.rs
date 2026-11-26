@@ -203,6 +203,7 @@ pub(super) fn export_comic_as_cbz(
         }
 
         manifest.pages = exported_pages;
+        manifest.stitches.clear();
         let mut reading = manifest.reading.unwrap_or_default();
         reading.dual_page_mode = false;
         reading.spread_mode = SpreadMode::Aligned;
@@ -312,7 +313,6 @@ fn single_page_metadata(manifest: &Manifest, source: &str, output: &str) -> Page
         .cloned()
         .unwrap_or_default();
     page.filename = output.to_string();
-    page.stitch_with_next = false;
     page
 }
 

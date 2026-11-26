@@ -16,6 +16,7 @@ pub struct ComicEditor<'a> {
 impl<'a> ComicEditor<'a> {
     /// Create an editor over an archive and caller-owned manifest draft.
     pub fn new(archive: &'a mut ImageArchive, draft: &'a mut Manifest) -> Self {
+        draft.synchronize_pages(&archive.list_images());
         Self { archive, draft }
     }
 
@@ -99,11 +100,9 @@ impl<'a> ComicEditor<'a> {
 
     /// Move a page between zero-based positions in the draft.
     pub fn move_page(&mut self, from: usize, to: usize) -> Result<(), ArchiveError> {
-        if from >= self.draft.pages.len() || to >= self.draft.pages.len() {
+        if !self.draft.move_page(from, to) {
             return Err(ArchiveError::IndexOutOfBounds);
         }
-        let page = self.draft.pages.remove(from);
-        self.draft.pages.insert(to, page);
         Ok(())
     }
 

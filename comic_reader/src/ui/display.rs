@@ -66,7 +66,7 @@ impl CBZViewerApp {
                     self.image_view_mode.custom_spreads =
                         crate::modes::CustomSpreadLayout::from_manifest(
                             &filenames,
-                            &archive.manifest.pages,
+                            &archive.manifest.stitches,
                         );
                     self.current_page = current_filename
                         .as_ref()

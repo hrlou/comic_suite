@@ -1,4 +1,4 @@
-use crate::prelude::{PageMetadata, SpreadAlignment};
+use crate::prelude::SpreadAlignment;
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -7,16 +7,18 @@ pub(crate) struct CustomSpreadLayout {
 }
 
 impl CustomSpreadLayout {
-    pub(crate) fn from_manifest(filenames: &[String], pages: &[PageMetadata]) -> Self {
-        let marked_pages: HashSet<&str> = pages
+    pub(crate) fn from_manifest(filenames: &[String], stitches: &[[usize; 2]]) -> Self {
+        let requested_pair_starts = stitches
             .iter()
-            .filter(|page| page.stitch_with_next)
-            .map(|page| page.filename.as_str())
-            .collect();
+            .filter_map(|[first, second]| {
+                (first.checked_add(1) == Some(*second) && *first > 0 && *second <= filenames.len())
+                    .then_some(*first - 1)
+            })
+            .collect::<HashSet<_>>();
         let mut pair_starts = vec![false; filenames.len()];
         let mut page = 0;
         while page + 1 < filenames.len() {
-            if marked_pages.contains(filenames[page].as_str())
+            if requested_pair_starts.contains(&page)
                 && !is_gif_filename(&filenames[page])
                 && !is_gif_filename(&filenames[page + 1])
             {
@@ -105,7 +107,6 @@ pub(crate) fn is_gif_filename(filename: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{CustomSpreadLayout, is_gif_filename};
-    use crate::prelude::PageMetadata;
     use crate::prelude::SpreadAlignment;
 
     #[test]
@@ -113,19 +114,7 @@ mod tests {
         let filenames = (1..=6)
             .map(|page| format!("{page}.jpg"))
             .collect::<Vec<_>>();
-        let pages = vec![
-            PageMetadata {
-                filename: "2.jpg".into(),
-                stitch_with_next: true,
-                ..PageMetadata::default()
-            },
-            PageMetadata {
-                filename: "5.jpg".into(),
-                stitch_with_next: true,
-                ..PageMetadata::default()
-            },
-        ];
-        let layout = CustomSpreadLayout::from_manifest(&filenames, &pages);
+        let layout = CustomSpreadLayout::from_manifest(&filenames, &[[2, 3], [5, 6]]);
 
         assert_eq!(layout.spread_count(), 4);
         assert_eq!(layout.page_at_spread(0), 0);
@@ -142,19 +131,7 @@ mod tests {
         let filenames = (1..=7)
             .map(|page| format!("{page}.jpg"))
             .collect::<Vec<_>>();
-        let pages = vec![
-            PageMetadata {
-                filename: "2.jpg".into(),
-                stitch_with_next: true,
-                ..PageMetadata::default()
-            },
-            PageMetadata {
-                filename: "6.jpg".into(),
-                stitch_with_next: true,
-                ..PageMetadata::default()
-            },
-        ];
-        let layout = CustomSpreadLayout::from_manifest(&filenames, &pages);
+        let layout = CustomSpreadLayout::from_manifest(&filenames, &[[2, 3], [6, 7]]);
 
         assert_eq!(layout.spread_count(), 5);
         assert_eq!(
@@ -170,24 +147,7 @@ mod tests {
         let filenames = (1..=3)
             .map(|page| format!("{page}.jpg"))
             .collect::<Vec<_>>();
-        let pages = vec![
-            PageMetadata {
-                filename: "1.jpg".into(),
-                stitch_with_next: true,
-                ..PageMetadata::default()
-            },
-            PageMetadata {
-                filename: "2.jpg".into(),
-                stitch_with_next: true,
-                ..PageMetadata::default()
-            },
-            PageMetadata {
-                filename: "3.jpg".into(),
-                stitch_with_next: true,
-                ..PageMetadata::default()
-            },
-        ];
-        let layout = CustomSpreadLayout::from_manifest(&filenames, &pages);
+        let layout = CustomSpreadLayout::from_manifest(&filenames, &[[1, 2], [2, 3], [3, 4]]);
 
         assert_eq!(layout.spread_count(), 2);
         assert_eq!(layout.second_page(0), Some(1));
@@ -203,12 +163,7 @@ mod tests {
             "3.jpg".into(),
             "4.jpg".into(),
         ];
-        let pages = vec![PageMetadata {
-            filename: "3.jpg".into(),
-            stitch_with_next: true,
-            ..PageMetadata::default()
-        }];
-        let custom = CustomSpreadLayout::from_manifest(&filenames, &pages);
+        let custom = CustomSpreadLayout::from_manifest(&filenames, &[[3, 4]]);
         let aligned = CustomSpreadLayout::from_alignment(&filenames, SpreadAlignment::Pages1And2);
 
         assert_eq!(custom.second_page(2), Some(3));

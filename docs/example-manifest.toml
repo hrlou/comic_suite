@@ -1,4 +1,5 @@
-version = 1
+version = 2
+stitches = [[2, 3]]
 
 [meta]
 title = "The Clockwork Garden"
@@ -15,7 +16,7 @@ tags = ["sample", "example"]
 
 [reading]
 dual_page_mode = true
-spread_mode = "aligned"
+spread_mode = "custom"
 spread_alignment = "2-3"
 right_to_left = true
 

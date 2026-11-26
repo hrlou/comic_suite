@@ -957,7 +957,7 @@ dependencies = [
 
 [[package]]
 name = "comic_reader"
-version = "0.1.10-beta.3"
+version = "0.1.10-beta.4"
 dependencies = [
  "comic_archive",
  "directories",

@@ -325,7 +325,7 @@ mod tests {
         thumbnail_pages_for_item,
     };
     use crate::modes::{CustomSpreadLayout, ModeAction, grid::grid_item_order};
-    use crate::prelude::{PageMetadata, SpreadAlignment};
+    use crate::prelude::SpreadAlignment;
 
     #[test]
     fn thumbnail_spreads_follow_selected_spread_alignment() {
@@ -372,14 +372,7 @@ mod tests {
         let filenames = (1..=5)
             .map(|page| format!("{page}.jpg"))
             .collect::<Vec<_>>();
-        let custom_spreads = CustomSpreadLayout::from_manifest(
-            &filenames,
-            &[PageMetadata {
-                filename: "2.jpg".into(),
-                stitch_with_next: true,
-                ..PageMetadata::default()
-            }],
-        );
+        let custom_spreads = CustomSpreadLayout::from_manifest(&filenames, &[[2, 3]]);
 
         assert_eq!(
             thumbnail_pages_for_item(0, 5, true, &custom_spreads),
@@ -400,14 +393,7 @@ mod tests {
         let filenames = (1..=5)
             .map(|page| format!("{page}.jpg"))
             .collect::<Vec<_>>();
-        let spread_layout = CustomSpreadLayout::from_manifest(
-            &filenames,
-            &[PageMetadata {
-                filename: "2.jpg".into(),
-                stitch_with_next: true,
-                ..PageMetadata::default()
-            }],
-        );
+        let spread_layout = CustomSpreadLayout::from_manifest(&filenames, &[[2, 3]]);
         let context = egui::Context::default();
         let mut selected_item = 2;
         let mut input = egui::RawInput::default();

@@ -125,7 +125,7 @@ impl CBZViewerApp {
         if let Ok(guard) = archive.lock() {
             let filenames = guard.list_images();
             new_self.image_view_mode.custom_spreads =
-                CustomSpreadLayout::from_manifest(&filenames, &guard.manifest.pages);
+                CustomSpreadLayout::from_manifest(&filenames, &guard.manifest.stitches);
             new_self.has_remote_pages = guard.manifest.has_remote_pages();
             new_self.web_cache_monitor = guard.backend.web_cache_monitor();
             apply_reading_settings(
@@ -345,7 +345,7 @@ mod tests {
         CBZViewerApp,
         cache::new_image_cache,
         modes::{CustomSpreadLayout, ImageViewMode},
-        prelude::{LoadedPage, PageMetadata, ReadingSettings, SpreadAlignment, SpreadMode},
+        prelude::{LoadedPage, ReadingSettings, SpreadAlignment, SpreadMode},
     };
     use image::{DynamicImage, RgbaImage};
 
@@ -470,14 +470,8 @@ mod tests {
         app.total_pages = filenames.len();
         app.image_view_mode.double_page_mode = true;
         app.image_view_mode.spread_mode = SpreadMode::Custom;
-        app.image_view_mode.custom_spreads = CustomSpreadLayout::from_manifest(
-            &filenames,
-            &[PageMetadata {
-                filename: "2.jpg".into(),
-                stitch_with_next: true,
-                ..PageMetadata::default()
-            }],
-        );
+        app.image_view_mode.custom_spreads =
+            CustomSpreadLayout::from_manifest(&filenames, &[[2, 3]]);
         app.image_lru = new_image_cache(8);
         {
             let mut image_lru = app.image_lru.lock().unwrap();

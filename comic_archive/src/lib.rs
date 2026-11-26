@@ -74,7 +74,7 @@ macro_rules! archive_case {
             let archive = <$archive_ty>::new($path)?;
             let mut manifest = match archive.read_manifest_string().await {
                 Ok(manifest_str) => {
-                    match $crate::model::Manifest::upgrade_from_v0_to_v1(&manifest_str) {
+                    match $crate::model::Manifest::upgrade_to_current(&manifest_str) {
                         Ok(upgraded) => upgraded,
                         Err(_) => {
                             toml::from_str(&manifest_str).unwrap_or_else(|_| Manifest::default())
@@ -84,6 +84,7 @@ macro_rules! archive_case {
                 Err(_) => Manifest::default(),
             };
             manifest.migrate_legacy_external_pages();
+            manifest.migrate_legacy_stitches(&archive.list_images());
 
             let use_temp_files = $use_temp_files && manifest.has_remote_pages();
             let backend: Box<dyn ImageArchiveTrait> = Box::new(
@@ -329,7 +330,7 @@ impl ImageArchive {
             FolderImageArchive::new(path).and_then(|archive| {
                 let mut manifest = match archive.read_manifest_string() {
                     Ok(manifest_str) => {
-                        match crate::model::Manifest::upgrade_from_v0_to_v1(&manifest_str) {
+                        match crate::model::Manifest::upgrade_to_current(&manifest_str) {
                             Ok(upgraded) => upgraded,
                             Err(_) => toml::from_str(&manifest_str)
                                 .unwrap_or_else(|_| Manifest::default()),
@@ -338,6 +339,7 @@ impl ImageArchive {
                     Err(_) => Manifest::default(),
                 };
                 manifest.migrate_legacy_external_pages();
+                manifest.migrate_legacy_stitches(&archive.list_images());
                 let backend: Box<dyn ImageArchiveTrait> = Box::new(
                     WebImageArchive::new_with_temp_files(archive, manifest.clone(), false)?,
                 );
@@ -352,7 +354,7 @@ impl ImageArchive {
                 "cbz" | "zip" => ZipImageArchive::new(path).and_then(|archive| {
                     let mut manifest = match archive.read_manifest_string() {
                         Ok(manifest_str) => {
-                            match crate::model::Manifest::upgrade_from_v0_to_v1(&manifest_str) {
+                            match crate::model::Manifest::upgrade_to_current(&manifest_str) {
                                 Ok(upgraded) => upgraded,
                                 Err(_) => toml::from_str(&manifest_str)
                                     .unwrap_or_else(|_| Manifest::default()),
@@ -361,6 +363,7 @@ impl ImageArchive {
                         Err(_) => Manifest::default(),
                     };
                     manifest.migrate_legacy_external_pages();
+                    manifest.migrate_legacy_stitches(&archive.list_images());
                     let backend: Box<dyn ImageArchiveTrait> = Box::new(
                         WebImageArchive::new_with_temp_files(archive, manifest.clone(), false)?,
                     );
@@ -374,7 +377,7 @@ impl ImageArchive {
                 "cbr" | "rar" => RarImageArchive::new(path).and_then(|archive| {
                     let mut manifest = match archive.read_manifest_string() {
                         Ok(manifest_str) => {
-                            match crate::model::Manifest::upgrade_from_v0_to_v1(&manifest_str) {
+                            match crate::model::Manifest::upgrade_to_current(&manifest_str) {
                                 Ok(upgraded) => upgraded,
                                 Err(_) => toml::from_str(&manifest_str)
                                     .unwrap_or_else(|_| Manifest::default()),
@@ -383,6 +386,7 @@ impl ImageArchive {
                         Err(_) => Manifest::default(),
                     };
                     manifest.migrate_legacy_external_pages();
+                    manifest.migrate_legacy_stitches(&archive.list_images());
                     let backend: Box<dyn ImageArchiveTrait> = Box::new(
                         WebImageArchive::new_with_temp_files(archive, manifest.clone(), false)?,
                     );
@@ -396,7 +400,7 @@ impl ImageArchive {
                 "cb7" | "7z" => SevenZipImageArchive::new(path).and_then(|archive| {
                     let mut manifest = match archive.read_manifest_string() {
                         Ok(manifest_str) => {
-                            match crate::model::Manifest::upgrade_from_v0_to_v1(&manifest_str) {
+                            match crate::model::Manifest::upgrade_to_current(&manifest_str) {
                                 Ok(upgraded) => upgraded,
                                 Err(_) => toml::from_str(&manifest_str)
                                     .unwrap_or_else(|_| Manifest::default()),
@@ -405,6 +409,7 @@ impl ImageArchive {
                         Err(_) => Manifest::default(),
                     };
                     manifest.migrate_legacy_external_pages();
+                    manifest.migrate_legacy_stitches(&archive.list_images());
                     let backend: Box<dyn ImageArchiveTrait> = Box::new(
                         WebImageArchive::new_with_temp_files(archive, manifest.clone(), false)?,
                     );

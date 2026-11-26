@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Metadata about a comic archive, such as title, author, and optional comments.
@@ -145,7 +145,7 @@ pub enum SpreadMode {
     /// Pair pages according to the selected spread alignment.
     #[default]
     Aligned,
-    /// Pair only pages explicitly marked with `stitch_with_next`.
+    /// Pair only page-number pairs listed in the manifest's `stitches` array.
     Custom,
 }
 
@@ -177,7 +177,8 @@ pub struct PageMetadata {
     pub note: String,
     /// Optional page-specific tags.
     pub tags: Vec<String>,
-    /// Whether this page should be stitched together with the following page.
+    /// Legacy stitch marker, consumed when loading older manifests.
+    #[serde(default, skip_serializing)]
     pub stitch_with_next: bool,
     /// Keep a remote page's downloaded image bytes inside this comic.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -185,7 +186,7 @@ pub struct PageMetadata {
 }
 
 /// The manifest for a comic archive, containing metadata, page order, and reading preferences.
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Manifest {
     /// Manifest format version.
     #[serde(default = "Manifest::default_version")]
@@ -198,15 +199,73 @@ pub struct Manifest {
     /// Pages in reading order, with optional per-image metadata.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<PageMetadata>,
+    /// One-based page-number pairs to display together, such as `[[2, 3], [6, 7]]`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stitches: Vec<[usize; 2]>,
     /// Legacy list of external pages, migrated into `pages` when loaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_pages: Option<ExternalPages>,
 }
 
+#[derive(Deserialize)]
+struct ManifestFields {
+    #[serde(default = "Manifest::default_version")]
+    version: u32,
+    meta: Metadata,
+    #[serde(default)]
+    reading: Option<ReadingSettings>,
+    #[serde(default)]
+    pages: Vec<PageMetadata>,
+    #[serde(default)]
+    stitches: Option<Vec<[usize; 2]>>,
+    #[serde(default)]
+    external_pages: Option<ExternalPages>,
+}
+
+impl<'de> Deserialize<'de> for Manifest {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let fields = ManifestFields::deserialize(deserializer)?;
+        let mut pages = fields.pages;
+        let has_explicit_stitches = fields.stitches.is_some();
+        let stitches = fields.stitches.unwrap_or_else(|| {
+            let mut stitches = Vec::new();
+            let mut page_index = 0;
+            while page_index + 1 < pages.len() {
+                if pages[page_index].stitch_with_next {
+                    stitches.push([page_index + 1, page_index + 2]);
+                    page_index += 2;
+                } else {
+                    page_index += 1;
+                }
+            }
+            stitches
+        });
+        if has_explicit_stitches {
+            for page in &mut pages {
+                page.stitch_with_next = false;
+            }
+        }
+
+        let mut manifest = Self {
+            version: fields.version.max(Self::default_version()),
+            meta: fields.meta,
+            reading: fields.reading,
+            pages,
+            stitches,
+            external_pages: fields.external_pages,
+        };
+        manifest.normalize_stitches();
+        Ok(manifest)
+    }
+}
+
 impl Manifest {
     /// The default manifest version.
     pub fn default_version() -> u32 {
-        1
+        2
     }
 
     /// Move URLs from the legacy archive-wide list into per-page metadata.
@@ -231,6 +290,164 @@ impl Manifest {
             .any(|page| is_remote_source(&page.filename))
     }
 
+    /// Whether a zero-based page position starts a custom stitch pair.
+    pub fn has_stitch_start(&self, page_index: usize) -> bool {
+        let Some(first_page) = page_index.checked_add(1) else {
+            return false;
+        };
+        let Some(second_page) = first_page.checked_add(1) else {
+            return false;
+        };
+        self.stitches.contains(&[first_page, second_page])
+    }
+
+    /// Add or remove a pair starting at a zero-based page position.
+    pub fn set_stitch(&mut self, page_index: usize, enabled: bool) -> Result<(), &'static str> {
+        let Some(first_page) = page_index.checked_add(1) else {
+            return Err("The selected page cannot be stitched.");
+        };
+        let Some(second_page) = first_page.checked_add(1) else {
+            return Err("The selected page cannot be stitched.");
+        };
+        let pair = [first_page, second_page];
+        if !enabled {
+            self.stitches.retain(|existing| *existing != pair);
+            self.normalize_stitches();
+            return Ok(());
+        }
+        let second_page_index = page_index + 1;
+        if second_page_index >= self.pages.len() {
+            return Err("There is no following page to stitch.");
+        }
+
+        if self.stitches.contains(&pair) {
+            return Ok(());
+        }
+        if self
+            .stitches
+            .iter()
+            .any(|existing| existing[0] <= second_page && first_page <= existing[1])
+        {
+            return Err("Stitch pairs cannot overlap.");
+        }
+        self.stitches.push(pair);
+        self.normalize_stitches();
+        Ok(())
+    }
+
+    /// Reconcile custom stitch positions after the page list changes.
+    pub fn normalize_stitches(&mut self) {
+        let mut requested_starts = self
+            .stitches
+            .iter()
+            .filter_map(|[first, second]| {
+                (first.checked_add(1) == Some(*second) && *first > 0).then_some(*first)
+            })
+            .collect::<Vec<_>>();
+        requested_starts.sort_unstable();
+        requested_starts.dedup();
+        let mut normalized = Vec::new();
+        let mut last_page = 0;
+        for first_page in requested_starts {
+            if first_page > last_page {
+                let second_page = first_page + 1;
+                normalized.push([first_page, second_page]);
+                last_page = second_page;
+            }
+        }
+        self.stitches = normalized;
+    }
+
+    /// Convert legacy page markers using the archive's effective page order.
+    pub fn migrate_legacy_stitches(&mut self, filenames: &[String]) {
+        let marked_pages = self
+            .pages
+            .iter()
+            .filter(|page| page.stitch_with_next)
+            .map(|page| page.filename.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        if marked_pages.is_empty() {
+            return;
+        }
+
+        let mut filenames = filenames.to_vec();
+        for page in &self.pages {
+            if is_remote_source(&page.filename) && !filenames.contains(&page.filename) {
+                filenames.push(page.filename.clone());
+            }
+        }
+        let filenames = self.order_filenames(filenames);
+        let mut stitches = Vec::new();
+        let mut page_index = 0;
+        while page_index + 1 < filenames.len() {
+            if marked_pages.contains(filenames[page_index].as_str())
+                && !is_gif_page_source(&filenames[page_index])
+                && !is_gif_page_source(&filenames[page_index + 1])
+            {
+                stitches.push([page_index + 1, page_index + 2]);
+                page_index += 2;
+            } else {
+                page_index += 1;
+            }
+        }
+        self.stitches = stitches;
+        for page in &mut self.pages {
+            page.stitch_with_next = false;
+        }
+        self.normalize_stitches();
+    }
+
+    /// Move a page while preserving pairs whose pages remain adjacent.
+    pub fn move_page(&mut self, from: usize, to: usize) -> bool {
+        if from >= self.pages.len() || to >= self.pages.len() {
+            return false;
+        }
+        let stitch_sources = self.stitch_sources();
+        let page = self.pages.remove(from);
+        self.pages.insert(to, page);
+        self.restore_stitches_for_page_order(stitch_sources);
+        true
+    }
+
+    fn stitch_sources(&self) -> Vec<(String, String)> {
+        let filenames = self
+            .pages
+            .iter()
+            .map(|page| page.filename.clone())
+            .collect::<Vec<_>>();
+        self.stitch_sources_in_order(&filenames)
+    }
+
+    fn stitch_sources_in_order(&self, filenames: &[String]) -> Vec<(String, String)> {
+        self.stitches
+            .iter()
+            .filter_map(|[first, second]| {
+                Some((
+                    filenames.get(first.checked_sub(1)?)?.clone(),
+                    filenames.get(second.checked_sub(1)?)?.clone(),
+                ))
+            })
+            .collect()
+    }
+
+    fn restore_stitches_for_page_order(&mut self, stitch_sources: Vec<(String, String)>) {
+        self.stitches = stitch_sources
+            .into_iter()
+            .filter_map(|(first_source, second_source)| {
+                let first = self
+                    .pages
+                    .iter()
+                    .position(|page| page.filename == first_source)?;
+                let second = self
+                    .pages
+                    .iter()
+                    .position(|page| page.filename == second_source)?;
+                (second == first + 1).then_some([first + 1, second + 1])
+            })
+            .collect();
+        self.normalize_stitches();
+    }
+
     /// Order available filenames using the manifest page order, then append new files.
     pub fn order_filenames(&self, filenames: Vec<String>) -> Vec<String> {
         let mut remaining = filenames;
@@ -249,12 +466,25 @@ impl Manifest {
 
     /// Add missing page records and remove records for files no longer present.
     pub fn synchronize_pages(&mut self, filenames: &[String]) {
+        let mut old_page_order = self
+            .pages
+            .iter()
+            .map(|page| page.filename.clone())
+            .collect::<Vec<_>>();
+        for filename in filenames {
+            if !old_page_order.contains(filename) {
+                old_page_order.push(filename.clone());
+            }
+        }
+        self.migrate_legacy_stitches(&old_page_order);
+        let stitch_sources = self.stitch_sources_in_order(&old_page_order);
+        let ordered_filenames = self.order_filenames(filenames.to_vec());
         let filenames_set: std::collections::HashSet<&str> =
             filenames.iter().map(String::as_str).collect();
         self.pages
             .retain(|page| filenames_set.contains(page.filename.as_str()));
 
-        for filename in filenames {
+        for filename in &ordered_filenames {
             if !self.pages.iter().any(|page| page.filename == *filename) {
                 self.pages.push(PageMetadata {
                     filename: filename.clone(),
@@ -262,12 +492,13 @@ impl Manifest {
                 });
             }
         }
+        self.restore_stitches_for_page_order(stitch_sources);
     }
 
-    /// Convert an old manifest (without version/comments) to the new format.
-    pub fn upgrade_from_v0_to_v1(toml_str: &str) -> Result<Manifest, toml::de::Error> {
+    /// Load a manifest and migrate legacy fields to the current format.
+    pub fn upgrade_to_current(toml_str: &str) -> Result<Manifest, toml::de::Error> {
         let mut manifest: Manifest = toml::from_str(toml_str)?;
-        if manifest.version == 0 {
+        if manifest.version < Manifest::default_version() {
             manifest.version = Manifest::default_version();
         }
         if manifest.meta.comments.is_none() {
@@ -276,6 +507,20 @@ impl Manifest {
         manifest.migrate_legacy_external_pages();
         Ok(manifest)
     }
+
+    /// Compatibility wrapper for callers using the original migration method.
+    pub fn upgrade_from_v0_to_v1(toml_str: &str) -> Result<Manifest, toml::de::Error> {
+        Self::upgrade_to_current(toml_str)
+    }
+}
+
+fn is_gif_page_source(source: &str) -> bool {
+    source
+        .split(['?', '#'])
+        .next()
+        .and_then(|path| std::path::Path::new(path).extension())
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("gif"))
 }
 
 /// Whether a page source is an HTTP or HTTPS URL.
@@ -306,6 +551,7 @@ impl Default for Manifest {
             meta: Metadata::default(),
             reading: None,
             pages: Vec::new(),
+            stitches: Vec::new(),
             external_pages: None,
         }
     }
@@ -328,6 +574,7 @@ mod tests {
         .unwrap();
 
         assert!(manifest.reading.is_none());
+        assert_eq!(manifest.version, Manifest::default_version());
     }
 
     #[test]
@@ -388,7 +635,6 @@ mod tests {
                 PageMetadata {
                     filename: "second.png".into(),
                     note: "A note".into(),
-                    stitch_with_next: true,
                     ..PageMetadata::default()
                 },
                 PageMetadata {
@@ -396,6 +642,7 @@ mod tests {
                     ..PageMetadata::default()
                 },
             ],
+            stitches: vec![[1, 2]],
             ..Manifest::default()
         };
         assert_eq!(
@@ -410,12 +657,17 @@ mod tests {
         let serialized = toml::to_string(&manifest).unwrap();
         let parsed: Manifest = toml::from_str(&serialized).unwrap();
         assert_eq!(parsed.pages, manifest.pages);
+        assert_eq!(parsed.stitches, manifest.stitches);
+        assert!(serialized.contains("stitches = [[1, 2]]"));
+        assert!(!serialized.contains("stitch_with_next"));
     }
 
     #[test]
-    fn custom_spread_metadata_round_trips_and_defaults_to_aligned() {
-        let manifest: Manifest = toml::from_str(
+    fn legacy_stitches_migrate_and_manifest_version_is_upgraded() {
+        let mut manifest: Manifest = toml::from_str(
             r#"
+                version = 1
+
                 [meta]
                 title = "Comic"
                 author = "Author"
@@ -432,16 +684,120 @@ mod tests {
         )
         .unwrap();
 
+        manifest.migrate_legacy_stitches(&["page-1.jpg".into(), "page-2.jpg".into()]);
+
         assert_eq!(manifest.reading.unwrap().spread_mode, SpreadMode::Custom);
-        assert!(manifest.pages[0].stitch_with_next);
+        assert_eq!(manifest.version, Manifest::default_version());
+        assert_eq!(manifest.stitches, vec![[1, 2]]);
+        assert!(!manifest.pages[0].stitch_with_next);
+        let serialized = toml::to_string(&manifest).unwrap();
+        assert!(serialized.contains("stitches = [[1, 2]]"));
+        assert!(!serialized.contains("stitch_with_next"));
 
         let old_reading: ReadingSettings = toml::from_str("dual_page_mode = true").unwrap();
         assert_eq!(old_reading.spread_mode, SpreadMode::Aligned);
     }
 
     #[test]
+    fn legacy_stitches_use_effective_order_when_manifest_pages_are_partial() {
+        let mut manifest = Manifest::upgrade_to_current(
+            r#"
+                version = 1
+
+                [meta]
+                title = "Comic"
+                author = "Author"
+
+                [[pages]]
+                source = "page-1.jpg"
+
+                [[pages]]
+                source = "page-2.jpg"
+                stitch_with_next = true
+            "#,
+        )
+        .unwrap();
+        let filenames = (1..=4)
+            .map(|page| format!("page-{page}.jpg"))
+            .collect::<Vec<_>>();
+
+        assert!(manifest.stitches.is_empty());
+        manifest.migrate_legacy_stitches(&filenames);
+
+        assert_eq!(manifest.stitches, vec![[2, 3]]);
+        assert!(manifest.pages.iter().all(|page| !page.stitch_with_next));
+    }
+
+    #[test]
+    fn page_reordering_preserves_stitches_for_adjacent_sources() {
+        let mut manifest = Manifest {
+            pages: (1..=4)
+                .map(|page| PageMetadata {
+                    filename: format!("page-{page}.jpg"),
+                    ..PageMetadata::default()
+                })
+                .collect(),
+            stitches: vec![[2, 3]],
+            ..Manifest::default()
+        };
+
+        assert!(manifest.move_page(3, 0));
+        assert_eq!(manifest.stitches, vec![[3, 4]]);
+
+        assert!(manifest.move_page(2, 0));
+        assert!(manifest.stitches.is_empty());
+    }
+
+    #[test]
+    fn synchronizing_page_removals_reindexes_remaining_stitches() {
+        let mut manifest = Manifest {
+            pages: (1..=4)
+                .map(|page| PageMetadata {
+                    filename: format!("page-{page}.jpg"),
+                    ..PageMetadata::default()
+                })
+                .collect(),
+            stitches: vec![[2, 3]],
+            ..Manifest::default()
+        };
+        let filenames = vec![
+            "page-2.jpg".into(),
+            "page-3.jpg".into(),
+            "page-4.jpg".into(),
+        ];
+
+        manifest.synchronize_pages(&filenames);
+
+        assert_eq!(manifest.stitches, vec![[1, 2]]);
+    }
+
+    #[test]
+    fn explicit_stitches_override_legacy_page_markers() {
+        let manifest: Manifest = toml::from_str(
+            r#"
+                stitches = []
+
+                [meta]
+                title = "Comic"
+                author = "Author"
+
+                [[pages]]
+                source = "page-1.jpg"
+                stitch_with_next = true
+
+                [[pages]]
+                source = "page-2.jpg"
+            "#,
+        )
+        .unwrap();
+
+        assert!(manifest.stitches.is_empty());
+        assert!(!manifest.pages[0].stitch_with_next);
+    }
+
+    #[test]
     fn legacy_page_filenames_and_external_urls_migrate_to_sources() {
-        let manifest = Manifest::upgrade_from_v0_to_v1(
+        let manifest = Manifest::upgrade_to_current(
             r#"
                 [meta]
                 title = "Mixed comic"

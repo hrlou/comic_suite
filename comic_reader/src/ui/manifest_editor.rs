@@ -256,7 +256,7 @@ impl<'a> ManifestEditor<'a> {
                     .collect();
                 let custom_spreads = crate::modes::CustomSpreadLayout::from_manifest(
                     &page_filenames,
-                    &manifest.pages,
+                    &manifest.stitches,
                 );
                 ui.group(|ui| {
                     ui.heading("Reading preferences");
@@ -593,7 +593,8 @@ impl<'a> ManifestEditor<'a> {
                     {
                         let page_number = page_index + 1;
                         let stitched_with_previous = page_index > 0
-                            && manifest.pages[page_index - 1].stitch_with_next;
+                            && manifest.has_stitch_start(page_index - 1);
+                        let stitched_with_next = manifest.has_stitch_start(page_index);
                         let has_next_page = page_index + 1 < manifest.pages.len();
                         ui.horizontal(|ui| {
                             if ui
@@ -615,9 +616,69 @@ impl<'a> ManifestEditor<'a> {
                                 drop_move = Some((page_index, page_index + 1));
                             }
                         });
-                        let page = &mut manifest.pages[page_index];
                         ui.separator();
-                        ui.heading(format!("Page {page_number} · {}", page.filename));
+                        ui.heading(format!(
+                            "Page {page_number} · {}",
+                            manifest.pages[page_index].filename
+                        ));
+                        if stitched_with_previous {
+                            if stitched_with_next {
+                                let mut stitch_with_next = true;
+                                let stitch_changed = checkbox_field(
+                                    ui,
+                                    "Stitch to next page",
+                                    &mut stitch_with_next,
+                                    true,
+                                );
+                                if stitch_changed
+                                    && manifest
+                                        .set_stitch(page_index, stitch_with_next)
+                                        .is_ok()
+                                {
+                                    changed = true;
+                                }
+                                enable_custom_stitching |= stitch_changed && stitch_with_next;
+                                ui.small("Uncheck this to remove the overlapping pair.");
+                            } else {
+                                let mut stitch_with_next = false;
+                                checkbox_field(
+                                    ui,
+                                    "Stitch to next page",
+                                    &mut stitch_with_next,
+                                    false,
+                                );
+                                ui.small("This page is already stitched to the previous page.");
+                            }
+                        } else if has_next_page || stitched_with_next {
+                            let mut stitch_with_next = stitched_with_next;
+                            let stitch_changed = checkbox_field(
+                                ui,
+                                "Stitch to next page",
+                                &mut stitch_with_next,
+                                true,
+                            );
+                            if stitch_changed
+                                && manifest
+                                    .set_stitch(page_index, stitch_with_next)
+                                    .is_ok()
+                            {
+                                changed = true;
+                            }
+                            enable_custom_stitching |= stitch_changed && stitch_with_next;
+                            if !has_next_page {
+                                ui.small("There is no following page; uncheck to remove this pair.");
+                            }
+                        } else {
+                            let mut stitch_with_next = false;
+                            checkbox_field(
+                                ui,
+                                "Stitch to next page",
+                                &mut stitch_with_next,
+                                false,
+                            );
+                            ui.small("There is no following page to stitch.");
+                        }
+                        let page = &mut manifest.pages[page_index];
                         if crate::prelude::is_remote_source(&page.filename) {
                             let source = page.filename.clone();
                             if checkbox_field(
@@ -632,48 +693,6 @@ impl<'a> ManifestEditor<'a> {
                             if page.store_locally && ui.button("Refresh local copy").clicked() {
                                 refresh_local_copy = Some(source);
                             }
-                        }
-                        if stitched_with_previous {
-                            if page.stitch_with_next {
-                                let stitch_changed = checkbox_field(
-                                    ui,
-                                    "Stitch to next page",
-                                    &mut page.stitch_with_next,
-                                    true,
-                                );
-                                changed |= stitch_changed;
-                                enable_custom_stitching |=
-                                    stitch_changed && page.stitch_with_next;
-                                ui.small("Uncheck this to remove the overlapping pair.");
-                            } else {
-                                checkbox_field(
-                                    ui,
-                                    "Stitch to next page",
-                                    &mut page.stitch_with_next,
-                                    false,
-                                );
-                                ui.small("This page is already stitched to the previous page.");
-                            }
-                        } else if has_next_page || page.stitch_with_next {
-                            let stitch_changed = checkbox_field(
-                                ui,
-                                "Stitch to next page",
-                                &mut page.stitch_with_next,
-                                true,
-                            );
-                            changed |= stitch_changed;
-                            enable_custom_stitching |= stitch_changed && page.stitch_with_next;
-                            if !has_next_page {
-                                ui.small("There is no following page; uncheck to remove this pair.");
-                            }
-                        } else {
-                            checkbox_field(
-                                ui,
-                                "Stitch to next page",
-                                &mut page.stitch_with_next,
-                                false,
-                            );
-                            ui.small("There is no following page to stitch.");
                         }
                         changed |= edit_text(ui, "Page title", &mut page.title);
                         ui.label("Notes");
@@ -701,9 +720,7 @@ impl<'a> ManifestEditor<'a> {
                         && from < manifest.pages.len()
                         && to < manifest.pages.len()
                     {
-                        let page = manifest.pages.remove(from);
-                        manifest.pages.insert(to, page);
-                        changed = true;
+                        changed |= manifest.move_page(from, to);
                     }
                     } else {
                         ui.small("Pages are shown read-only in RAR and 7z archives.");

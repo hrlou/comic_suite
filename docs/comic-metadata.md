@@ -12,10 +12,11 @@ See the [example manifest](example-manifest.toml).
 
 | Key | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `version` | integer | No | Manifest format version; defaults to `1`. |
+| `version` | integer | No | Manifest format version; defaults to `2`. |
 | `[meta]` | table | Yes | Comic identity and descriptive metadata. |
 | `[reading]` | table | No | Per-comic reading preferences. |
 | `[[pages]]` | array of tables | No | Pages in reading order. |
+| `stitches` | array of integer pairs | No | One-based page-number pairs to show together; for example `[[2, 3], [6, 7]]`. |
 
 ## Comic metadata: `[meta]`
 
@@ -39,17 +40,23 @@ See the [example manifest](example-manifest.toml).
 | Field | TOML type | Required | Default / meaning |
 | --- | --- | --- | --- |
 | `dual_page_mode` | boolean | No | Whether to show paired pages; defaults to `false`. |
-| `spread_mode` | string | No | `"aligned"` pairs pages according to `spread_alignment`; `"custom"` pairs only pages marked with `stitch_with_next`. Defaults to `"aligned"`. |
+| `spread_mode` | string | No | `"aligned"` pairs pages according to `spread_alignment`; `"custom"` pairs only the page numbers listed in `stitches`. Defaults to `"aligned"`. |
 | `spread_alignment` | string | No | `"1-2"` pairs pages 1–2, 3–4, etc. `"2-3"` leaves page 1 alone, then pairs 2–3, 4–5, etc. Defaults to `"1-2"`. |
 | `right_to_left` | boolean | No | Optional reading-direction override. `true` means right-to-left, `false` means left-to-right, and omission uses the reader's saved preference. |
 
 `right_to_left` is an optional boolean, not a required true/false setting:
 omitting it is distinct from explicitly setting it to `false`.
 
-For custom spreads, set `spread_mode = "custom"` and mark the first page of
-each pair with `stitch_with_next = true`. Pairs are adjacent and may not
-overlap; if the next page is also marked, the earlier pair takes precedence.
-The markers apply when dual-page mode is enabled.
+For custom spreads, set `spread_mode = "custom"` and list each pair in the
+top-level `stitches` array. Page numbers are one-based and refer to effective
+reading order: listed `[[pages]]` entries first, followed by unlisted images
+in the backend's normal order. Pairs must be adjacent and non-overlapping, and
+only apply when dual-page mode is enabled. Reordering pages updates pairs whose
+pages remain adjacent; a pair is removed if its pages are separated.
+
+```toml
+stitches = [[2, 3], [6, 7]]
+```
 
 ## Pages: `[[pages]]`
 
@@ -61,7 +68,6 @@ Each page entry describes one page in reading order:
 | `title` | string | No | Page title; defaults to an empty string. |
 | `note` | string | No | Page note or caption; defaults to an empty string. |
 | `tags` | array of strings | No | Page-specific tags; defaults to an empty array. |
-| `stitch_with_next` | boolean | No | In custom spread mode, pair this page with the next page; defaults to `false`. |
 | `store_locally` | boolean | No | For URL sources, keep a downloaded image snapshot inside the comic; defaults to `false`. |
 
 The `source` value for a URL must identify an image directly. Comic Suite does
@@ -91,11 +97,14 @@ order. Use the exact path as it appears in the archive or folder.
 
 ## Compatibility and editing
 
-Manifests without a `version` are interpreted as version `1`; version `0`
-manifests are upgraded when loaded. The former page key `filename` is accepted
-as an alias for `source`. Legacy manifests using `[external_pages]` with a
-`urls` array are migrated to URL-backed page entries; the archive-wide
-`web_archive` flag is no longer needed.
+Manifests without a `version` are upgraded to version `2` when loaded. Version
+`0` and `1` manifests are also upgraded. Existing per-page
+`stitch_with_next = true` markers are migrated into the `stitches` array. The
+former page key `filename` is accepted as an alias for `source`. Legacy
+manifests using `[external_pages]` with a `urls` array are migrated to
+URL-backed page entries; the archive-wide `web_archive` flag is no longer
+needed. Older Comic Suite versions that only read `stitch_with_next` will not
+apply the version `2` `stitches` array.
 
 Use **Tools → Edit Comic** in the reader to add local pages, download an image
 from a URL into the comic, add a URL-backed page, manage local snapshots, and

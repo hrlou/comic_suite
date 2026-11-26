@@ -305,12 +305,20 @@ async fn run_page_command(command: PageCommand) -> Result<(), Box<dyn Error>> {
             store_locally,
             ..
         } => {
+            let stitch_with_next = stitch_with_next
+                .map(|value| parse_bool(&value))
+                .transpose()?;
+            let page_index = editor
+                .manifest_mut()
+                .pages
+                .iter()
+                .position(|page| page.filename == source)
+                .ok_or_else(|| invalid_args("page source was not found"))?;
             {
                 let page = editor
                     .manifest_mut()
                     .pages
-                    .iter_mut()
-                    .find(|page| page.filename == source)
+                    .get_mut(page_index)
                     .ok_or_else(|| invalid_args("page source was not found"))?;
                 if let Some(title) = title {
                     page.title = title;
@@ -321,8 +329,17 @@ async fn run_page_command(command: PageCommand) -> Result<(), Box<dyn Error>> {
                 if let Some(tags) = tags {
                     page.tags = parse_list(&tags);
                 }
-                if let Some(value) = stitch_with_next {
-                    page.stitch_with_next = parse_bool(&value)?;
+            }
+            if let Some(value) = stitch_with_next {
+                let manifest = editor.manifest_mut();
+                manifest
+                    .set_stitch(page_index, value)
+                    .map_err(invalid_args)?;
+                if value {
+                    let mut reading = manifest.reading.unwrap_or_default();
+                    reading.dual_page_mode = true;
+                    reading.spread_mode = ComicSpreadMode::Custom;
+                    manifest.reading = Some(reading);
                 }
             }
             if let Some(value) = store_locally {
