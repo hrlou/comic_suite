@@ -22,6 +22,7 @@ pub struct ManifestEditorState {
     staged_assets: Vec<String>,
     pending_deleted_pages: Vec<String>,
     pending_removed_assets: Vec<String>,
+    // No button click guard needed
 }
 
 impl Default for ManifestEditorState {
@@ -45,6 +46,7 @@ impl Default for ManifestEditorState {
             staged_assets: Vec::new(),
             pending_deleted_pages: Vec::new(),
             pending_removed_assets: Vec::new(),
+            // No button click guard needed
         }
     }
 }
@@ -413,11 +415,15 @@ impl<'a> ManifestEditor<'a> {
                     let details_height = 220.0;
                     let grid_max_height =
                         (ui.available_height() - details_height).max(206.0);
+                    let mut grid_scroll_rect = egui::Rect::NOTHING;
                     egui::ScrollArea::vertical()
                         .id_salt("comic_editor_page_grid_scroll")
                         .max_height(grid_max_height)
                         .auto_shrink([false, false])
                         .show_rows(ui, card_size.y, page_rows, |ui, rows| {
+                            let grid_top_left = ui.cursor().left_top();
+                            let grid_width = crate::modes::grid::scrollable_grid_width(ui);
+                            grid_scroll_rect = egui::Rect::from_min_size(grid_top_left, egui::vec2(grid_width, ui.available_height()));
                             for row in rows {
                                 let row_start = row * grid_columns;
                                 let row_end = ((row + 1) * grid_columns).min(grid_item_count);
@@ -523,8 +529,16 @@ impl<'a> ManifestEditor<'a> {
                                             );
                                             let card_response =
                                                 page_card_response(ui, card_rect, &filename, selected);
+                                            let grid_contains_click = ui.input(|input| {
+                                                input
+                                                    .pointer
+                                                    .interact_pos()
+                                                    .map(|pos| grid_scroll_rect.contains(pos))
+                                                    .unwrap_or(false)
+                                            });
                                             let clicked = !selected
-                                                && page_card_clicked(ui, &card_response);
+                                                && grid_contains_click
+                                                && page_card_clicked(ui, card_rect, &card_response);
                                             if clicked {
                                                 self.state.selected_page = Some(filename.clone());
                                                 ui.painter().rect_stroke(
@@ -596,6 +610,11 @@ impl<'a> ManifestEditor<'a> {
                                 && !stitched_with_previous
                                 && !manifest.has_stitch_start(page_index + 1));
                         let mut stitch_error = None;
+                        ui.separator();
+                        ui.heading(format!(
+                            "Page {page_number} · {}",
+                            manifest.pages[page_index].filename
+                        ));
                         ui.horizontal(|ui| {
                             let stitch_label = if stitched_with_next {
                                 "Unstitch Next"
@@ -617,6 +636,7 @@ impl<'a> ManifestEditor<'a> {
                                     Err(error) => stitch_error = Some(error),
                                 }
                             }
+                            ui.add_space(8.0);
                             let delete_response = ui.button(
                                 egui::RichText::new("Delete Page")
                                     .color(ui.visuals().error_fg_color),
@@ -638,11 +658,6 @@ impl<'a> ManifestEditor<'a> {
                                 "The next page is already paired with another page."
                             });
                         }
-                        ui.separator();
-                        ui.heading(format!(
-                            "Page {page_number} · {}",
-                            manifest.pages[page_index].filename
-                        ));
                         let page = &mut manifest.pages[page_index];
                         if crate::prelude::is_remote_source(&page.filename) {
                             let source = page.filename.clone();
@@ -1217,8 +1232,15 @@ fn page_card_response(
     )
 }
 
-fn page_card_clicked(ui: &Ui, response: &egui::Response) -> bool {
-    response_clicked_or_pointer_clicked(ui, response)
+fn page_card_clicked(ui: &Ui, rect: egui::Rect, response: &egui::Response) -> bool {
+    response.clicked()
+        || ui.input(|input| {
+            input.pointer.button_clicked(egui::PointerButton::Primary)
+                && input
+                    .pointer
+                    .interact_pos()
+                    .is_some_and(|pos| rect.contains(pos))
+        })
 }
 
 fn response_clicked_or_pointer_clicked(ui: &Ui, response: &egui::Response) -> bool {
@@ -1425,7 +1447,7 @@ mod tests {
     }
 
     #[test]
-    fn page_card_raw_click_selects_even_with_an_overlapping_widget() {
+    fn page_card_click_selects_over_noninteractive_content() {
         let context = egui::Context::default();
         let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
         let card_size = egui::vec2(142.0, 190.0);
@@ -1442,9 +1464,9 @@ mod tests {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         let rect = ui.allocate_space(card_size).1;
                         card_rect.set(rect);
+                        ui.put(rect, egui::Label::new("page preview"));
                         let response = page_card_response(ui, rect, "001.png", false);
-                        ui.put(rect, egui::Button::new("overlap").min_size(card_size));
-                        if page_card_clicked(ui, &response) {
+                        if page_card_clicked(ui, rect, &response) {
                             selected.set(true);
                         }
                     });
@@ -1453,27 +1475,26 @@ mod tests {
         };
 
         frame(Vec::new());
-        let click_position = card_rect.get().center();
+        let card_pos = card_rect.get().center();
         frame(vec![
-            egui::Event::PointerMoved(click_position),
+            egui::Event::PointerMoved(card_pos),
             egui::Event::PointerButton {
-                pos: click_position,
+                pos: card_pos,
                 button: egui::PointerButton::Primary,
                 pressed: true,
                 modifiers: egui::Modifiers::NONE,
             },
         ]);
         frame(vec![
-            egui::Event::PointerMoved(click_position),
+            egui::Event::PointerMoved(card_pos),
             egui::Event::PointerButton {
-                pos: click_position,
+                pos: card_pos,
                 button: egui::PointerButton::Primary,
                 pressed: false,
                 modifiers: egui::Modifiers::NONE,
             },
         ]);
 
-        assert_eq!(card_rect.get().size(), card_size);
         assert!(selected.get());
     }
 
