@@ -11,6 +11,7 @@ pub struct ManifestEditorState {
     url_input: String,
     url_error: Option<String>,
     conversion_confirmation: bool,
+    delete_confirmation: Option<String>,
     dirty: bool,
     manifest_text_editor_open: bool,
     manifest_text: String,
@@ -19,6 +20,8 @@ pub struct ManifestEditorState {
     loading_previews: Arc<Mutex<HashSet<String>>>,
     preview_textures: HashMap<String, TextureHandle>,
     staged_assets: Vec<String>,
+    pending_deleted_pages: Vec<String>,
+    pending_removed_assets: Vec<String>,
 }
 
 impl Default for ManifestEditorState {
@@ -31,6 +34,7 @@ impl Default for ManifestEditorState {
             url_input: String::new(),
             url_error: None,
             conversion_confirmation: false,
+            delete_confirmation: None,
             dirty: false,
             manifest_text_editor_open: false,
             manifest_text: String::new(),
@@ -39,6 +43,8 @@ impl Default for ManifestEditorState {
             loading_previews: Arc::new(Mutex::new(HashSet::new())),
             preview_textures: HashMap::new(),
             staged_assets: Vec::new(),
+            pending_deleted_pages: Vec::new(),
+            pending_removed_assets: Vec::new(),
         }
     }
 }
@@ -63,10 +69,13 @@ impl ManifestEditorState {
         self.url_dialog = None;
         self.url_error = None;
         self.conversion_confirmation = false;
+        self.delete_confirmation = None;
         self.manifest_text_editor_open = false;
         self.manifest_text.clear();
         self.manifest_text_error = None;
         self.staged_assets.clear();
+        self.pending_deleted_pages.clear();
+        self.pending_removed_assets.clear();
         self.dirty = false;
     }
 }
@@ -101,7 +110,13 @@ impl<'a> ManifestEditor<'a> {
 
     pub async fn ui(&mut self, ui: &mut Ui) -> Result<ManifestEditorAction, AppError> {
         if self.state.draft.is_none() {
-            let filenames = self.archive.backend.list_images();
+            let filenames = self
+                .archive
+                .backend
+                .list_images()
+                .into_iter()
+                .filter(|filename| !self.state.pending_deleted_pages.contains(filename))
+                .collect::<Vec<_>>();
             self.archive.manifest.synchronize_pages(&filenames);
             self.state.selected_page = None;
             self.state.draft = Some(self.archive.manifest.clone());
@@ -121,12 +136,14 @@ impl<'a> ManifestEditor<'a> {
                 available_filenames.push(page.filename.clone());
             }
         }
+        available_filenames.retain(|filename| !self.state.pending_deleted_pages.contains(filename));
         manifest.synchronize_pages(&available_filenames);
         let mut saved = false;
         let mut discard = false;
         let mut exit = false;
         let mut open_manifest_text_editor = false;
         let mut request_local_page_picker = false;
+        let mut request_page_deletion = None;
         let mut url_submission = None;
         let mut store_locally_changes = Vec::new();
         let mut refresh_local_copy = None;
@@ -390,7 +407,7 @@ impl<'a> ManifestEditor<'a> {
                         / (card_size.x + grid_spacing))
                         .floor() as usize)
                         .max(1);
-                    let grid_item_count = visible_pages.len() + 1;
+                    let grid_item_count = visible_pages.len();
                     let page_rows = grid_item_count.div_ceil(grid_columns);
                     let mut visible_previews = HashSet::new();
                     let details_height = 220.0;
@@ -412,15 +429,7 @@ impl<'a> ManifestEditor<'a> {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = grid_spacing;
                                     for position in positions {
-                                        let card_rect = ui.allocate_space(card_size).1;
-                                        if position == visible_pages.len() {
-                                            add_page_card(
-                                                ui,
-                                                card_rect,
-                                                &mut request_local_page_picker,
-                                                &mut requested_url_dialog,
-                                            );
-                                        } else {
+                                            let card_rect = ui.allocate_space(card_size).1;
                                             let index = visible_pages[position];
                                             let page = &manifest.pages[index];
                                             let filename = page.filename.clone();
@@ -430,8 +439,7 @@ impl<'a> ManifestEditor<'a> {
                                                 if custom_spreads.has_pair_start(index) {
                                                     Some(1)
                                                 } else if index > 0
-                                                    && custom_spreads
-                                                        .has_pair_start(index - 1)
+                                                    && custom_spreads.has_pair_start(index - 1)
                                                 {
                                                     Some(2)
                                                 } else {
@@ -469,63 +477,54 @@ impl<'a> ManifestEditor<'a> {
                                                 |ui| {
                                                     ui.vertical_centered(|ui| {
                                                         let preview_rect = draw_page_preview(
-                                                            ui,
-                                                            &mut self.state.preview_textures,
-                                                            &self.state.previews,
-                                                            &self.state.loading_previews,
-                                                            self.preview_archive.clone(),
-                                                            &filename,
-                                                            ui.ctx().clone(),
-                                                            &mut visible_previews,
+                                                ui,
+                                                &mut self.state.preview_textures,
+                                                &self.state.previews,
+                                                &self.state.loading_previews,
+                                                self.preview_archive.clone(),
+                                                &filename,
+                                                ui.ctx().clone(),
+                                                &mut visible_previews,
                                                         );
                                                         if let Some(number) = stitch_number {
-                                                            let center = preview_rect.left_top()
-                                                                + egui::vec2(11.0, 11.0);
-                                                            ui.painter().circle_filled(
-                                                                center,
-                                                                9.0,
-                                                                egui::Color32::RED,
-                                                            );
-                                                            ui.painter().text(
-                                                                center,
-                                                                egui::Align2::CENTER_CENTER,
-                                                                number.to_string(),
-                                                                egui::FontId::proportional(11.0),
-                                                                egui::Color32::WHITE,
-                                                            );
+                                                let center = preview_rect.left_top()
+                                                    + egui::vec2(11.0, 11.0);
+                                                ui.painter().circle_filled(
+                                                    center,
+                                                    9.0,
+                                                    egui::Color32::RED,
+                                                );
+                                                ui.painter().text(
+                                                    center,
+                                                    egui::Align2::CENTER_CENTER,
+                                                    number.to_string(),
+                                                    egui::FontId::proportional(11.0),
+                                                    egui::Color32::WHITE,
+                                                );
                                                         }
-                                                        ui.label(format!(
-                                                            "Page {:03}",
-                                                            index + 1
-                                                        ));
+                                                        ui.label(format!("Page {:03}", index + 1));
                                                         ui.add(
-                                                            egui::Label::new(&filename)
-                                                                .truncate()
-                                                                .wrap_mode(
-                                                                    egui::TextWrapMode::Truncate,
-                                                                ),
+                                                egui::Label::new(&filename)
+                                                    .truncate()
+                                                    .wrap_mode(egui::TextWrapMode::Truncate),
                                                         );
                                                         if !page.title.is_empty() {
-                                                            ui.add(
-                                                                egui::Label::new(
-                                                                    egui::RichText::new(&page.title)
-                                                                        .small()
-                                                                        .weak(),
-                                                                )
-                                                                .truncate(),
-                                                            );
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(&page.title)
+                                                            .small()
+                                                            .weak(),
+                                                    )
+                                                    .truncate(),
+                                                );
                                                         }
                                                     });
                                                 },
                                             );
-                                            let card_response = page_card_response(
-                                                ui,
-                                                card_rect,
-                                                &filename,
-                                                selected,
-                                            );
-                                            let clicked =
-                                                !selected && page_card_clicked(ui, card_rect, &card_response);
+                                            let card_response =
+                                                page_card_response(ui, card_rect, &filename, selected);
+                                            let clicked = !selected
+                                                && page_card_clicked(ui, &card_response);
                                             if clicked {
                                                 self.state.selected_page = Some(filename.clone());
                                                 ui.painter().rect_stroke(
@@ -554,17 +553,13 @@ impl<'a> ManifestEditor<'a> {
                                             {
                                                 drop_move = Some((*from, index));
                                             }
-                                            if card_response
-                                                .dnd_hover_payload::<usize>()
-                                                .is_some()
-                                            {
+                                            if card_response.dnd_hover_payload::<usize>().is_some() {
                                                 ui.painter().rect_stroke(
                                                     card_rect,
                                                     4.0,
                                                     ui.visuals().selection.stroke,
                                                     egui::StrokeKind::Inside,
                                                 );
-                                            }
                                             }
                                     }
                                 });
@@ -614,6 +609,14 @@ impl<'a> ManifestEditor<'a> {
                                 .clicked()
                             {
                                 drop_move = Some((page_index, page_index + 1));
+                            }
+                            let delete_response = ui.button(
+                                egui::RichText::new("Delete Page")
+                                    .color(ui.visuals().error_fg_color),
+                            );
+                            if response_clicked_or_pointer_clicked(ui, &delete_response) {
+                                request_page_deletion =
+                                    Some(manifest.pages[page_index].filename.clone());
                             }
                         });
                         ui.separator();
@@ -756,6 +759,78 @@ impl<'a> ManifestEditor<'a> {
             });
 
         let overlay_anchor = pages_field_rect.unwrap_or_else(|| ui.max_rect());
+        if let Some(source) = request_page_deletion {
+            self.state.delete_confirmation = Some(source);
+        }
+        if let Some(source) = self.state.delete_confirmation.clone() {
+            let mut confirm = false;
+            let mut cancel = false;
+            centered_overlay(
+                ui.ctx(),
+                overlay_anchor,
+                "manifest-page-delete-overlay",
+                egui::vec2(460.0, 190.0),
+                |ui| {
+                    ui.heading("Delete page?");
+                    ui.label(format!("Remove {source} from this comic?"));
+                    ui.label(
+                        "Saving removes the page and its stored image/cache assets. Discarding changes keeps them.",
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button(
+                                egui::RichText::new("Delete Page")
+                                    .color(ui.visuals().error_fg_color),
+                            )
+                            .clicked()
+                        {
+                            confirm = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            cancel = true;
+                        }
+                    });
+                    if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                        cancel = true;
+                    }
+                },
+            );
+            if confirm {
+                if let Some(index) = manifest
+                    .pages
+                    .iter()
+                    .position(|page| page.filename == source)
+                {
+                    let is_remote = crate::prelude::is_remote_source(&source);
+                    if manifest.remove_page(index) {
+                        self.state.pending_deleted_pages.push(source.clone());
+                        if is_remote {
+                            self.state
+                                .pending_removed_assets
+                                .push(crate::prelude::remote_page_snapshot_path(&source));
+                            self.state
+                                .pending_removed_assets
+                                .push(crate::prelude::remote_page_thumbnail_path(&source));
+                        } else {
+                            self.state.pending_removed_assets.push(source.clone());
+                        }
+                        self.state.selected_page = None;
+                        self.state.preview_textures.remove(&source);
+                        self.state
+                            .previews
+                            .lock()
+                            .map_err(|_| {
+                                AppError::Other("Page preview cache was poisoned".to_string())
+                            })?
+                            .remove(&source);
+                        self.state.dirty = true;
+                    }
+                }
+                self.state.delete_confirmation = None;
+            } else if cancel {
+                self.state.delete_confirmation = None;
+            }
+        }
         if self.state.manifest_text_editor_open {
             let mut apply = false;
             let mut cancel = false;
@@ -970,6 +1045,16 @@ impl<'a> ManifestEditor<'a> {
         };
 
         let mut editor = ComicEditor::new(self.archive, manifest);
+        for source in &self.state.pending_deleted_pages {
+            if let Some(index) = editor
+                .manifest_mut()
+                .pages
+                .iter()
+                .position(|page| page.filename == *source)
+            {
+                editor.manifest_mut().remove_page(index);
+            }
+        }
         if request_local_page_picker
             && let Some(paths) = rfd::FileDialog::new()
                 .add_filter("Images", &["png", "jpg", "jpeg", "gif", "bmp", "webp"])
@@ -1047,8 +1132,10 @@ impl<'a> ManifestEditor<'a> {
         if saved {
             editor.save().await?;
             drop(editor);
-            for asset in &self.state.staged_assets {
-                let retained = manifest.pages.iter().any(|page| page.filename == *asset)
+            let mut assets_to_remove = self.state.staged_assets.clone();
+            assets_to_remove.extend(self.state.pending_removed_assets.iter().cloned());
+            for asset in assets_to_remove {
+                let retained = manifest.pages.iter().any(|page| page.filename == asset)
                     || manifest.pages.iter().any(|page| {
                         crate::prelude::is_remote_source(&page.filename)
                             && ((page.store_locally
@@ -1058,16 +1145,38 @@ impl<'a> ManifestEditor<'a> {
                                     == *asset)
                     });
                 if !retained {
-                    self.archive.remove_archive_asset(asset).await?;
+                    self.archive.remove_archive_asset(&asset).await?;
                 }
             }
             self.state.staged_assets.clear();
+            self.state.pending_deleted_pages.clear();
+            self.state.pending_removed_assets.clear();
             self.state.dirty = false;
             return Ok(ManifestEditorAction::Saved);
         }
         if conversion_requested {
             if self.state.dirty {
                 editor.save().await?;
+                drop(editor);
+                let mut assets_to_remove = self.state.staged_assets.clone();
+                assets_to_remove.extend(self.state.pending_removed_assets.iter().cloned());
+                for asset in assets_to_remove {
+                    let retained = manifest.pages.iter().any(|page| page.filename == asset)
+                        || manifest.pages.iter().any(|page| {
+                            crate::prelude::is_remote_source(&page.filename)
+                                && ((page.store_locally
+                                    && crate::prelude::remote_page_snapshot_path(&page.filename)
+                                        == asset)
+                                    || crate::prelude::remote_page_thumbnail_path(&page.filename)
+                                        == asset)
+                        });
+                    if !retained {
+                        self.archive.remove_archive_asset(&asset).await?;
+                    }
+                }
+                self.state.staged_assets.clear();
+                self.state.pending_deleted_pages.clear();
+                self.state.pending_removed_assets.clear();
                 self.state.dirty = false;
             }
             return Ok(ManifestEditorAction::Convert);
@@ -1129,42 +1238,6 @@ fn enable_custom_spread_mode(reading: &mut ReadingSettings) {
     reading.spread_mode = SpreadMode::Custom;
 }
 
-fn add_page_card(
-    ui: &mut Ui,
-    rect: egui::Rect,
-    request_local_page_picker: &mut bool,
-    requested_url_dialog: &mut Option<PageUrlAction>,
-) {
-    ui.painter()
-        .rect_filled(rect, 4.0, ui.visuals().widgets.noninteractive.bg_fill);
-    ui.painter().rect_stroke(
-        rect,
-        4.0,
-        ui.visuals().widgets.noninteractive.bg_stroke,
-        egui::StrokeKind::Inside,
-    );
-    ui.scope_builder(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink(8.0))
-            .layout(egui::Layout::top_down(egui::Align::Center)),
-        |ui| {
-            ui.add_space(12.0);
-            ui.scope(|ui| {
-                let mut style = ui.style().as_ref().clone();
-                style.spacing.button_padding = egui::vec2(36.0, 20.0);
-                ui.set_style(style);
-                ui.menu_button(egui::RichText::new("+").size(42.0), |ui| {
-                    add_page_menu(ui, request_local_page_picker, requested_url_dialog);
-                })
-                .response
-                .on_hover_text("Add page");
-            });
-            ui.add_space(6.0);
-            ui.label("Add page");
-        },
-    );
-}
-
 fn page_card_response(
     ui: &mut Ui,
     rect: egui::Rect,
@@ -1182,14 +1255,18 @@ fn page_card_response(
     )
 }
 
-fn page_card_clicked(ui: &Ui, rect: egui::Rect, response: &egui::Response) -> bool {
+fn page_card_clicked(ui: &Ui, response: &egui::Response) -> bool {
+    response_clicked_or_pointer_clicked(ui, response)
+}
+
+fn response_clicked_or_pointer_clicked(ui: &Ui, response: &egui::Response) -> bool {
     response.clicked()
         || ui.input(|input| {
             input.pointer.button_clicked(egui::PointerButton::Primary)
                 && input
                     .pointer
                     .interact_pos()
-                    .is_some_and(|position| rect.contains(position))
+                    .is_some_and(|position| response.rect.contains(position))
         })
 }
 
@@ -1405,7 +1482,7 @@ mod tests {
                         card_rect.set(rect);
                         let response = page_card_response(ui, rect, "001.png", false);
                         ui.put(rect, egui::Button::new("overlap").min_size(card_size));
-                        if page_card_clicked(ui, rect, &response) {
+                        if page_card_clicked(ui, &response) {
                             selected.set(true);
                         }
                     });
@@ -1436,5 +1513,58 @@ mod tests {
 
         assert_eq!(card_rect.get().size(), card_size);
         assert!(selected.get());
+    }
+
+    #[test]
+    fn raw_click_fallback_activates_button_under_overlapping_widget() {
+        let context = egui::Context::default();
+        let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
+        let button_size = egui::vec2(142.0, 190.0);
+        let button_rect = Cell::new(egui::Rect::NOTHING);
+        let activated = Cell::new(false);
+        let frame = |events| {
+            let _ = context.run(
+                egui::RawInput {
+                    screen_rect: Some(screen_rect),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let rect = ui.allocate_space(button_size).1;
+                        let response =
+                            ui.put(rect, egui::Button::new("Delete Page").min_size(button_size));
+                        ui.put(rect, egui::Button::new("overlap").min_size(button_size));
+                        button_rect.set(response.rect);
+                        if response_clicked_or_pointer_clicked(ui, &response) {
+                            activated.set(true);
+                        }
+                    });
+                },
+            );
+        };
+
+        frame(Vec::new());
+        let click_position = button_rect.get().center();
+        frame(vec![
+            egui::Event::PointerMoved(click_position),
+            egui::Event::PointerButton {
+                pos: click_position,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        frame(vec![
+            egui::Event::PointerMoved(click_position),
+            egui::Event::PointerButton {
+                pos: click_position,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+
+        assert!(activated.get());
     }
 }

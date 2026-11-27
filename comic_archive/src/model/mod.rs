@@ -409,6 +409,17 @@ impl Manifest {
         true
     }
 
+    /// Remove a page while preserving stitch pairs whose pages remain adjacent.
+    pub fn remove_page(&mut self, index: usize) -> bool {
+        if index >= self.pages.len() {
+            return false;
+        }
+        let stitch_sources = self.stitch_sources();
+        self.pages.remove(index);
+        self.restore_stitches_for_page_order(stitch_sources);
+        true
+    }
+
     fn stitch_sources(&self) -> Vec<(String, String)> {
         let filenames = self
             .pages
@@ -746,6 +757,57 @@ mod tests {
 
         assert!(manifest.move_page(2, 0));
         assert!(manifest.stitches.is_empty());
+    }
+
+    #[test]
+    fn removing_page_preserves_remaining_adjacent_stitches() {
+        let mut manifest = Manifest {
+            pages: (1..=5)
+                .map(|page| PageMetadata {
+                    filename: format!("page{page}.png"),
+                    ..PageMetadata::default()
+                })
+                .collect(),
+            stitches: vec![[1, 2], [4, 5]],
+            ..Manifest::default()
+        };
+
+        assert!(manifest.remove_page(2));
+        assert_eq!(
+            manifest
+                .pages
+                .iter()
+                .map(|page| page.filename.as_str())
+                .collect::<Vec<_>>(),
+            vec!["page1.png", "page2.png", "page4.png", "page5.png"]
+        );
+        assert_eq!(manifest.stitches, vec![[1, 2], [3, 4]]);
+        assert!(!manifest.remove_page(4));
+    }
+
+    #[test]
+    fn set_stitch_adds_one_based_pairs_and_rejects_overlaps() {
+        let mut manifest = Manifest {
+            pages: (1..=4)
+                .map(|page| PageMetadata {
+                    filename: format!("page-{page}.jpg"),
+                    ..PageMetadata::default()
+                })
+                .collect(),
+            ..Manifest::default()
+        };
+
+        manifest.set_stitch(1, true).unwrap();
+        assert_eq!(manifest.stitches, vec![[2, 3]]);
+        assert!(manifest.has_stitch_start(1));
+        assert!(!manifest.has_stitch_start(2));
+        assert_eq!(
+            manifest.set_stitch(2, true),
+            Err("Stitch pairs cannot overlap.")
+        );
+        manifest.set_stitch(1, false).unwrap();
+        assert!(manifest.stitches.is_empty());
+        assert!(manifest.set_stitch(3, true).is_err());
     }
 
     #[test]
