@@ -591,24 +591,31 @@ impl<'a> ManifestEditor<'a> {
                             && manifest.has_stitch_start(page_index - 1);
                         let stitched_with_next = manifest.has_stitch_start(page_index);
                         let has_next_page = page_index + 1 < manifest.pages.len();
+                        let can_stitch_next = stitched_with_next
+                            || (has_next_page
+                                && !stitched_with_previous
+                                && !manifest.has_stitch_start(page_index + 1));
+                        let mut stitch_error = None;
                         ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(
-                                    page_index > 0,
-                                    egui::Button::new("Move earlier"),
-                                )
-                                .clicked()
+                            let stitch_label = if stitched_with_next {
+                                "Unstitch Next"
+                            } else {
+                                "Stitch Next"
+                            };
+                            let stitch_response = ui.add_enabled(
+                                can_stitch_next,
+                                egui::Button::new(stitch_label),
+                            );
+                            if can_stitch_next
+                                && response_clicked_or_pointer_clicked(ui, &stitch_response)
                             {
-                                drop_move = Some((page_index, page_index - 1));
-                            }
-                            if ui
-                                .add_enabled(
-                                    has_next_page,
-                                    egui::Button::new("Move later"),
-                                )
-                                .clicked()
-                            {
-                                drop_move = Some((page_index, page_index + 1));
+                                match manifest.set_stitch(page_index, !stitched_with_next) {
+                                    Ok(()) => {
+                                        changed = true;
+                                        enable_custom_stitching |= !stitched_with_next;
+                                    }
+                                    Err(error) => stitch_error = Some(error),
+                                }
                             }
                             let delete_response = ui.button(
                                 egui::RichText::new("Delete Page")
@@ -619,68 +626,23 @@ impl<'a> ManifestEditor<'a> {
                                     Some(manifest.pages[page_index].filename.clone());
                             }
                         });
+                        if let Some(error) = stitch_error {
+                            ui.colored_label(ui.visuals().error_fg_color, error);
+                        }
+                        if !stitched_with_next && !can_stitch_next {
+                            ui.small(if !has_next_page {
+                                "There is no following page to stitch."
+                            } else if stitched_with_previous {
+                                "This page is already stitched to the previous page."
+                            } else {
+                                "The next page is already paired with another page."
+                            });
+                        }
                         ui.separator();
                         ui.heading(format!(
                             "Page {page_number} · {}",
                             manifest.pages[page_index].filename
                         ));
-                        if stitched_with_previous {
-                            if stitched_with_next {
-                                let mut stitch_with_next = true;
-                                let stitch_changed = checkbox_field(
-                                    ui,
-                                    "Stitch to next page",
-                                    &mut stitch_with_next,
-                                    true,
-                                );
-                                if stitch_changed
-                                    && manifest
-                                        .set_stitch(page_index, stitch_with_next)
-                                        .is_ok()
-                                {
-                                    changed = true;
-                                }
-                                enable_custom_stitching |= stitch_changed && stitch_with_next;
-                                ui.small("Uncheck this to remove the overlapping pair.");
-                            } else {
-                                let mut stitch_with_next = false;
-                                checkbox_field(
-                                    ui,
-                                    "Stitch to next page",
-                                    &mut stitch_with_next,
-                                    false,
-                                );
-                                ui.small("This page is already stitched to the previous page.");
-                            }
-                        } else if has_next_page || stitched_with_next {
-                            let mut stitch_with_next = stitched_with_next;
-                            let stitch_changed = checkbox_field(
-                                ui,
-                                "Stitch to next page",
-                                &mut stitch_with_next,
-                                true,
-                            );
-                            if stitch_changed
-                                && manifest
-                                    .set_stitch(page_index, stitch_with_next)
-                                    .is_ok()
-                            {
-                                changed = true;
-                            }
-                            enable_custom_stitching |= stitch_changed && stitch_with_next;
-                            if !has_next_page {
-                                ui.small("There is no following page; uncheck to remove this pair.");
-                            }
-                        } else {
-                            let mut stitch_with_next = false;
-                            checkbox_field(
-                                ui,
-                                "Stitch to next page",
-                                &mut stitch_with_next,
-                                false,
-                            );
-                            ui.small("There is no following page to stitch.");
-                        }
                         let page = &mut manifest.pages[page_index];
                         if crate::prelude::is_remote_source(&page.filename) {
                             let source = page.filename.clone();
