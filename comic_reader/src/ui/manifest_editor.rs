@@ -67,6 +67,39 @@ enum PageUrlAction {
     KeepRemote,
 }
 
+#[derive(Clone, Copy)]
+enum AddPageAction {
+    LocalImages,
+    DownloadImage,
+    RemotePage,
+}
+
+impl AddPageAction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::LocalImages => "Add images",
+            Self::DownloadImage => "Download image from URL",
+            Self::RemotePage => "Add remote page",
+        }
+    }
+
+    fn url_action(self) -> Option<PageUrlAction> {
+        match self {
+            Self::LocalImages => None,
+            Self::DownloadImage => Some(PageUrlAction::DownloadIntoComic),
+            Self::RemotePage => Some(PageUrlAction::KeepRemote),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PageEditAction {
+    MoveUp,
+    MoveDown,
+    ToggleStitch,
+    Delete,
+}
+
 impl ManifestEditorState {
     pub fn discard(&mut self) {
         self.draft = None;
@@ -378,8 +411,10 @@ impl<'a> ManifestEditor<'a> {
                 });
 
                 ui.add_space(8.0);
-                let mut requested_url_dialog = None;
-                let pages_group = ui.group(|ui| {
+                let mut add_page_action = None;
+                let mut requested_page_action = None;
+                let mut page_action_error = None;
+                ui.group(|ui| {
                     ui.horizontal(|ui| {
                         ui.heading("Pages");
                         ui.label(
@@ -403,17 +438,7 @@ impl<'a> ManifestEditor<'a> {
                         }
                     });
                     if supports_advanced_editor {
-                        ui.horizontal(|ui| {
-                            if ui.button("Add images").clicked() {
-                                request_local_page_picker = true;
-                            }
-                            if ui.button("Download image from URL").clicked() {
-                                requested_url_dialog = Some(PageUrlAction::DownloadIntoComic);
-                            }
-                            if ui.button("Add remote page").clicked() {
-                                requested_url_dialog = Some(PageUrlAction::KeepRemote);
-                            }
-                        });
+                        add_page_action = draw_add_page_buttons(ui);
                     }
                     ui.separator();
 
@@ -442,7 +467,6 @@ impl<'a> ManifestEditor<'a> {
                     } else {
                         available_width * 0.55
                     };
-                    let mut enable_custom_stitching = false;
                     ui.horizontal(|ui| {
                         ui.allocate_ui_with_layout(
                             egui::vec2(page_list_width, panel_height),
@@ -565,6 +589,15 @@ impl<'a> ManifestEditor<'a> {
                                             );
                                             let card_response =
                                                 page_card_response(ui, card_rect, &filename);
+                                            card_response.context_menu(|ui| {
+                                                requested_page_action = draw_page_edit_actions(
+                                                    ui,
+                                                    manifest,
+                                                    index,
+                                                    false,
+                                                )
+                                                .map(|action| (index, action));
+                                            });
                                             let clicked = !selected
                                                 && page_card_clicked(ui, card_rect, &card_response);
                                             if clicked {
@@ -640,60 +673,15 @@ impl<'a> ManifestEditor<'a> {
                             || (has_next_page
                                 && !stitched_with_previous
                                 && !manifest.has_stitch_start(page_index + 1));
-                        let mut stitch_error = None;
                         ui.separator();
                         ui.heading(format!(
                             "Page {page_number} · {}",
                             manifest.pages[page_index].filename
                         ));
-                        ui.horizontal(|ui| {
-                            if ui
-                                .add_enabled(page_index > 0, egui::Button::new("Move up"))
-                                .clicked()
-                            {
-                                drop_move = Some((page_index, page_index - 1));
-                            }
-                            if ui
-                                .add_enabled(
-                                    page_index + 1 < manifest.pages.len(),
-                                    egui::Button::new("Move down"),
-                                )
-                                .clicked()
-                            {
-                                drop_move = Some((page_index, page_index + 1));
-                            }
-                            let stitch_label = if stitched_with_next {
-                                "Unstitch Next"
-                            } else {
-                                "Stitch Next"
-                            };
-                            let stitch_response = ui.add_enabled(
-                                can_stitch_next,
-                                egui::Button::new(stitch_label),
-                            );
-                            if can_stitch_next
-                                && response_clicked_or_pointer_clicked(ui, &stitch_response)
-                            {
-                                match manifest.set_stitch(page_index, !stitched_with_next) {
-                                    Ok(()) => {
-                                        changed = true;
-                                        enable_custom_stitching |= !stitched_with_next;
-                                    }
-                                    Err(error) => stitch_error = Some(error),
-                                }
-                            }
-                            ui.add_space(8.0);
-                            let delete_response = ui.button(
-                                egui::RichText::new("Delete Page")
-                                    .color(ui.visuals().error_fg_color),
-                            );
-                            if response_clicked_or_pointer_clicked(ui, &delete_response) {
-                                request_page_deletion =
-                                    Some(manifest.pages[page_index].filename.clone());
-                            }
-                        });
-                        if let Some(error) = stitch_error {
-                            ui.colored_label(ui.visuals().error_fg_color, error);
+                        if let Some(action) =
+                            draw_page_edit_actions(ui, manifest, page_index, true)
+                        {
+                            requested_page_action = Some((page_index, action));
                         }
                         if !stitched_with_next && !can_stitch_next {
                             ui.small(if !has_next_page {
@@ -738,11 +726,37 @@ impl<'a> ManifestEditor<'a> {
                     });
                     });
                     });
-                    if enable_custom_stitching {
-                        let mut reading = manifest.reading.unwrap_or(self.default_reading);
-                        enable_custom_spread_mode(&mut reading);
-                        manifest.reading = Some(reading);
-                        changed = true;
+                    if let Some((page_index, action)) = requested_page_action {
+                        match action {
+                            PageEditAction::MoveUp if page_index > 0 => {
+                                drop_move = Some((page_index, page_index - 1));
+                            }
+                            PageEditAction::MoveDown
+                                if page_index + 1 < manifest.pages.len() =>
+                            {
+                                drop_move = Some((page_index, page_index + 1));
+                            }
+                            PageEditAction::ToggleStitch => {
+                                let stitched_with_next = manifest.has_stitch_start(page_index);
+                                match manifest.set_stitch(page_index, !stitched_with_next) {
+                                    Ok(()) => {
+                                        changed = true;
+                                        if !stitched_with_next {
+                                            let mut reading =
+                                                manifest.reading.unwrap_or(self.default_reading);
+                                            enable_custom_spread_mode(&mut reading);
+                                            manifest.reading = Some(reading);
+                                        }
+                                    }
+                                    Err(error) => page_action_error = Some(error.to_string()),
+                                }
+                            }
+                            PageEditAction::Delete => {
+                                request_page_deletion =
+                                    manifest.pages.get(page_index).map(|page| page.filename.clone());
+                            }
+                            PageEditAction::MoveUp | PageEditAction::MoveDown => {}
+                        }
                     }
                     if let Some((from, to)) = drop_move
                         && from < manifest.pages.len()
@@ -764,19 +778,19 @@ impl<'a> ManifestEditor<'a> {
                     }
                 });
 
-                if supports_advanced_editor {
-                    pages_group.response.context_menu(|ui| {
-                        add_page_menu(
-                            ui,
-                            &mut request_local_page_picker,
-                            &mut requested_url_dialog,
-                        );
-                    });
-                    if let Some(action) = requested_url_dialog {
-                        self.state.url_dialog = Some(action);
+                if supports_advanced_editor
+                    && let Some(action) = add_page_action
+                {
+                    if let Some(url_action) = action.url_action() {
+                        self.state.url_dialog = Some(url_action);
                         self.state.url_input.clear();
                         self.state.url_error = None;
+                    } else {
+                        request_local_page_picker = true;
                     }
+                }
+                if let Some(error) = page_action_error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
                 }
 
                 self.state.dirty |= changed;
@@ -1345,23 +1359,66 @@ fn response_clicked_or_pointer_clicked(ui: &Ui, response: &egui::Response) -> bo
         })
 }
 
-fn add_page_menu(
+fn draw_add_page_buttons(ui: &mut Ui) -> Option<AddPageAction> {
+    let mut selected = None;
+    ui.horizontal(|ui| {
+        for action in [
+            AddPageAction::LocalImages,
+            AddPageAction::DownloadImage,
+            AddPageAction::RemotePage,
+        ] {
+            let response = ui.button(action.label());
+            if response_clicked_or_pointer_clicked(ui, &response) {
+                selected = Some(action);
+            }
+        }
+    });
+    selected
+}
+
+fn draw_page_edit_actions(
     ui: &mut Ui,
-    request_local_page_picker: &mut bool,
-    requested_url_dialog: &mut Option<PageUrlAction>,
-) {
-    if ui.button("New Page").clicked() {
-        *request_local_page_picker = true;
-        ui.close_menu();
+    manifest: &Manifest,
+    page_index: usize,
+    horizontal: bool,
+) -> Option<PageEditAction> {
+    let stitched_with_previous =
+        page_index > 0 && manifest.has_stitch_start(page_index.saturating_sub(1));
+    let stitched_with_next = manifest.has_stitch_start(page_index);
+    let has_next_page = page_index + 1 < manifest.pages.len();
+    let can_stitch_next = stitched_with_next
+        || (has_next_page && !stitched_with_previous && !manifest.has_stitch_start(page_index + 1));
+    let mut selected = None;
+    let mut draw_actions = |ui: &mut Ui| {
+        let move_up = ui.add_enabled(page_index > 0, egui::Button::new("Move up"));
+        if response_clicked_or_pointer_clicked(ui, &move_up) {
+            selected = Some(PageEditAction::MoveUp);
+        }
+        let move_down = ui.add_enabled(has_next_page, egui::Button::new("Move down"));
+        if response_clicked_or_pointer_clicked(ui, &move_down) {
+            selected = Some(PageEditAction::MoveDown);
+        }
+        let stitch_label = if stitched_with_next {
+            "Unstitch Next"
+        } else {
+            "Stitch Next"
+        };
+        let stitch = ui.add_enabled(can_stitch_next, egui::Button::new(stitch_label));
+        if response_clicked_or_pointer_clicked(ui, &stitch) {
+            selected = Some(PageEditAction::ToggleStitch);
+        }
+        let delete =
+            ui.button(egui::RichText::new("Delete Page").color(ui.visuals().error_fg_color));
+        if response_clicked_or_pointer_clicked(ui, &delete) {
+            selected = Some(PageEditAction::Delete);
+        }
+    };
+    if horizontal {
+        ui.horizontal(|ui| draw_actions(ui));
+    } else {
+        ui.vertical(|ui| draw_actions(ui));
     }
-    if ui.button("New Page from URL").clicked() {
-        *requested_url_dialog = Some(PageUrlAction::DownloadIntoComic);
-        ui.close_menu();
-    }
-    if ui.button("Web Page").clicked() {
-        *requested_url_dialog = Some(PageUrlAction::KeepRemote);
-        ui.close_menu();
-    }
+    selected
 }
 
 fn edit_text(ui: &mut Ui, label: &str, value: &mut String) -> bool {
@@ -1587,6 +1644,63 @@ mod tests {
         ]);
 
         assert!(selected.get());
+    }
+
+    #[test]
+    fn add_page_button_selects_local_image_picker_action() {
+        let context = egui::Context::default();
+        let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 100.0));
+        let add_action = Cell::new(None);
+        let button_rect = Cell::new(egui::Rect::NOTHING);
+        let frame = |events, capture_button: bool| {
+            let _ = context.run(
+                egui::RawInput {
+                    screen_rect: Some(screen_rect),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        if capture_button {
+                            ui.horizontal(|ui| {
+                                button_rect.set(ui.button(AddPageAction::LocalImages.label()).rect);
+                            });
+                        } else {
+                            add_action.set(draw_add_page_buttons(ui));
+                        }
+                    });
+                },
+            );
+        };
+
+        frame(Vec::new(), true);
+        let click_position = button_rect.get().center();
+        frame(
+            vec![
+                egui::Event::PointerMoved(click_position),
+                egui::Event::PointerButton {
+                    pos: click_position,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            false,
+        );
+        frame(
+            vec![
+                egui::Event::PointerMoved(click_position),
+                egui::Event::PointerButton {
+                    pos: click_position,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            false,
+        );
+
+        assert!(matches!(add_action.get(), Some(AddPageAction::LocalImages)));
     }
 
     #[test]
