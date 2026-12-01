@@ -79,6 +79,8 @@ pub struct AppConfig {
     pub delete_source_after_conversion: bool,
     /// Show the recent-comics section on the Home screen.
     pub show_recent_comics: bool,
+    /// Keyboard shortcuts and optional Vim-style navigation.
+    pub controls: crate::controls::Controls,
 }
 
 impl Default for AppConfig {
@@ -95,6 +97,7 @@ impl Default for AppConfig {
             bookmarks: Vec::new(),
             delete_source_after_conversion: false,
             show_recent_comics: true,
+            controls: crate::controls::Controls::default(),
         }
     }
 }

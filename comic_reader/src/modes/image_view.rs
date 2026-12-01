@@ -96,9 +96,13 @@ impl ImageViewMode {
         self.display_central_image_area(ctx, image_lru, current_page, total_pages);
 
         let right_to_left = self.right_to_left;
-        ctx.input(|input| {
-            let left = input.key_pressed(egui::Key::ArrowLeft);
-            let right = input.key_pressed(egui::Key::ArrowRight);
+        {
+            use crate::controls::{ControlAction, pressed};
+            if ctx.wants_keyboard_input() {
+                return ModeAction::None;
+            }
+            let left = pressed(ctx, ControlAction::Left);
+            let right = pressed(ctx, ControlAction::Right);
             if let Some(action) = horizontal_page_action(
                 left,
                 right,
@@ -106,12 +110,12 @@ impl ImageViewMode {
                 arrow_keys_follow_reading_direction,
             ) {
                 action
-            } else if input.key_pressed(egui::Key::Space) || input.key_pressed(egui::Key::Escape) {
+            } else if pressed(ctx, ControlAction::ToggleGrid) || pressed(ctx, ControlAction::Back) {
                 ModeAction::ShowThumbnails
             } else {
                 ModeAction::None
             }
-        })
+        }
     }
 
     fn display_central_image_area(

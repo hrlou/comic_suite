@@ -154,7 +154,14 @@ until **Save Changes** is clicked.
 RAR and 7z editing is limited to comic details and reading preferences. The
 editor offers conversion to CBZ for page-level controls; the converted CBZ
 replaces the original path in recent comics and bookmarks. Original-file
-deletion after successful conversion is optional in Preferences.
+deletion after successful conversion is optional in Settings.
+
+Open Settings with the cog in the top-right toolbar. Under **Controls**, select
+a shortcut and press a new key combination; changes are saved automatically.
+Enable Vim navigation to add H/J/K/L alongside the directional bindings. With
+Vim navigation enabled, those unmodified keys take priority over other
+shortcuts, including the default H shortcut for Home; Home remains available
+from the View menu or can be reassigned.
 
 For example, scripts can create a CBZ and set metadata with:
 

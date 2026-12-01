@@ -148,13 +148,11 @@ impl CBZViewerApp {
 
     pub(super) fn show_settings(&mut self, ctx: &Context) {
         let previous = self.config.clone();
-        let mut open = self.show_settings;
         let mut close = false;
-        egui::Window::new("Preferences")
-            .open(&mut open)
-            .default_width(420.0)
-            .resizable(false)
-            .show(ctx, |ui| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.heading("Settings");
+                ui.separator();
                 ui.heading("Appearance");
                 ui.horizontal(|ui| {
                     ui.selectable_value(
@@ -230,7 +228,7 @@ impl CBZViewerApp {
                 );
                 ui.checkbox(
                     &mut self.config.arrow_keys_follow_reading_direction,
-                    "Arrow keys follow reading direction",
+                    "Horizontal navigation follows reading direction",
                 );
                 ui.checkbox(
                     &mut self.config.delete_source_after_conversion,
@@ -246,6 +244,56 @@ impl CBZViewerApp {
                         .text("Slideshow interval"),
                 );
 
+                ui.add_space(16.0);
+                ui.collapsing("Controls", |ui| {
+                    use crate::controls::ControlAction;
+                    ui.checkbox(&mut self.config.controls.vim_navigation, "Vim navigation (H/J/K/L)")
+                        .on_hover_text("Vim keys override other shortcuts using H, J, K or L without modifiers.");
+                    ui.label("Select a shortcut, then press a key combination to reassign it.");
+                    if let Some(action) = self.rebinding_control {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("Press a key for {}...", action.label()));
+                            if ui.button("Cancel").clicked() {
+                                self.rebinding_control = None;
+                            }
+                        });
+                        if self.rebinding_control.is_some()
+                            && let Some((key, modifiers)) = ctx.input(|input| input.events.iter().find_map(|event| {
+                                if let egui::Event::Key { key, modifiers, pressed: true, repeat: false, .. } = event {
+                                    Some((*key, *modifiers))
+                                } else {
+                                    None
+                                }
+                            }))
+                        {
+                            match self.config.controls.assign(action, key, modifiers) {
+                                Ok(()) => {
+                                    self.rebinding_control = None;
+                                    self.control_binding_error = None;
+                                }
+                                Err(error) => self.control_binding_error = Some(error),
+                            }
+                        }
+                    }
+                    if let Some(error) = &self.control_binding_error {
+                        ui.colored_label(ui.visuals().error_fg_color, error);
+                    }
+                    egui::Grid::new("control_bindings").striped(true).show(ui, |ui| {
+                        for &action in ControlAction::ALL {
+                            ui.label(action.label());
+                            if ui.button(self.config.controls.binding(action).label(ctx)).clicked() {
+                                self.rebinding_control = Some(action);
+                                self.control_binding_error = None;
+                            }
+                            ui.end_row();
+                        }
+                    });
+                    if ui.button("Reset Controls").clicked() {
+                        self.config.controls = Default::default();
+                        self.rebinding_control = None;
+                        self.control_binding_error = None;
+                    }
+                });
                 ui.add_space(16.0);
                 ui.horizontal(|ui| {
                     if ui
@@ -269,6 +317,8 @@ impl CBZViewerApp {
                     }
                     if ui.button("Reset Settings").clicked() {
                         self.config = AppConfig::default();
+                        self.rebinding_control = None;
+                        self.control_binding_error = None;
                     }
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
@@ -280,7 +330,12 @@ impl CBZViewerApp {
                     );
                 });
             });
-        self.show_settings = open && !close;
+        });
+        if close {
+            self.mode = self.settings_return_mode;
+            self.rebinding_control = None;
+            self.control_binding_error = None;
+        }
 
         let mut visual_settings_changed = false;
         if self.config != previous {
@@ -336,6 +391,7 @@ impl CBZViewerApp {
                 ui.label("Supports CBZ/ZIP and folder libraries, with optional RAR and 7z tools.");
                 ui.add_space(12.0);
                 ui.heading("Keyboard controls");
+                ui.label("Change shortcuts in Settings > Controls.");
                 egui::ScrollArea::vertical()
                     .max_height(380.0)
                     .show(ui, |ui| {
@@ -343,30 +399,22 @@ impl CBZViewerApp {
                             .num_columns(2)
                             .spacing([12.0, 5.0])
                             .show(ui, |ui| {
-                                for (keys, description) in [
-                                    ("H", "Go to Home from any mode"),
-                                    ("T", "Open Traverse (folder browser) from any mode"),
-                                    ("Y", "Return to the current comic's Image View"),
-                                    ("Arrow keys", "Navigate pages or move the selection"),
-                                    ("F", "Toggle dual-page mode"),
-                                    ("Space / Esc (Image View)", "Switch to Thumbnail Grid"),
-                                    ("Esc (Thumbnail Grid)", "Return to Folder Browser"),
-                                    ("Enter", "Open the selected Home, folder, or thumbnail item"),
-                                    ("Esc (Folder View)", "Go up; at the root, return Home"),
-                                    ("Backspace (Folder View)", "Go to the parent folder"),
-                                    ("+ / =", "Increase grid thumbnail size"),
-                                    ("-", "Decrease grid thumbnail size"),
-                                    ("Ctrl + S", "Save the current page"),
-                                ] {
-                                    ui.label(egui::RichText::new(keys).strong());
-                                    ui.label(description);
+                                for &action in crate::controls::ControlAction::ALL {
+                                    ui.label(
+                                        egui::RichText::new(
+                                            self.config.controls.binding(action).label(ctx),
+                                        )
+                                        .strong(),
+                                    );
+                                    ui.label(action.label());
                                     ui.end_row();
                                 }
                             });
                         ui.add_space(6.0);
                         ui.label(
-                            "In Image View, left/right follows the selected reading direction. \
-                             In grid and folder views, arrow keys move the selection.",
+                            "Vim navigation adds H/J/K/L and takes priority over other unmodified \
+                             bindings using those keys. In Image View, horizontal navigation can \
+                             follow the reading direction.",
                         );
                     });
                 ui.add_space(12.0);

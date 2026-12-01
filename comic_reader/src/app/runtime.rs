@@ -6,21 +6,25 @@ use crate::prelude::*;
 
 impl eframe::App for CBZViewerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if !ctx.wants_keyboard_input() {
-            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::H)) {
+        use crate::controls::ControlAction;
+        crate::controls::set_context_controls(ctx, &self.config.controls);
+        if self.mode != ReaderMode::Settings && !ctx.wants_keyboard_input() {
+            if self.config.controls.consume(ctx, ControlAction::Home) {
                 self.mode = ReaderMode::Home;
-            } else if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::T))
-            {
+            } else if self.config.controls.consume(ctx, ControlAction::Browse) {
                 self.mode = ReaderMode::FolderBrowser;
             } else if self.archive_path.is_some()
-                && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Y))
+                && self.config.controls.consume(ctx, ControlAction::Reader)
             {
                 self.mode = ReaderMode::ImageView;
             }
         }
 
-        if self.archive_path.is_some() && !ctx.wants_keyboard_input() {
-            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::F)) {
+        if self.mode != ReaderMode::Settings
+            && self.archive_path.is_some()
+            && !ctx.wants_keyboard_input()
+        {
+            if self.config.controls.consume(ctx, ControlAction::DualPage) {
                 crate::ui::toolbar::set_double_page_mode(
                     self,
                     !self.image_view_mode.double_page_mode,
@@ -28,7 +32,15 @@ impl eframe::App for CBZViewerApp {
             }
         }
 
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::S)) {
+        if self.mode != ReaderMode::Settings
+            && (!ctx.wants_keyboard_input()
+                || self
+                    .config
+                    .controls
+                    .binding(ControlAction::SavePage)
+                    .has_command_modifier())
+            && self.config.controls.consume(ctx, ControlAction::SavePage)
+        {
             self.on_save_image = true;
         }
 
@@ -60,7 +72,11 @@ impl eframe::App for CBZViewerApp {
         self.display_top_bar(ctx);
         self.display_bottom_bar(ctx);
 
-        if self.mode != ReaderMode::ImageView {
+        if self.mode != ReaderMode::Settings {
+            self.rebinding_control = None;
+            self.control_binding_error = None;
+        }
+        if self.mode != ReaderMode::ImageView && self.mode != ReaderMode::Settings {
             self.inspection_return = None;
         }
 
@@ -75,18 +91,23 @@ impl eframe::App for CBZViewerApp {
                     }
                 }
                 ReaderMode::Home => self.home_mode.clear_memory_cache(),
-                ReaderMode::ImageView | ReaderMode::ThumbnailGrid | ReaderMode::ComicEditor => {}
+                ReaderMode::ImageView
+                | ReaderMode::ThumbnailGrid
+                | ReaderMode::ComicEditor
+                | ReaderMode::Settings => {}
             }
             self.last_displayed_mode = self.mode;
         }
 
-        if self.mode != ReaderMode::ComicEditor
+        if !matches!(self.mode, ReaderMode::ComicEditor | ReaderMode::Settings)
             && let Some(archive) = self.archive.clone()
         {
             self.preload_images(ctx, archive);
         }
 
-        if self.mode == ReaderMode::FolderBrowser {
+        if self.mode == ReaderMode::Settings {
+            self.show_settings(ctx);
+        } else if self.mode == ReaderMode::FolderBrowser {
             self.display_folder_browser(ctx);
         } else if self.mode == ReaderMode::ComicEditor {
             self.display_manifest_editor(ctx);
@@ -99,7 +120,6 @@ impl eframe::App for CBZViewerApp {
         self.update_slideshow();
 
         self.display_debug_menu(ctx);
-        self.show_settings(ctx);
         self.show_about(ctx);
         self.on_changes(ctx);
         self.show_comic_export_progress(ctx);

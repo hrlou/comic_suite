@@ -281,17 +281,19 @@ fn handle_thumbnail_grid_input(
     columns: usize,
     right_to_left: bool,
 ) -> (bool, ModeAction) {
-    let (left, right, up, down, enter, space, escape) = ctx.input(|input| {
-        (
-            input.key_pressed(egui::Key::ArrowLeft),
-            input.key_pressed(egui::Key::ArrowRight),
-            input.key_pressed(egui::Key::ArrowUp),
-            input.key_pressed(egui::Key::ArrowDown),
-            input.key_pressed(egui::Key::Enter),
-            input.key_pressed(egui::Key::Space),
-            input.key_pressed(egui::Key::Escape),
-        )
-    });
+    use crate::controls::{ControlAction, pressed};
+    if ctx.wants_keyboard_input() {
+        return (false, ModeAction::None);
+    }
+    let (left, right, up, down, enter, space, escape) = (
+        pressed(ctx, ControlAction::Left),
+        pressed(ctx, ControlAction::Right),
+        pressed(ctx, ControlAction::Up),
+        pressed(ctx, ControlAction::Down),
+        pressed(ctx, ControlAction::Select),
+        pressed(ctx, ControlAction::ToggleGrid),
+        pressed(ctx, ControlAction::Back),
+    );
 
     if escape {
         return (false, ModeAction::ShowFolderBrowser);

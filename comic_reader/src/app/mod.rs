@@ -59,7 +59,9 @@ pub struct CBZViewerApp {
     pub(crate) page_goto_box: String,
     pub(crate) manifest_editor_state: ManifestEditorState,
     pub(crate) open_editor_on_load: bool,
-    pub(crate) show_settings: bool,
+    pub(crate) settings_return_mode: ReaderMode,
+    pub(crate) rebinding_control: Option<crate::controls::ControlAction>,
+    pub(crate) control_binding_error: Option<String>,
     pub(crate) show_about: bool,
     pub(crate) config: AppConfig,
     pub(crate) home_mode: HomeMode,
@@ -101,7 +103,9 @@ impl Default for CBZViewerApp {
             page_goto_box: "1".to_string(),
             manifest_editor_state: ManifestEditorState::default(),
             open_editor_on_load: false,
-            show_settings: false,
+            settings_return_mode: ReaderMode::Home,
+            rebinding_control: None,
+            control_binding_error: None,
             show_about: false,
             config: AppConfig::default(),
             home_mode: HomeMode::default(),
@@ -125,6 +129,17 @@ impl Default for CBZViewerApp {
 }
 
 impl CBZViewerApp {
+    pub(crate) fn toggle_settings(&mut self) {
+        if self.mode == ReaderMode::Settings {
+            self.mode = self.settings_return_mode;
+            self.rebinding_control = None;
+            self.control_binding_error = None;
+        } else {
+            self.settings_return_mode = self.mode;
+            self.mode = ReaderMode::Settings;
+        }
+    }
+
     pub(crate) fn inspect_editor_page(&mut self, page: usize) {
         self.inspection_return = Some(InspectionReturnState {
             current_page: self.current_page,
@@ -136,11 +151,14 @@ impl CBZViewerApp {
         self.mode = ReaderMode::ImageView;
     }
 
-    fn return_from_inspection_on_escape(&mut self, ctx: &egui::Context) -> bool {
+    fn return_from_inspection_on_back(&mut self, ctx: &egui::Context) -> bool {
         if self.mode != ReaderMode::ImageView
             || self.inspection_return.is_none()
             || ctx.wants_keyboard_input()
-            || !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            || !self
+                .config
+                .controls
+                .consume(ctx, crate::controls::ControlAction::Back)
         {
             return false;
         }
@@ -196,7 +214,7 @@ impl CBZViewerApp {
     }
 
     pub(crate) fn show_reader_mode(&mut self, ctx: &egui::Context) {
-        if self.return_from_inspection_on_escape(ctx) {
+        if self.return_from_inspection_on_back(ctx) {
             self.display_manifest_editor(ctx);
             return;
         }
@@ -252,6 +270,7 @@ impl CBZViewerApp {
             }
             ReaderMode::FolderBrowser => ModeAction::None,
             ReaderMode::ComicEditor => ModeAction::None,
+            ReaderMode::Settings => ModeAction::None,
         };
 
         match action {
@@ -272,6 +291,50 @@ impl CBZViewerApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_returns_to_previous_mode_and_preserves_inspection() {
+        let mut app = CBZViewerApp::default();
+        app.mode = ReaderMode::ComicEditor;
+        app.inspect_editor_page(2);
+        app.toggle_settings();
+        assert_eq!(app.mode, ReaderMode::Settings);
+        app.toggle_settings();
+        assert_eq!(app.mode, ReaderMode::ImageView);
+        let ctx = egui::Context::default();
+        let _ = ctx.run(escape_input(), |ctx| {
+            assert!(app.return_from_inspection_on_back(ctx));
+        });
+        assert_eq!(app.mode, ReaderMode::ComicEditor);
+    }
+
+    #[test]
+    fn remapped_back_key_returns_from_inspection() {
+        let mut app = CBZViewerApp::default();
+        app.config.controls.assign(
+            crate::controls::ControlAction::Back,
+            egui::Key::B,
+            egui::Modifiers::NONE,
+        ).unwrap();
+        app.mode = ReaderMode::ComicEditor;
+        app.inspect_editor_page(2);
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::B,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            assert!(app.return_from_inspection_on_back(ctx));
+            assert!(!ctx.input(|input| input.key_pressed(egui::Key::B)));
+        });
+        assert_eq!(app.mode, ReaderMode::ComicEditor);
+    }
 
     fn escape_input() -> egui::RawInput {
         egui::RawInput {
@@ -299,7 +362,7 @@ mod tests {
         assert!(!app.image_view_mode.double_page_mode);
 
         let _ = ctx.run(escape_input(), |ctx| {
-            assert!(app.return_from_inspection_on_escape(ctx));
+            assert!(app.return_from_inspection_on_back(ctx));
             assert!(!ctx.input(|input| input.key_pressed(egui::Key::Escape)));
         });
 
@@ -316,7 +379,7 @@ mod tests {
         app.mode = ReaderMode::ImageView;
 
         let _ = ctx.run(escape_input(), |ctx| {
-            assert!(!app.return_from_inspection_on_escape(ctx));
+            assert!(!app.return_from_inspection_on_back(ctx));
             assert!(ctx.input(|input| input.key_pressed(egui::Key::Escape)));
         });
 

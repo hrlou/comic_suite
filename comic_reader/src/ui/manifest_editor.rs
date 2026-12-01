@@ -1477,15 +1477,14 @@ fn handle_page_grid_input(
         return (None, None);
     }
 
-    let (left, right, up, down, delete) = ctx.input_mut(|input| {
-        (
-            input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft),
-            input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight),
-            input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-            input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-            input.consume_key(egui::Modifiers::NONE, egui::Key::Delete),
-        )
-    });
+    use crate::controls::{ControlAction, pressed};
+    let (left, right, up, down, delete) = (
+        pressed(ctx, ControlAction::Left),
+        pressed(ctx, ControlAction::Right),
+        pressed(ctx, ControlAction::Up),
+        pressed(ctx, ControlAction::Down),
+        pressed(ctx, ControlAction::DeletePage),
+    );
     let current = selected_page.as_deref().and_then(|selected| {
         visible_pages
             .iter()
@@ -1869,6 +1868,16 @@ mod tests {
                 .unwrap(),
         ));
         let ctx = egui::Context::default();
+        let mut controls = crate::controls::Controls::default();
+        controls
+            .assign(
+                crate::controls::ControlAction::Right,
+                egui::Key::A,
+                egui::Modifiers::NONE,
+            )
+            .unwrap();
+        controls.vim_navigation = true;
+        crate::controls::set_context_controls(&ctx, &controls);
         let mut state = ManifestEditorState::default();
         let reading = ReadingSettings {
             dual_page_mode: false,
@@ -1903,8 +1912,8 @@ mod tests {
             );
         };
         frame(vec![]);
-        frame(vec![key_event(egui::Key::ArrowRight)]);
-        frame(vec![key_event(egui::Key::ArrowRight)]);
+        frame(vec![key_event(egui::Key::A)]);
+        frame(vec![key_event(egui::Key::L)]);
         frame(vec![key_event(egui::Key::Delete)]);
         frame(vec![key_event(egui::Key::ArrowLeft)]);
         drop(frame);

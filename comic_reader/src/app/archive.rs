@@ -113,7 +113,6 @@ impl CBZViewerApp {
         new_self.home_mode = self.home_mode.clone();
         new_self.home_mode.clear_memory_cache();
         new_self.folder_browser = self.folder_browser.clone();
-        new_self.show_settings = self.show_settings;
         new_self.show_about = self.show_about;
         new_self.open_editor_on_load = self.open_editor_on_load;
         new_self.image_view_mode.double_page_mode = false;

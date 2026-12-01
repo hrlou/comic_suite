@@ -162,6 +162,20 @@ impl CBZViewerApp {
                     toolbar::ui_help(self, ui);
                 });
                 ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("\u{f013}")
+                                    .family(egui::FontFamily::Name("FontAwesome".into())),
+                            )
+                            .selected(self.mode == crate::modes::ReaderMode::Settings),
+                        )
+                        .on_hover_text("Settings")
+                        .clicked()
+                    {
+                        self.toggle_settings();
+                    }
+                    ui.separator();
                     toolbar::ui_navigation(self, ui);
                 });
             });

@@ -22,7 +22,12 @@ pub fn ui_file(app: &mut CBZViewerApp, ui: &mut Ui) {
         if ui
             .add_enabled(
                 has_comic,
-                egui::Button::new("Save Current Page...").shortcut_text("Ctrl+S"),
+                egui::Button::new("Save Current Page...").shortcut_text(
+                    app.config
+                        .controls
+                        .binding(crate::controls::ControlAction::SavePage)
+                        .label(ui.ctx()),
+                ),
             )
             .clicked()
         {
@@ -140,10 +145,6 @@ pub fn ui_tools(app: &mut CBZViewerApp, ui: &mut Ui) {
             .clicked()
         {
             app.mode = ReaderMode::ComicEditor;
-            ui.close_menu();
-        }
-        if ui.button("Preferences...").clicked() {
-            app.show_settings = true;
             ui.close_menu();
         }
         ui.separator();

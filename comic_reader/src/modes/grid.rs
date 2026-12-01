@@ -47,12 +47,15 @@ pub(crate) fn update_grid_zoom(ctx: &egui::Context) -> (f32, bool) {
     let current_zoom = ctx
         .data(|data| data.get_temp::<f32>(zoom_id))
         .unwrap_or(1.0);
-    let (zoom_in, zoom_out) = ctx.input(|input| {
+    use crate::controls::{ControlAction, pressed};
+    let (zoom_in, zoom_out) = if ctx.wants_keyboard_input() {
+        (false, false)
+    } else {
         (
-            input.key_pressed(egui::Key::Equals) || input.key_pressed(egui::Key::Plus),
-            input.key_pressed(egui::Key::Minus),
+            pressed(ctx, ControlAction::ZoomIn),
+            pressed(ctx, ControlAction::ZoomOut),
         )
-    });
+    };
 
     let zoom = if zoom_in {
         (current_zoom * GRID_ZOOM_STEP).min(MAX_GRID_ZOOM)

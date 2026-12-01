@@ -27,6 +27,8 @@ pub(crate) enum ReaderMode {
     FolderBrowser,
     /// Edit comic metadata, page notes, and page order.
     ComicEditor,
+    /// Application settings and keyboard bindings.
+    Settings,
 }
 
 impl ReaderMode {
@@ -37,6 +39,7 @@ impl ReaderMode {
             Self::FolderBrowser => Self::ThumbnailGrid,
             Self::ComicEditor => Self::ThumbnailGrid,
             Self::Home => Self::Home,
+            Self::Settings => Self::ThumbnailGrid,
         }
     }
 }

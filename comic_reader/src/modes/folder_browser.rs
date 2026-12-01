@@ -353,17 +353,16 @@ impl CBZViewerApp {
                 .min(entries.len().saturating_sub(1));
             let previous_selection = selected;
             if !ctx.wants_keyboard_input() {
-                let (left, right, up, down, enter, back, escape) = ctx.input(|input| {
-                    (
-                        input.key_pressed(egui::Key::ArrowLeft),
-                        input.key_pressed(egui::Key::ArrowRight),
-                        input.key_pressed(egui::Key::ArrowUp),
-                        input.key_pressed(egui::Key::ArrowDown),
-                        input.key_pressed(egui::Key::Enter),
-                        input.key_pressed(egui::Key::Backspace),
-                        input.key_pressed(egui::Key::Escape),
-                    )
-                });
+                use crate::controls::{ControlAction, pressed};
+                let (left, right, up, down, enter, back, escape) = (
+                    pressed(ctx, ControlAction::Left),
+                    pressed(ctx, ControlAction::Right),
+                    pressed(ctx, ControlAction::Up),
+                    pressed(ctx, ControlAction::Down),
+                    pressed(ctx, ControlAction::Select),
+                    pressed(ctx, ControlAction::ParentFolder),
+                    pressed(ctx, ControlAction::Back),
+                );
                 selected = move_grid_selection(
                     selected,
                     entries.len(),

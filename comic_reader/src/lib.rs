@@ -10,6 +10,7 @@
 mod app;
 mod cache;
 mod config;
+mod controls;
 mod error;
 mod macros;
 mod modes;

@@ -145,15 +145,14 @@ impl HomeMode {
 
             let (zoom, _) = update_grid_zoom(ctx);
             let layout = GridLayout::new(ui.available_width(), zoom);
-            let (left, right, up, down, enter) = ctx.input(|input| {
-                (
-                    input.key_pressed(egui::Key::ArrowLeft),
-                    input.key_pressed(egui::Key::ArrowRight),
-                    input.key_pressed(egui::Key::ArrowUp),
-                    input.key_pressed(egui::Key::ArrowDown),
-                    input.key_pressed(egui::Key::Enter),
-                )
-            });
+            use crate::controls::{ControlAction, pressed};
+            let (left, right, up, down, enter) = (
+                pressed(ctx, ControlAction::Left),
+                pressed(ctx, ControlAction::Right),
+                pressed(ctx, ControlAction::Up),
+                pressed(ctx, ControlAction::Down),
+                pressed(ctx, ControlAction::Select),
+            );
             if !ctx.wants_keyboard_input() {
                 focus = move_home_focus(
                     focus,
