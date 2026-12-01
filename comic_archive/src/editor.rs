@@ -16,7 +16,13 @@ pub struct ComicEditor<'a> {
 impl<'a> ComicEditor<'a> {
     /// Create an editor over an archive and caller-owned manifest draft.
     pub fn new(archive: &'a mut ImageArchive, draft: &'a mut Manifest) -> Self {
-        draft.synchronize_pages(&archive.list_images());
+        let mut filenames = archive.list_images();
+        for page in &draft.pages {
+            if is_remote_source(&page.filename) && !filenames.contains(&page.filename) {
+                filenames.push(page.filename.clone());
+            }
+        }
+        draft.synchronize_pages(&filenames);
         Self { archive, draft }
     }
 
@@ -324,5 +330,28 @@ mod tests {
         assert_eq!(converted.list_images(), vec!["0001.png"]);
         assert_eq!(converted.manifest.pages[0].filename, "0001.png");
         assert_eq!(converted.manifest.pages[0].title, "Cover");
+    }
+
+    #[tokio::test]
+    async fn shared_editor_preserves_remote_pages_when_synchronizing() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_path = directory.path().join("source.cbz");
+        create_cbz(&source_path).unwrap();
+        let mut archive = ImageArchive::process_with_web_cache(&source_path, false)
+            .await
+            .unwrap();
+        let mut draft = archive.manifest.clone();
+        let remote_source = "https://example.org/page.png".to_owned();
+        draft.pages.push(PageMetadata {
+            filename: remote_source.clone(),
+            title: "Remote page".to_owned(),
+            ..PageMetadata::default()
+        });
+
+        let mut editor = ComicEditor::new(&mut archive, &mut draft);
+
+        assert_eq!(editor.manifest_mut().pages.len(), 1);
+        assert_eq!(editor.manifest_mut().pages[0].filename, remote_source);
+        assert_eq!(editor.manifest_mut().pages[0].title, "Remote page");
     }
 }

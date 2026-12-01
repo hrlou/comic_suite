@@ -58,7 +58,8 @@ impl CBZViewerApp {
         });
 
         match editor_action {
-            crate::ui::manifest_editor::ManifestEditorAction::Saved => {
+            action @ (crate::ui::manifest_editor::ManifestEditorAction::Saved
+            | crate::ui::manifest_editor::ManifestEditorAction::SavedAndExit) => {
                 if let Some(archive) = &self.archive
                     && let Ok(archive) = archive.lock()
                 {
@@ -83,6 +84,12 @@ impl CBZViewerApp {
                     }
                     self.thumbnail_mode.thumbnail_cache.lock().unwrap().clear();
                     crate::modes::thumbnail_mode::clear_grid_texture_cache(ctx);
+                }
+                if matches!(
+                    action,
+                    crate::ui::manifest_editor::ManifestEditorAction::SavedAndExit
+                ) {
+                    self.mode = crate::modes::ReaderMode::ImageView;
                 }
             }
             crate::ui::manifest_editor::ManifestEditorAction::Convert => {

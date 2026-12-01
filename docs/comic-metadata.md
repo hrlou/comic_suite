@@ -108,9 +108,11 @@ apply the version `2` `stitches` array.
 
 Use **Tools → Edit Comic** in the reader to add local pages, download an image
 from a URL into the comic, add a URL-backed page, manage local snapshots, and
-edit metadata and page order. Deleting a page requires confirmation; the page
-and its stored image/cache assets are removed only when changes are saved.
-Discarding changes preserves the page and its assets.
+edit metadata and page order. Page actions are available from the Pages panel;
+drag any page card or use Move up/Move down to reorder. Leaving with unsaved
+changes prompts you to save, discard, or keep editing. Deleting a page requires
+confirmation; the page and its stored image/cache assets are removed only when
+changes are saved. Discarding changes preserves the page and its assets.
 
 Folders and CBZ/ZIP archives support the full editor, including page sources,
 page order, per-page metadata, and embedded snapshots. RAR and 7z archives
