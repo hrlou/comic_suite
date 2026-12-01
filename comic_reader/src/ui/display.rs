@@ -22,6 +22,7 @@ impl CBZViewerApp {
             .and_then(|filenames| filenames.get(self.current_page))
             .cloned();
         let mut editor_action = crate::ui::manifest_editor::ManifestEditorAction::Continue;
+        let mut inspect_page = None;
         egui::CentralPanel::default().show(ctx, |ui| {
             if !self.loading_pages.lock().unwrap().is_empty() {
                 ui.centered_and_justified(|ui| {
@@ -98,6 +99,9 @@ impl CBZViewerApp {
             crate::ui::manifest_editor::ManifestEditorAction::Exit => {
                 self.mode = crate::modes::ReaderMode::ImageView;
             }
+            crate::ui::manifest_editor::ManifestEditorAction::Inspect(page) => {
+                inspect_page = Some(page);
+            }
             crate::ui::manifest_editor::ManifestEditorAction::Continue => {}
         }
 
@@ -129,6 +133,15 @@ impl CBZViewerApp {
                 }
                 self.image_view_mode.on_page_changed();
             }
+        }
+
+        if let Some(page) = inspect_page
+            && page < self.total_pages
+        {
+            self.current_page = page;
+            self.image_view_mode.double_page_mode = false;
+            self.image_view_mode.on_page_changed();
+            self.mode = crate::modes::ReaderMode::ImageView;
         }
     }
 

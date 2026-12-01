@@ -57,6 +57,7 @@ pub enum ManifestEditorAction {
     Continue,
     Saved,
     SavedAndExit,
+    Inspect(usize),
     Convert,
     Exit,
 }
@@ -94,6 +95,7 @@ impl AddPageAction {
 
 #[derive(Clone, Copy)]
 enum PageEditAction {
+    Inspect,
     MoveUp,
     MoveDown,
     ToggleStitch,
@@ -198,6 +200,7 @@ impl<'a> ManifestEditor<'a> {
         let mut refresh_local_copy = None;
         let mut actions_changed = false;
         let mut conversion_requested = false;
+        let mut inspect_page = None;
 
         ui.horizontal(|ui| {
             ui.heading("Edit Comic");
@@ -728,6 +731,7 @@ impl<'a> ManifestEditor<'a> {
                     });
                     if let Some((page_index, action)) = requested_page_action {
                         match action {
+                            PageEditAction::Inspect => inspect_page = Some(page_index),
                             PageEditAction::MoveUp if page_index > 0 => {
                                 drop_move = Some((page_index, page_index - 1));
                             }
@@ -1273,6 +1277,10 @@ impl<'a> ManifestEditor<'a> {
             return Ok(ManifestEditorAction::Convert);
         }
 
+        if let Some(page_index) = inspect_page {
+            return Ok(ManifestEditorAction::Inspect(page_index));
+        }
+
         if exit {
             Ok(ManifestEditorAction::Exit)
         } else {
@@ -1390,6 +1398,10 @@ fn draw_page_edit_actions(
         || (has_next_page && !stitched_with_previous && !manifest.has_stitch_start(page_index + 1));
     let mut selected = None;
     let mut draw_actions = |ui: &mut Ui| {
+        let inspect = ui.button("Inspect");
+        if response_clicked_or_pointer_clicked(ui, &inspect) {
+            selected = Some(PageEditAction::Inspect);
+        }
         let move_up = ui.add_enabled(page_index > 0, egui::Button::new("Move up"));
         if response_clicked_or_pointer_clicked(ui, &move_up) {
             selected = Some(PageEditAction::MoveUp);
