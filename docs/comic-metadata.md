@@ -113,6 +113,8 @@ drag any page card or use Move up/Move down to reorder. Leaving with unsaved
 changes prompts you to save, discard, or keep editing. Deleting a page requires
 confirmation; the page and its stored image/cache assets are removed only when
 changes are saved. Discarding changes preserves the page and its assets.
+Use the arrow keys to select visible page cards and Delete to open the same
+page deletion confirmation. These shortcuts do not interfere with text editing.
 
 In the editor, drop local image files onto the window to add them as pages,
 including downloaded images when the browser supplies a filesystem path. The

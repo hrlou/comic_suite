@@ -508,11 +508,36 @@ impl<'a> ManifestEditor<'a> {
                         .max(1);
                     let grid_item_count = visible_pages.len();
                     let page_rows = grid_item_count.div_ceil(grid_columns);
-                    egui::ScrollArea::vertical()
+                    let shortcuts_blocked = self.state.exit_confirmation
+                        || self.state.delete_confirmation.is_some()
+                        || self.state.conversion_confirmation
+                        || self.state.url_dialog.is_some()
+                        || self.state.manifest_text_editor_open;
+                    let (scroll_to_position, keyboard_delete) = handle_page_grid_input(
+                        ui.ctx(),
+                        manifest,
+                        &visible_pages,
+                        &mut self.state.selected_page,
+                        grid_columns,
+                        reading_right_to_left,
+                        shortcuts_blocked,
+                    );
+                    if let Some(page_index) = keyboard_delete {
+                        requested_page_action = Some((page_index, PageEditAction::Delete));
+                    }
+                    let scroll_area = egui::ScrollArea::vertical()
                         .id_salt("comic_editor_page_grid_scroll")
                         .max_height(panel_height)
-                        .auto_shrink([false, false])
-                        .show_rows(ui, card_size.y, page_rows, |ui, rows| {
+                        .auto_shrink([false, false]);
+                    let scroll_area = if let Some(position) = scroll_to_position {
+                        let row_height = card_size.y + ui.spacing().item_spacing.y;
+                        let offset = (position / grid_columns) as f32 * row_height
+                            - (panel_height - row_height) * 0.5;
+                        scroll_area.vertical_scroll_offset(offset.max(0.0))
+                    } else {
+                        scroll_area
+                    };
+                    scroll_area.show_rows(ui, card_size.y, page_rows, |ui, rows| {
                             for row in rows {
                                 let row_start = row * grid_columns;
                                 let row_end = ((row + 1) * grid_columns).min(grid_item_count);
@@ -627,10 +652,13 @@ impl<'a> ManifestEditor<'a> {
                                                 )
                                                 .map(|action| (index, action));
                                             });
-                                            let clicked = !selected
-                                                && page_card_clicked(ui, card_rect, &card_response);
+                                            let clicked =
+                                                page_card_clicked(ui, card_rect, &card_response);
                                             if clicked {
                                                 self.state.selected_page = Some(filename.clone());
+                                                ui.memory_mut(|memory| {
+                                                    memory.surrender_focus(card_response.id);
+                                                });
                                                 ui.painter().rect_stroke(
                                                     card_rect,
                                                     4.0,
@@ -1431,6 +1459,61 @@ fn enable_custom_spread_mode(reading: &mut ReadingSettings) {
     reading.spread_mode = SpreadMode::Custom;
 }
 
+fn handle_page_grid_input(
+    ctx: &Context,
+    manifest: &Manifest,
+    visible_pages: &[usize],
+    selected_page: &mut Option<String>,
+    columns: usize,
+    right_to_left: bool,
+    shortcuts_blocked: bool,
+) -> (Option<usize>, Option<usize>) {
+    if shortcuts_blocked
+        || ctx.wants_keyboard_input()
+        || ctx.memory(|memory| memory.any_popup_open())
+        || ctx.is_context_menu_open()
+        || visible_pages.is_empty()
+    {
+        return (None, None);
+    }
+
+    let (left, right, up, down, delete) = ctx.input_mut(|input| {
+        (
+            input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft),
+            input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight),
+            input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+            input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+            input.consume_key(egui::Modifiers::NONE, egui::Key::Delete),
+        )
+    });
+    let current = selected_page.as_deref().and_then(|selected| {
+        visible_pages
+            .iter()
+            .position(|&index| manifest.pages[index].filename == selected)
+    });
+    if left || right || up || down {
+        let next = current.map_or(0, |position| {
+            crate::modes::grid::move_grid_selection(
+                position,
+                visible_pages.len(),
+                columns,
+                left,
+                right,
+                up,
+                down,
+                right_to_left,
+            )
+        });
+        if current != Some(next) {
+            *selected_page = Some(manifest.pages[visible_pages[next]].filename.clone());
+            return (Some(next), None);
+        }
+    } else if delete {
+        return (None, current.map(|position| visible_pages[position]));
+    }
+    (None, None)
+}
+
 fn page_card_response(ui: &mut Ui, rect: egui::Rect, filename: &str) -> egui::Response {
     ui.interact(
         rect,
@@ -1681,7 +1764,155 @@ fn edit_string_list(ui: &mut Ui, label: &str, values: &mut Vec<String>) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use comic_archive::model::PageMetadata;
     use std::cell::Cell;
+
+    fn key_event(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn page_grid_shortcuts_navigate_visible_pages_and_request_deletion() {
+        let manifest = Manifest {
+            pages: (0..6)
+                .map(|index| PageMetadata {
+                    filename: format!("{index}.png"),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let visible = [0, 2, 3, 5];
+        let mut selected = None;
+        let run = |key, selected: &mut Option<String>, rtl, blocked, focused| {
+            let ctx = egui::Context::default();
+            ctx.begin_pass(egui::RawInput {
+                events: vec![key_event(key)],
+                ..Default::default()
+            });
+            if focused {
+                ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("text")));
+            }
+            let result =
+                handle_page_grid_input(&ctx, &manifest, &visible, selected, 2, rtl, blocked);
+            let _ = ctx.end_pass();
+            result
+        };
+
+        assert_eq!(
+            run(egui::Key::ArrowRight, &mut selected, false, false, false),
+            (Some(0), None)
+        );
+        assert_eq!(selected.as_deref(), Some("0.png"));
+        assert_eq!(
+            run(egui::Key::ArrowRight, &mut selected, false, false, false),
+            (Some(1), None)
+        );
+        assert_eq!(selected.as_deref(), Some("2.png"));
+        assert_eq!(
+            run(egui::Key::ArrowDown, &mut selected, false, false, false),
+            (Some(3), None)
+        );
+        assert_eq!(selected.as_deref(), Some("5.png"));
+        assert_eq!(
+            run(egui::Key::ArrowUp, &mut selected, false, false, false),
+            (Some(1), None)
+        );
+        assert_eq!(
+            run(egui::Key::ArrowLeft, &mut selected, true, false, false),
+            (None, None)
+        );
+        assert_eq!(
+            run(egui::Key::ArrowRight, &mut selected, true, false, false),
+            (Some(0), None)
+        );
+        assert_eq!(
+            run(egui::Key::Delete, &mut selected, false, false, false),
+            (None, Some(0))
+        );
+        assert_eq!(
+            run(egui::Key::Delete, &mut selected, false, true, false),
+            (None, None)
+        );
+        assert_eq!(
+            run(egui::Key::Delete, &mut selected, false, false, true),
+            (None, None)
+        );
+        selected = Some("1.png".into());
+        assert_eq!(
+            run(egui::Key::Delete, &mut selected, false, false, false),
+            (None, None)
+        );
+    }
+
+    #[tokio::test]
+    async fn page_grid_keys_update_editor_and_open_delete_confirmation() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(2, 2)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        for name in ["first.png", "second.png"] {
+            tokio::fs::write(directory.path().join(name), bytes.get_ref())
+                .await
+                .unwrap();
+        }
+        let archive = Arc::new(Mutex::new(
+            ImageArchive::process_with_web_cache(directory.path(), false)
+                .await
+                .unwrap(),
+        ));
+        let ctx = egui::Context::default();
+        let mut state = ManifestEditorState::default();
+        let reading = ReadingSettings {
+            dual_page_mode: false,
+            spread_mode: SpreadMode::Aligned,
+            spread_alignment: SpreadAlignment::Pages2And3,
+            right_to_left: Some(false),
+        };
+        let mut frame = |events: Vec<egui::Event>| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1800.0, 1800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut archive_guard = archive.lock().unwrap();
+                        let mut editor = ManifestEditor::new(
+                            &mut archive_guard,
+                            archive.clone(),
+                            reading,
+                            false,
+                            false,
+                            &mut state,
+                        );
+                        futures::executor::block_on(editor.ui(ui)).unwrap();
+                    });
+                },
+            );
+        };
+        frame(vec![]);
+        frame(vec![key_event(egui::Key::ArrowRight)]);
+        frame(vec![key_event(egui::Key::ArrowRight)]);
+        frame(vec![key_event(egui::Key::Delete)]);
+        frame(vec![key_event(egui::Key::ArrowLeft)]);
+        drop(frame);
+
+        assert_eq!(state.selected_page.as_deref(), Some("second.png"));
+        assert_eq!(state.delete_confirmation.as_deref(), Some("second.png"));
+        assert_eq!(state.draft.as_ref().unwrap().pages.len(), 2);
+    }
 
     #[tokio::test]
     async fn dropped_pages_import_files_and_bytes_report_errors_and_save() {
