@@ -23,7 +23,7 @@ pub struct ManifestEditorState {
     staged_assets: Vec<String>,
     pending_deleted_pages: Vec<String>,
     pending_removed_assets: Vec<String>,
-    dropped_files: Vec<egui::DroppedFile>,
+    dropped_files: Vec<egui::DroppedFileHandle>,
     drop_errors: Vec<String>,
     // No button click guard needed
 }
@@ -109,7 +109,7 @@ enum PageEditAction {
 impl ManifestEditorState {
     pub(crate) fn queue_dropped_files(
         &mut self,
-        files: impl IntoIterator<Item = egui::DroppedFile>,
+        files: impl IntoIterator<Item = egui::DroppedFileHandle>,
     ) {
         self.dropped_files.extend(files);
     }
@@ -980,7 +980,7 @@ impl<'a> ManifestEditor<'a> {
             let mut cancel = false;
             let mut open = self.state.manifest_text_editor_open;
             egui::Window::new("Edit manifest TOML")
-                .id(egui::Id::new("manifest-text-editor-window-v2"))
+                .id(egui::Id::unique("manifest-text-editor-window-v2"))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(true)
@@ -1367,29 +1367,18 @@ impl<'a> ManifestEditor<'a> {
 
 async fn import_dropped_pages(
     editor: &mut ComicEditor<'_>,
-    files: Vec<egui::DroppedFile>,
+    files: Vec<egui::DroppedFileHandle>,
     staged_assets: &mut Vec<String>,
     selected_page: &mut Option<String>,
     dirty: &mut bool,
 ) -> Vec<String> {
     let mut errors = Vec::new();
     for file in files {
-        let label = file
-            .path
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .filter(|name| !name.is_empty())
-            .or_else(|| (!file.name.is_empty()).then_some(file.name.clone()))
-            .unwrap_or_else(|| "Dropped item".to_owned());
-        let bytes = if let Some(bytes) = file.bytes {
-            Ok(bytes.to_vec())
-        } else if let Some(path) = file.path {
-            tokio::fs::read(path)
-                .await
-                .map_err(|error| error.to_string())
-        } else {
-            Err("No file data was provided by the source.".to_owned())
-        };
+        let label = file.path().display().to_string();
+        let bytes = tokio::task::spawn_blocking(move || file.bytes())
+            .await
+            .map_err(|error| format!("Could not read dropped file: {error}"))
+            .and_then(|result| result);
         let result = match bytes {
             Ok(bytes) => editor
                 .add_local_page(&bytes)
@@ -1418,7 +1407,7 @@ fn centered_overlay(
     size: egui::Vec2,
     contents: impl FnOnce(&mut Ui),
 ) {
-    let id = egui::Id::new(id);
+    let id = egui::Id::unique(id);
     let layer = egui::LayerId::new(egui::Order::Foreground, id);
     ctx.layer_painter(layer)
         .rect_filled(anchor, 6.0, egui::Color32::from_black_alpha(96));
@@ -1469,9 +1458,8 @@ fn handle_page_grid_input(
     shortcuts_blocked: bool,
 ) -> (Option<usize>, Option<usize>) {
     if shortcuts_blocked
-        || ctx.wants_keyboard_input()
-        || ctx.memory(|memory| memory.any_popup_open())
-        || ctx.is_context_menu_open()
+        || ctx.egui_wants_keyboard_input()
+        || ctx.any_popup_open()
         || visible_pages.is_empty()
     {
         return (None, None);
@@ -1682,8 +1670,8 @@ fn draw_page_preview(
             });
             let image_rect = crate::modes::grid::fit_thumbnail_rect(
                 rect,
-                texture.size()[0] as f32,
-                texture.size()[1] as f32,
+                texture.resolution()[0] as f32,
+                texture.resolution()[1] as f32,
                 112.0,
             );
             ui.painter().image(
@@ -1712,7 +1700,7 @@ fn draw_page_preview(
             );
             ui.interact(
                 rect,
-                ui.id().with(("preview_error", filename)),
+                ui.scope_id().with(("preview_error", filename)),
                 egui::Sense::hover(),
             )
             .on_hover_text(error);
@@ -1766,6 +1754,22 @@ mod tests {
     use comic_archive::model::PageMetadata;
     use std::cell::Cell;
 
+    #[derive(Debug)]
+    struct TestDroppedFile {
+        path: std::path::PathBuf,
+        bytes: Result<Vec<u8>, String>,
+    }
+
+    impl egui::DroppedFile for TestDroppedFile {
+        fn path(&self) -> &std::path::Path {
+            &self.path
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            self.bytes.clone()
+        }
+    }
+
     fn key_event(key: egui::Key) -> egui::Event {
         egui::Event::Key {
             key,
@@ -1796,11 +1800,11 @@ mod tests {
                 ..Default::default()
             });
             if focused {
-                ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("text")));
+                ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("text")));
             }
             let result =
                 handle_page_grid_input(&ctx, &manifest, &visible, selected, 2, rtl, blocked);
-            let _ = ctx.end_pass();
+            ctx.end_pass().drop_without_applying_deltas();
             result
         };
 
@@ -1886,7 +1890,7 @@ mod tests {
             right_to_left: Some(false),
         };
         let mut frame = |events: Vec<egui::Event>| {
-            let _ = ctx.run(
+            ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -1895,8 +1899,8 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
+                |root_ui| {
+                    egui::CentralPanel::default().show(root_ui, |ui| {
                         let mut archive_guard = archive.lock().unwrap();
                         let mut editor = ManifestEditor::new(
                             &mut archive_guard,
@@ -1909,7 +1913,8 @@ mod tests {
                         futures::executor::block_on(editor.ui(ui)).unwrap();
                     });
                 },
-            );
+            )
+            .drop_without_applying_deltas();
         };
         frame(vec![]);
         frame(vec![key_event(egui::Key::A)]);
@@ -1947,24 +1952,22 @@ mod tests {
         let errors = import_dropped_pages(
             &mut editor,
             vec![
-                egui::DroppedFile {
-                    path: Some(image_path),
-                    ..Default::default()
-                },
-                egui::DroppedFile {
-                    name: "broken.png".into(),
-                    bytes: Some(Arc::from(&b"not an image"[..])),
-                    ..Default::default()
-                },
-                egui::DroppedFile {
-                    name: "memory.png".into(),
-                    bytes: Some(Arc::from(image_bytes)),
-                    ..Default::default()
-                },
-                egui::DroppedFile {
-                    name: "missing".into(),
-                    ..Default::default()
-                },
+                Arc::new(TestDroppedFile {
+                    path: image_path,
+                    bytes: Ok(image_bytes.clone()),
+                }),
+                Arc::new(TestDroppedFile {
+                    path: "broken.png".into(),
+                    bytes: Ok(b"not an image".to_vec()),
+                }),
+                Arc::new(TestDroppedFile {
+                    path: "memory.png".into(),
+                    bytes: Ok(image_bytes),
+                }),
+                Arc::new(TestDroppedFile {
+                    path: "missing".into(),
+                    bytes: Err("No file data was provided".into()),
+                }),
             ],
             &mut staged,
             &mut selected,
@@ -2011,24 +2014,26 @@ mod tests {
         let card_rect = Cell::new(egui::Rect::NOTHING);
         let selected = Cell::new(false);
         let frame = |events| {
-            let _ = context.run(
-                egui::RawInput {
-                    screen_rect: Some(screen_rect),
-                    events,
-                    ..Default::default()
-                },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        let rect = ui.allocate_space(card_size).1;
-                        card_rect.set(rect);
-                        ui.put(rect, egui::Label::new("page preview"));
-                        let response = page_card_response(ui, rect, "001.png");
-                        if page_card_clicked(ui, rect, &response) {
-                            selected.set(true);
-                        }
-                    });
-                },
-            );
+            context
+                .run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen_rect),
+                        events,
+                        ..Default::default()
+                    },
+                    |root_ui| {
+                        egui::CentralPanel::default().show(root_ui, |ui| {
+                            let rect = ui.allocate_space(card_size).1;
+                            card_rect.set(rect);
+                            ui.put(rect, egui::Label::new("page preview"));
+                            let response = page_card_response(ui, rect, "001.png");
+                            if page_card_clicked(ui, rect, &response) {
+                                selected.set(true);
+                            }
+                        });
+                    },
+                )
+                .drop_without_applying_deltas();
         };
 
         frame(Vec::new());
@@ -2062,24 +2067,27 @@ mod tests {
         let add_action = Cell::new(None);
         let button_rect = Cell::new(egui::Rect::NOTHING);
         let frame = |events, capture_button: bool| {
-            let _ = context.run(
-                egui::RawInput {
-                    screen_rect: Some(screen_rect),
-                    events,
-                    ..Default::default()
-                },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        if capture_button {
-                            ui.horizontal(|ui| {
-                                button_rect.set(ui.button(AddPageAction::LocalImages.label()).rect);
-                            });
-                        } else {
-                            add_action.set(draw_add_page_buttons(ui));
-                        }
-                    });
-                },
-            );
+            context
+                .run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen_rect),
+                        events,
+                        ..Default::default()
+                    },
+                    |root_ui| {
+                        egui::CentralPanel::default().show(root_ui, |ui| {
+                            if capture_button {
+                                ui.horizontal(|ui| {
+                                    button_rect
+                                        .set(ui.button(AddPageAction::LocalImages.label()).rect);
+                                });
+                            } else {
+                                add_action.set(draw_add_page_buttons(ui));
+                            }
+                        });
+                    },
+                )
+                .drop_without_applying_deltas();
         };
 
         frame(Vec::new(), true);
@@ -2121,25 +2129,27 @@ mod tests {
         let button_rect = Cell::new(egui::Rect::NOTHING);
         let selected = Cell::new(false);
         let frame = |events| {
-            let _ = context.run(
-                egui::RawInput {
-                    screen_rect: Some(screen_rect),
-                    events,
-                    ..Default::default()
-                },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        let rect = ui.allocate_space(card_size).1;
-                        card_rect.set(rect);
-                        ui.put(rect, egui::Label::new("page preview"));
-                        let response = page_card_response(ui, rect, "001.png");
-                        button_rect.set(ui.button("Stitch Next").rect);
-                        if page_card_clicked(ui, rect, &response) {
-                            selected.set(true);
-                        }
-                    });
-                },
-            );
+            context
+                .run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen_rect),
+                        events,
+                        ..Default::default()
+                    },
+                    |root_ui| {
+                        egui::CentralPanel::default().show(root_ui, |ui| {
+                            let rect = ui.allocate_space(card_size).1;
+                            card_rect.set(rect);
+                            ui.put(rect, egui::Label::new("page preview"));
+                            let response = page_card_response(ui, rect, "001.png");
+                            button_rect.set(ui.button("Stitch Next").rect);
+                            if page_card_clicked(ui, rect, &response) {
+                                selected.set(true);
+                            }
+                        });
+                    },
+                )
+                .drop_without_applying_deltas();
         };
 
         frame(Vec::new());
@@ -2175,25 +2185,27 @@ mod tests {
         let button_rect = Cell::new(egui::Rect::NOTHING);
         let activated = Cell::new(false);
         let frame = |events| {
-            let _ = context.run(
-                egui::RawInput {
-                    screen_rect: Some(screen_rect),
-                    events,
-                    ..Default::default()
-                },
-                |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        let rect = ui.allocate_space(button_size).1;
-                        let response =
-                            ui.put(rect, egui::Button::new("Delete Page").min_size(button_size));
-                        ui.put(rect, egui::Button::new("overlap").min_size(button_size));
-                        button_rect.set(response.rect);
-                        if response_clicked_or_pointer_clicked(ui, &response) {
-                            activated.set(true);
-                        }
-                    });
-                },
-            );
+            context
+                .run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(screen_rect),
+                        events,
+                        ..Default::default()
+                    },
+                    |root_ui| {
+                        egui::CentralPanel::default().show(root_ui, |ui| {
+                            let rect = ui.allocate_space(button_size).1;
+                            let response = ui
+                                .put(rect, egui::Button::new("Delete Page").min_size(button_size));
+                            ui.put(rect, egui::Button::new("overlap").min_size(button_size));
+                            button_rect.set(response.rect);
+                            if response_clicked_or_pointer_clicked(ui, &response) {
+                                activated.set(true);
+                            }
+                        });
+                    },
+                )
+                .drop_without_applying_deltas();
         };
 
         frame(Vec::new());

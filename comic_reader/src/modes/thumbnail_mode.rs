@@ -64,11 +64,13 @@ struct GridScrollAnchor {
 impl ThumbnailMode {
     pub(crate) fn show(
         &mut self,
-        ctx: &egui::Context,
+        root_ui: &mut egui::Ui,
         current_page: usize,
         total_pages: usize,
         source: ThumbnailSource,
     ) -> (usize, ModeAction) {
+        let ctx = root_ui.ctx().clone();
+        let ctx = &ctx;
         let archive_id = source
             .archive
             .as_ref()
@@ -90,7 +92,7 @@ impl ThumbnailMode {
         };
         let mut action = ModeAction::None;
 
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(root_ui, |ui| {
             let (zoom, zoom_changed) = update_grid_zoom(ctx);
             let layout = GridLayout::new(scrollable_grid_width(ui), zoom);
             let (should_scroll_to_selection, input_action) = handle_thumbnail_grid_input(
@@ -109,7 +111,7 @@ impl ThumbnailMode {
             let pointer_moved = ctx.input(|input| input.pointer.delta() != egui::Vec2::ZERO);
             let row_height = layout.thumbnail_size as f32 + GRID_BORDER;
             let previous_anchor = ctx.data(|data| {
-                data.get_temp::<GridScrollAnchor>(egui::Id::new(GRID_SCROLL_ANCHOR_ID))
+                data.get_temp::<GridScrollAnchor>(egui::Id::unique(GRID_SCROLL_ANCHOR_ID))
             });
             let scroll_offset = if should_scroll_to_selection {
                 Some(selection_scroll_offset(
@@ -168,7 +170,7 @@ impl ThumbnailMode {
                     - output.scroll_offset,
             };
             ctx.data_mut(|data| {
-                data.insert_temp(egui::Id::new(GRID_SCROLL_ANCHOR_ID), anchor);
+                data.insert_temp(egui::Id::unique(GRID_SCROLL_ANCHOR_ID), anchor);
             });
             let first_item = output.visible_rows.start.saturating_sub(2) * layout.columns;
             let last_item =
@@ -282,7 +284,7 @@ fn handle_thumbnail_grid_input(
     right_to_left: bool,
 ) -> (bool, ModeAction) {
     use crate::controls::{ControlAction, pressed};
-    if ctx.wants_keyboard_input() {
+    if ctx.egui_wants_keyboard_input() {
         return (false, ModeAction::None);
     }
     let (left, right, up, down, enter, space, escape) = (
@@ -412,7 +414,7 @@ mod tests {
         let action = map_thumbnail_action(action, 5, true, &spread_layout);
 
         assert_eq!(action, ModeAction::SelectPage(3));
-        let _ = context.end_pass();
+        context.end_pass().drop_without_applying_deltas();
     }
 
     #[test]
@@ -470,7 +472,7 @@ mod tests {
 
         assert_eq!(current_page, 1);
         assert_eq!(action, ModeAction::None);
-        let _ = context.end_pass();
+        context.end_pass().drop_without_applying_deltas();
     }
 
     #[test]
@@ -490,7 +492,7 @@ mod tests {
         let (_, action) = handle_thumbnail_grid_input(&context, &mut current_page, 10, 5, false);
 
         assert_eq!(action, ModeAction::ShowFolderBrowser);
-        let _ = context.end_pass();
+        context.end_pass().drop_without_applying_deltas();
     }
 }
 
@@ -548,7 +550,7 @@ impl ThumbnailMode {
 
         let response = ui.interact(
             rect,
-            ui.id().with(("thumbnail", item_idx)),
+            ui.scope_id().with(("thumbnail", item_idx)),
             egui::Sense::click(),
         );
         if pointer_moved && response.hovered() {

@@ -8,7 +8,7 @@ pub fn draw_spinner(ui: &mut Ui, area: Rect) {
     let spinner_rect = Rect::from_center_size(area.center(), Vec2::splat(spinner_size));
     let builder = egui::UiBuilder::default().max_rect(spinner_rect);
 
-    ui.allocate_new_ui(builder, |ui| {
+    ui.scope_builder(builder, |ui| {
         ui.add(Spinner::new().size(spinner_size).color(Color32::WHITE));
     });
 }
@@ -46,7 +46,7 @@ macro_rules! draw_static {
         let rect = Rect::from_center_size($area.center() + $pan, $disp_size);
         let builder = egui::UiBuilder::default().max_rect(rect);
 
-        $ui.allocate_new_ui(builder, |new_ui| {
+        $ui.scope_builder(builder, |new_ui| {
             new_ui.add(Image::from_texture(&$handle).fit_to_exact_size($disp_size));
         });
     }};
@@ -87,7 +87,7 @@ macro_rules! draw_anim_at_rect {
 
             let handle = &frames[idx];
             let builder = egui::UiBuilder::default().max_rect($rect);
-            $ui.allocate_new_ui(builder, |ui| {
+            $ui.scope_builder(builder, |ui| {
                 ui.add(Image::from_texture(handle).fit_to_exact_size($rect.size()));
             });
 
@@ -112,7 +112,7 @@ macro_rules! draw_page_at_rect {
                 if let Some(handle) = &$handle {
                     let builder = egui::UiBuilder::default().max_rect($rect);
 
-                    $ui.allocate_new_ui(builder, |ui| {
+                    $ui.scope_builder(builder, |ui| {
                         ui.add(Image::from_texture(handle).fit_to_exact_size($disp_size));
                     });
                 }
@@ -182,13 +182,13 @@ pub fn draw_dual_page(
                 Some((disp_size, handle))
             }
             PageImage::AnimatedGif { frames, .. } if !frames.is_empty() => {
-                let [w, h] = frames[0].size();
+                let [w, h] = frames[0].resolution();
                 let (w, h) = (w as u32, h as u32);
                 Some((Vec2::new(w as f32 * zoom, h as f32 * zoom), None))
             }
             #[cfg(feature = "webp_animation")]
             PageImage::AnimatedWebP { frames, .. } if !frames.is_empty() => {
-                let size = frames[0].size();
+                let size = frames[0].resolution();
                 let (w, h) = (size[0] as u32, size[1] as u32);
                 Some((Vec2::new(w as f32 * zoom, h as f32 * zoom), None))
             }
@@ -296,7 +296,10 @@ pub fn draw_gif(
             warn!("GIF has no frames: {}", loaded.filename);
             return;
         }
-        (frames[0].size()[0] as f32, frames[0].size()[1] as f32)
+        (
+            frames[0].resolution()[0] as f32,
+            frames[0].resolution()[1] as f32,
+        )
     } else {
         warn!("draw_gif called on non-gif image");
         return;
@@ -335,7 +338,10 @@ pub fn draw_webp_anim(
             warn!("WebP animation has no frames: {}", loaded.filename);
             return;
         }
-        (frames[0].size()[0] as f32, frames[0].size()[1] as f32)
+        (
+            frames[0].resolution()[0] as f32,
+            frames[0].resolution()[1] as f32,
+        )
     } else {
         warn!("draw_webp_anim called on non-animated-webp image");
         return;

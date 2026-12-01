@@ -4,12 +4,14 @@ use crate::prelude::*;
 use crate::ui::toolbar;
 
 impl CBZViewerApp {
-    pub fn display_main_empty(&mut self, ctx: &egui::Context) {
+    pub fn display_main_empty(&mut self, ui: &mut egui::Ui) {
         self.mode = crate::modes::ReaderMode::Home;
-        self.show_reader_mode(ctx);
+        self.show_reader_mode(ui);
     }
 
-    pub fn display_manifest_editor(&mut self, ctx: &egui::Context) {
+    pub fn display_manifest_editor(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         let default_reading = ReadingSettings {
             dual_page_mode: false,
             spread_mode: SpreadMode::Aligned,
@@ -23,7 +25,7 @@ impl CBZViewerApp {
             .cloned();
         let mut editor_action = crate::ui::manifest_editor::ManifestEditorAction::Continue;
         let mut inspect_page = None;
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| {
             if !self.loading_pages.lock().unwrap().is_empty() {
                 ui.centered_and_justified(|ui| {
                     ui.label("Waiting for current page loads to finish before editing.");
@@ -152,10 +154,10 @@ impl CBZViewerApp {
     }
 
     /// Draw the top bar (navigation, mode toggles, file info).
-    pub fn display_top_bar(&mut self, ctx: &Context) {
-        egui::TopBottomPanel::top("top_bar").show(ctx, |ui| {
+    pub fn display_top_bar(&mut self, ui: &mut Ui) {
+        egui::Panel::top("top_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
-                egui::menu::bar(ui, |ui| {
+                egui::MenuBar::new().ui(ui, |ui| {
                     toolbar::ui_file(self, ui);
                     toolbar::ui_view(self, ui);
                     toolbar::ui_tools(self, ui);
@@ -193,7 +195,7 @@ impl CBZViewerApp {
         } else {
             return; // Failed to lock logger
         };
-        egui::Area::new("notification_area".into())
+        egui::Area::new(egui::Id::unique("notification_area"))
             .anchor(egui::Align2::LEFT_BOTTOM, [2.0, -24.0])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
@@ -202,8 +204,9 @@ impl CBZViewerApp {
     }
 
     /// Draw the bottom bar (zoom, navigation, page info).
-    pub fn display_bottom_bar(&mut self, ctx: &Context) {
-        egui::TopBottomPanel::bottom("bottom_bar").show(ctx, |ui| {
+    pub fn display_bottom_bar(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        egui::Panel::bottom("bottom_bar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if self.archive_path.is_some()
                     && matches!(
@@ -222,7 +225,7 @@ impl CBZViewerApp {
                 }
             });
         });
-        self.display_notification_bar(ctx);
+        self.display_notification_bar(&ctx);
     }
 }
 

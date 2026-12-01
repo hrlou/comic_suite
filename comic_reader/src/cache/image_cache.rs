@@ -33,7 +33,7 @@ impl PageImage {
             PageImage::Static(img) => img.dimensions(),
             PageImage::AnimatedGif { frames, .. } => {
                 if let Some(frame) = frames.first() {
-                    (frame.size()[0] as u32, frame.size()[1] as u32)
+                    (frame.resolution()[0] as u32, frame.resolution()[1] as u32)
                 } else {
                     (0, 0)
                 }
@@ -41,7 +41,7 @@ impl PageImage {
             #[cfg(feature = "webp_animation")]
             PageImage::AnimatedWebP { frames, .. } => {
                 if let Some(frame) = frames.first() {
-                    (frame.size()[0] as u32, frame.size()[1] as u32)
+                    (frame.resolution()[0] as u32, frame.resolution()[1] as u32)
                 } else {
                     (0, 0)
                 }

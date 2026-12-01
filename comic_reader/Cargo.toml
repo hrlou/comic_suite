@@ -1,34 +1,35 @@
 [package]
 name = "comic_reader"
-version = "0.1.10-beta.5"
+version = "0.1.10-beta.6"
 edition = "2024"
+rust-version = "1.95"
 
 [dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-futures = "0.3.31"
+futures = "0.3.34"
 comic_archive = { path = "../comic_archive", features = ["async", "7z", "rar"] }
-log = "0.4.21"
-env_logger = "0.11.3"
-gif = "0.13.1"
-image = "0.25.6"
-lru = "0.12.3"
-zip = "0.6.6"
-eframe = "0.31.1"
-egui = { version = "0.31.1", features = ["serde"] }
-fontdb = "0.23"
-rfd = "0.14.1"
-thiserror = "1.0.61"
-toml = "0.8.12"
-serde = { version = "1.0.203", features = ["derive"] }
+log = "0.4.35"
+env_logger = "0.11.12"
+gif = "0.14.2"
+image = "0.25.10"
+lru = "0.19.2"
+zip = "9.9.0"
+eframe = { version = "0.38.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "wayland", "web_screen_reader", "x11"] }
+egui = { version = "0.38.0", features = ["serde"] }
+fontdb = "0.24"
+rfd = "0.18.0"
+thiserror = "2.0.21"
+toml = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
 directories = "6.0"
-tempfile = "3.10.1"
-which = "8.0.0"
-webp-animation = { version = "0.9.0", optional = true }
-sysinfo = "0.36.1"
+tempfile = "3.27.0"
+which = "8.0.6"
+webp-animation = { version = "0.10.0", optional = true }
+sysinfo = "0.40.5"
 
 [build-dependencies]
 winres = "0.1.12"
-embed-resource = "2.4.1"
+embed-resource = "3.0.12"
 which = "8"
 
 [[bin]]

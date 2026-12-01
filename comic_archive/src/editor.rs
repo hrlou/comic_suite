@@ -5,7 +5,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-use zip::{ZipWriter, write::FileOptions};
+use zip::{ZipWriter, write::SimpleFileOptions as FileOptions};
 
 /// Edits a draft manifest while writing any associated comic assets.
 pub struct ComicEditor<'a> {

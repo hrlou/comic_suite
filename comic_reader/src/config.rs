@@ -37,7 +37,6 @@ impl Appearance {
                 visuals.panel_fill = egui::Color32::BLACK;
                 visuals.window_fill = egui::Color32::BLACK;
                 visuals.extreme_bg_color = egui::Color32::BLACK;
-                visuals.code_bg_color = egui::Color32::BLACK;
                 visuals.faint_bg_color = egui::Color32::from_gray(8);
                 visuals.widgets.noninteractive.bg_fill = egui::Color32::BLACK;
                 visuals.widgets.inactive.bg_fill = egui::Color32::from_gray(8);
@@ -310,12 +309,12 @@ mod tests {
     fn oled_and_dark_apply_distinct_visuals_and_dark_restores_after_oled() {
         let context = egui::Context::default();
         Appearance::Oled.apply(&context);
-        let oled = context.style().visuals.clone();
+        let oled = context.style_of(egui::Theme::Dark).visuals.clone();
         assert_eq!(oled.panel_fill, egui::Color32::BLACK);
         assert_eq!(oled.window_fill, egui::Color32::BLACK);
 
         Appearance::Dark.apply(&context);
-        let dark = context.style().visuals.clone();
+        let dark = context.style_of(egui::Theme::Dark).visuals.clone();
         assert_eq!(dark, egui::Visuals::dark());
         assert_ne!(oled.panel_fill, dark.panel_fill);
     }

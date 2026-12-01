@@ -3,7 +3,7 @@
 use crate::{modes::ReaderMode, prelude::*};
 
 pub fn ui_goto_page(app: &mut CBZViewerApp, ui: &mut Ui) {
-    let char_width = ui.fonts(|f| {
+    let char_width = ui.fonts_mut(|f| {
         let font_id = FontId::monospace(ui.style().text_styles[&TextStyle::Monospace].size);
         f.glyph_width(&font_id, '0')
     });

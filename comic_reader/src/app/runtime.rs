@@ -5,10 +5,12 @@ use crate::modes::ReaderMode;
 use crate::prelude::*;
 
 impl eframe::App for CBZViewerApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         use crate::controls::ControlAction;
         crate::controls::set_context_controls(ctx, &self.config.controls);
-        if self.mode != ReaderMode::Settings && !ctx.wants_keyboard_input() {
+        if self.mode != ReaderMode::Settings && !ctx.egui_wants_keyboard_input() {
             if self.config.controls.consume(ctx, ControlAction::Home) {
                 self.mode = ReaderMode::Home;
             } else if self.config.controls.consume(ctx, ControlAction::Browse) {
@@ -22,7 +24,7 @@ impl eframe::App for CBZViewerApp {
 
         if self.mode != ReaderMode::Settings
             && self.archive_path.is_some()
-            && !ctx.wants_keyboard_input()
+            && !ctx.egui_wants_keyboard_input()
         {
             if self.config.controls.consume(ctx, ControlAction::DualPage) {
                 crate::ui::toolbar::set_double_page_mode(
@@ -33,7 +35,7 @@ impl eframe::App for CBZViewerApp {
         }
 
         if self.mode != ReaderMode::Settings
-            && (!ctx.wants_keyboard_input()
+            && (!ctx.egui_wants_keyboard_input()
                 || self
                     .config
                     .controls
@@ -50,8 +52,9 @@ impl eframe::App for CBZViewerApp {
                     .queue_dropped_files(input.raw.dropped_files.iter().cloned());
             } else {
                 for file in &input.raw.dropped_files {
-                    if let Some(path) = &file.path {
-                        self.new_page = Some(path.clone());
+                    let path = file.path();
+                    if !path.as_os_str().is_empty() {
+                        self.new_page = Some(path.to_path_buf());
                     }
                 }
             }
@@ -69,8 +72,8 @@ impl eframe::App for CBZViewerApp {
         if self.mode == ReaderMode::FolderBrowser {
             self.persist_folder_browser_directory();
         }
-        self.display_top_bar(ctx);
-        self.display_bottom_bar(ctx);
+        self.display_top_bar(ui);
+        self.display_bottom_bar(ui);
 
         if self.mode != ReaderMode::Settings {
             self.rebinding_control = None;
@@ -106,15 +109,15 @@ impl eframe::App for CBZViewerApp {
         }
 
         if self.mode == ReaderMode::Settings {
-            self.show_settings(ctx);
+            self.show_settings(ui);
         } else if self.mode == ReaderMode::FolderBrowser {
-            self.display_folder_browser(ctx);
+            self.display_folder_browser(ui);
         } else if self.mode == ReaderMode::ComicEditor {
-            self.display_manifest_editor(ctx);
+            self.display_manifest_editor(ui);
         } else if self.total_pages > 0 && self.mode != ReaderMode::Home {
-            self.show_reader_mode(ctx);
+            self.show_reader_mode(ui);
         } else {
-            self.display_main_empty(ctx);
+            self.display_main_empty(ui);
         }
 
         self.update_slideshow();

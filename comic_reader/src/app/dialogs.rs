@@ -146,10 +146,12 @@ impl CBZViewerApp {
         }
     }
 
-    pub(super) fn show_settings(&mut self, ctx: &Context) {
+    pub(super) fn show_settings(&mut self, root_ui: &mut Ui) {
+        let ctx = root_ui.ctx().clone();
+        let ctx = &ctx;
         let previous = self.config.clone();
         let mut close = false;
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(root_ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.heading("Settings");
                 ui.separator();

@@ -6,16 +6,16 @@ pub fn ui_file(app: &mut CBZViewerApp, ui: &mut Ui) {
     ui.menu_button("File", |ui| {
         if ui.button("Open Comic...").clicked() {
             app.on_open_comic = true;
-            ui.close_menu();
+            ui.close();
         }
         if ui.button("Open Image Folder...").clicked() {
             app.on_open_folder = true;
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         if ui.button("Create Comic...").clicked() {
             app.on_new_comic = true;
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         let has_comic = app.archive_path.is_some();
@@ -32,14 +32,14 @@ pub fn ui_file(app: &mut CBZViewerApp, ui: &mut Ui) {
             .clicked()
         {
             app.on_save_image = true;
-            ui.close_menu();
+            ui.close();
         }
         if ui
             .add_enabled(has_comic, egui::Button::new("Export Comic..."))
             .clicked()
         {
             app.on_save_comic = true;
-            ui.close_menu();
+            ui.close();
         }
         if ui
             .add_enabled(has_comic, egui::Button::new("Reload Comic"))
@@ -48,12 +48,12 @@ pub fn ui_file(app: &mut CBZViewerApp, ui: &mut Ui) {
             if let Some(path) = app.archive_path.clone() {
                 app.new_page = Some(path);
             }
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         if ui.button("Quit").clicked() {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-            ui.close_menu();
+            ui.close();
         }
     });
 }
@@ -62,7 +62,7 @@ pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
     ui.menu_button("View", |ui| {
         if ui.button("Home").clicked() {
             app.mode = ReaderMode::Home;
-            ui.close_menu();
+            ui.close();
         }
         if ui
             .add(
@@ -71,7 +71,7 @@ pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
             .clicked()
         {
             app.mode = ReaderMode::FolderBrowser;
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         let has_comic = app.archive_path.is_some();
@@ -83,7 +83,7 @@ pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
             .clicked()
         {
             app.mode = ReaderMode::ImageView;
-            ui.close_menu();
+            ui.close();
         }
         if ui
             .add_enabled(
@@ -93,7 +93,7 @@ pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
             .clicked()
         {
             app.mode = ReaderMode::ThumbnailGrid;
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         let mut double_page = app.image_view_mode.double_page_mode;
@@ -129,11 +129,11 @@ pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
             .clicked()
         {
             app.slideshow_mode = !app.slideshow_mode;
-            ui.close_menu();
+            ui.close();
         }
         if ui.button("Slideshow Interval...").clicked() {
             app.show_slideshow_interval_popup = true;
-            ui.close_menu();
+            ui.close();
         }
     });
 }
@@ -145,12 +145,12 @@ pub fn ui_tools(app: &mut CBZViewerApp, ui: &mut Ui) {
             .clicked()
         {
             app.mode = ReaderMode::ComicEditor;
-            ui.close_menu();
+            ui.close();
         }
         ui.separator();
         if ui.button("Diagnostics...").clicked() {
             app.show_debug_menu = true;
-            ui.close_menu();
+            ui.close();
         }
     });
 }
@@ -159,7 +159,7 @@ pub fn ui_help(app: &mut CBZViewerApp, ui: &mut Ui) {
     ui.menu_button("Help", |ui| {
         if ui.button("About Comic Reader").clicked() {
             app.show_about = true;
-            ui.close_menu();
+            ui.close();
         }
     });
 }

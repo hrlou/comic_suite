@@ -154,7 +154,7 @@ impl CBZViewerApp {
     fn return_from_inspection_on_back(&mut self, ctx: &egui::Context) -> bool {
         if self.mode != ReaderMode::ImageView
             || self.inspection_return.is_none()
-            || ctx.wants_keyboard_input()
+            || ctx.egui_wants_keyboard_input()
             || !self
                 .config
                 .controls
@@ -213,15 +213,17 @@ impl CBZViewerApp {
         Ok(app)
     }
 
-    pub(crate) fn show_reader_mode(&mut self, ctx: &egui::Context) {
+    pub(crate) fn show_reader_mode(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let ctx = &ctx;
         if self.return_from_inspection_on_back(ctx) {
-            self.display_manifest_editor(ctx);
+            self.display_manifest_editor(ui);
             return;
         }
         if self.mode == ReaderMode::Home {
             match self
                 .home_mode
-                .show(ctx, &mut self.config, Arc::clone(&self.ui_logger))
+                .show(ui, &mut self.config, Arc::clone(&self.ui_logger))
             {
                 HomeAction::None => {}
                 HomeAction::OpenComic => self.on_open_comic = true,
@@ -244,7 +246,7 @@ impl CBZViewerApp {
         let action = match self.mode {
             ReaderMode::Home => ModeAction::None,
             ReaderMode::ImageView => self.image_view_mode.show(
-                ctx,
+                ui,
                 self.image_lru.clone(),
                 self.current_page,
                 self.total_pages,
@@ -264,7 +266,7 @@ impl CBZViewerApp {
                 };
                 let (selected_page, action) =
                     self.thumbnail_mode
-                        .show(ctx, self.current_page, self.total_pages, source);
+                        .show(ui, self.current_page, self.total_pages, source);
                 self.current_page = selected_page;
                 action
             }
@@ -292,6 +294,38 @@ impl CBZViewerApp {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn root_panels_render_in_home_settings_and_folder_modes() {
+        let ctx = egui::Context::default();
+        let mut app = CBZViewerApp::default();
+        let directory = tempfile::tempdir().unwrap();
+        app.folder_browser = FolderBrowserMode::new(Some(directory.path()));
+        app.total_pages = 1;
+        app.filenames = Some(vec!["page.png".to_owned()]);
+        for mode in [
+            ReaderMode::Home,
+            ReaderMode::Settings,
+            ReaderMode::FolderBrowser,
+            ReaderMode::ImageView,
+            ReaderMode::ThumbnailGrid,
+        ] {
+            app.mode = mode;
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                app.display_top_bar(ui);
+                app.display_bottom_bar(ui);
+                match mode {
+                    ReaderMode::Home | ReaderMode::ImageView | ReaderMode::ThumbnailGrid => {
+                        app.show_reader_mode(ui)
+                    }
+                    ReaderMode::Settings => app.show_settings(ui),
+                    ReaderMode::FolderBrowser => app.display_folder_browser(ui),
+                    _ => unreachable!(),
+                }
+            })
+            .drop_without_applying_deltas();
+        }
+    }
+
     #[test]
     fn settings_returns_to_previous_mode_and_preserves_inspection() {
         let mut app = CBZViewerApp::default();
@@ -302,9 +336,10 @@ mod tests {
         app.toggle_settings();
         assert_eq!(app.mode, ReaderMode::ImageView);
         let ctx = egui::Context::default();
-        let _ = ctx.run(escape_input(), |ctx| {
+        ctx.run_pass(escape_input(), |ctx| {
             assert!(app.return_from_inspection_on_back(ctx));
-        });
+        })
+        .drop_without_applying_deltas();
         assert_eq!(app.mode, ReaderMode::ComicEditor);
     }
 
@@ -332,10 +367,11 @@ mod tests {
             }],
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| {
+        ctx.run_pass(input, |ctx| {
             assert!(app.return_from_inspection_on_back(ctx));
             assert!(!ctx.input(|input| input.key_pressed(egui::Key::B)));
-        });
+        })
+        .drop_without_applying_deltas();
         assert_eq!(app.mode, ReaderMode::ComicEditor);
     }
 
@@ -364,10 +400,11 @@ mod tests {
         assert_eq!(app.current_page, 7);
         assert!(!app.image_view_mode.double_page_mode);
 
-        let _ = ctx.run(escape_input(), |ctx| {
+        ctx.run_pass(escape_input(), |ctx| {
             assert!(app.return_from_inspection_on_back(ctx));
             assert!(!ctx.input(|input| input.key_pressed(egui::Key::Escape)));
-        });
+        })
+        .drop_without_applying_deltas();
 
         assert_eq!(app.mode, ReaderMode::ComicEditor);
         assert_eq!(app.current_page, 3);
@@ -381,10 +418,11 @@ mod tests {
         let mut app = CBZViewerApp::default();
         app.mode = ReaderMode::ImageView;
 
-        let _ = ctx.run(escape_input(), |ctx| {
+        ctx.run_pass(escape_input(), |ctx| {
             assert!(!app.return_from_inspection_on_back(ctx));
             assert!(ctx.input(|input| input.key_pressed(egui::Key::Escape)));
-        });
+        })
+        .drop_without_applying_deltas();
 
         assert_eq!(app.mode, ReaderMode::ImageView);
     }

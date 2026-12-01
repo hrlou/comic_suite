@@ -82,7 +82,14 @@ Root: HKCR; Subkey: "ComicSuite.cb7\shell\open\command"; ValueType: string; Valu
 }
 
 fn main() {
-    embed_resource::compile("app.rc", std::iter::empty::<&str>());
+    match embed_resource::compile("app.rc", std::iter::empty::<&str>()) {
+        embed_resource::CompilationResult::NotAttempted(reason) => {
+            println!("cargo:warning=Application resources were not embedded: {reason}");
+        }
+        result => result
+            .manifest_optional()
+            .expect("Failed to compile application resources"),
+    }
 
     #[cfg(windows)]
     {

@@ -30,7 +30,8 @@ Comic Suite is a modular, cross-platform comic archive toolkit and reader. It pr
 
 ### Prerequisites
 
-- **Rust toolchain** (https://rustup.rs)
+- **Rust toolchain** (https://rustup.rs), version 1.95 or newer for the reader
+  and full workspace. The workspace uses the Rust 2024 edition.
 - **Cargo** (comes with Rust)
 - **Git** (to clone the repository)
 

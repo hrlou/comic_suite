@@ -272,8 +272,10 @@ impl CBZViewerApp {
         }
     }
 
-    pub(crate) fn display_folder_browser(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
+    pub(crate) fn display_folder_browser(&mut self, root_ui: &mut egui::Ui) {
+        let ctx = root_ui.ctx().clone();
+        let ctx = &ctx;
+        egui::CentralPanel::default().show(root_ui, |ui| {
             let row_width = ui.available_width();
             let spacing = ui.spacing().item_spacing.x;
             let path_width = (row_width - 32.0 - 52.0 - 32.0 - spacing * 3.0).max(0.0);
@@ -352,7 +354,7 @@ impl CBZViewerApp {
                 .selected_entry
                 .min(entries.len().saturating_sub(1));
             let previous_selection = selected;
-            if !ctx.wants_keyboard_input() {
+            if !ctx.egui_wants_keyboard_input() {
                 use crate::controls::{ControlAction, pressed};
                 let (left, right, up, down, enter, back, escape) = (
                     pressed(ctx, ControlAction::Left),

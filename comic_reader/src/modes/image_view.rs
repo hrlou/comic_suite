@@ -83,22 +83,24 @@ impl ImageViewMode {
 impl ImageViewMode {
     pub(crate) fn show(
         &mut self,
-        ctx: &egui::Context,
+        root_ui: &mut egui::Ui,
         image_lru: SharedImageCache,
         current_page: usize,
         total_pages: usize,
         arrow_keys_follow_reading_direction: bool,
     ) -> ModeAction {
+        let ctx = root_ui.ctx().clone();
+        let ctx = &ctx;
         if total_pages == 0 {
             return ModeAction::None;
         }
 
-        self.display_central_image_area(ctx, image_lru, current_page, total_pages);
+        self.display_central_image_area(root_ui, image_lru, current_page, total_pages);
 
         let right_to_left = self.right_to_left;
         {
             use crate::controls::{ControlAction, pressed};
-            if ctx.wants_keyboard_input() {
+            if ctx.egui_wants_keyboard_input() {
                 return ModeAction::None;
             }
             let left = pressed(ctx, ControlAction::Left);
@@ -120,12 +122,13 @@ impl ImageViewMode {
 
     fn display_central_image_area(
         &mut self,
-        ctx: &Context,
+        root_ui: &mut Ui,
         image_lru: SharedImageCache,
         current_page: usize,
         total_pages: usize,
     ) {
-        egui::CentralPanel::default().show(ctx, |ui| {
+        let ctx = root_ui.ctx().clone();
+        egui::CentralPanel::default().show(root_ui, |ui| {
             let image_area = ui.available_rect_before_wrap();
 
             let response = ui.allocate_rect(image_area, egui::Sense::click_and_drag());
@@ -176,7 +179,7 @@ impl ImageViewMode {
                     &mut self.pan_offset,
                     cursor_pos,
                     image_area,
-                    ctx.input(|input| input.raw_scroll_delta.y),
+                    ctx.input(|input| input.smooth_scroll_delta.y),
                     0.05,
                     10.0,
                     &mut self.texture_cache,

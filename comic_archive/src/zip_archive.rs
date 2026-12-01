@@ -26,7 +26,7 @@ impl ZipImageArchive {
     /// Create an empty CBZ containing a default manifest.
     pub fn create_from_path(path: &Path) -> Result<(), ArchiveError> {
         use std::io::Write;
-        use zip::{ZipWriter, write::FileOptions};
+        use zip::{ZipWriter, write::SimpleFileOptions as FileOptions};
 
         let file = File::create(path)?;
         let mut zip = ZipWriter::new(file);
@@ -61,7 +61,7 @@ impl ZipImageArchive {
         validate_asset_name(filename)?;
         use std::fs::{File, remove_file, rename};
         use std::io::Write;
-        use zip::{ZipWriter, write::FileOptions};
+        use zip::{ZipWriter, write::SimpleFileOptions as FileOptions};
 
         let file = File::open(&self.path)?;
         let mut zip = ZipArchive::new(file)?;
@@ -72,7 +72,7 @@ impl ZipImageArchive {
             let options = FileOptions::default().compression_method(zip::CompressionMethod::Stored);
             for index in 0..zip.len() {
                 let mut file = zip.by_index(index)?;
-                let name = file.name().to_owned();
+                let name = file.name()?.into_owned();
                 if name == filename {
                     continue;
                 }
@@ -129,7 +129,13 @@ impl ImageArchiveTrait for ZipImageArchive {
         let mut images = Vec::new();
         for i in 0..zip.len() {
             if let Ok(file) = zip.by_index(i) {
-                let name = file.name().to_string();
+                let name = match file.name() {
+                    Ok(name) => name.into_owned(),
+                    Err(error) => {
+                        log::warn!("Could not decode ZIP entry {i}: {error}");
+                        continue;
+                    }
+                };
                 if is_page_image(&name) {
                     images.push(name);
                 }
@@ -240,7 +246,7 @@ impl ImageArchiveTrait for ZipImageArchive {
         tokio::task::spawn_blocking(move || {
             use std::fs::{File, remove_file, rename};
             use std::io::Write;
-            use zip::{ZipWriter, write::FileOptions};
+            use zip::{ZipWriter, write::SimpleFileOptions as FileOptions};
 
             let file = File::open(&path)?;
             let mut zip = ZipArchive::new(file)?;
@@ -255,7 +261,7 @@ impl ImageArchiveTrait for ZipImageArchive {
 
                 for i in 0..zip.len() {
                     let mut file = zip.by_index(i)?;
-                    let name = file.name().to_string();
+                    let name = file.name()?.into_owned();
 
                     if name == "manifest.toml" {
                         continue;
@@ -306,7 +312,13 @@ impl ImageArchiveTrait for ZipImageArchive {
         let mut images = Vec::new();
         for i in 0..zip.len() {
             if let Ok(file) = zip.by_index(i) {
-                let name = file.name().to_string();
+                let name = match file.name() {
+                    Ok(name) => name.into_owned(),
+                    Err(error) => {
+                        log::warn!("Could not decode ZIP entry {i}: {error}");
+                        continue;
+                    }
+                };
                 if is_page_image(&name) {
                     images.push(name);
                 }
@@ -399,7 +411,7 @@ impl ImageArchiveTrait for ZipImageArchive {
     fn write_manifest(&mut self, manifest: &Manifest) -> Result<(), ArchiveError> {
         use std::fs::{File, remove_file, rename};
         use std::io::Write;
-        use zip::{ZipWriter, write::FileOptions};
+        use zip::{ZipWriter, write::SimpleFileOptions as FileOptions};
 
         log::info!("Opening zip file at {:?}", &self.path);
         let file = File::open(&self.path)?;
@@ -418,7 +430,7 @@ impl ImageArchiveTrait for ZipImageArchive {
             // Copy existing entries, skipping manifest.toml
             for i in 0..zip.len() {
                 let mut file = zip.by_index(i)?;
-                let name = file.name().to_string();
+                let name = file.name()?.into_owned();
 
                 log::info!("Processing entry: {}", name);
 
@@ -469,7 +481,7 @@ impl ImageArchiveTrait for ZipImageArchive {
 mod tests {
     use super::*;
     use std::io::Write;
-    use zip::{ZipWriter, write::FileOptions};
+    use zip::{ZipWriter, write::SimpleFileOptions as FileOptions};
 
     fn create_test_archive(path: &Path) {
         let file = File::create(path).unwrap();

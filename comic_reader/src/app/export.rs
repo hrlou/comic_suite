@@ -88,7 +88,7 @@ pub(super) fn export_comic_as_cbz(
     ctx: &Context,
 ) -> Result<(), String> {
     use std::{io::Write, path::Path};
-    use zip::{ZipWriter, write::FileOptions};
+    use zip::{ZipWriter, write::SimpleFileOptions as FileOptions};
 
     if filenames.is_empty() {
         return Err("No pages are available to export".to_string());

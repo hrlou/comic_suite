@@ -178,12 +178,12 @@ impl Controls {
 const CONTROLS_ID: &str = "comic_reader_controls";
 
 pub(crate) fn set_context_controls(ctx: &Context, controls: &Controls) {
-    ctx.data_mut(|data| data.insert_temp(egui::Id::new(CONTROLS_ID), controls.clone()));
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique(CONTROLS_ID), controls.clone()));
 }
 
 pub(crate) fn pressed(ctx: &Context, action: ControlAction) -> bool {
     let controls = ctx
-        .data(|data| data.get_temp::<Controls>(egui::Id::new(CONTROLS_ID)))
+        .data(|data| data.get_temp::<Controls>(egui::Id::unique(CONTROLS_ID)))
         .unwrap_or_default();
     controls.pressed(ctx, action)
 }
@@ -205,7 +205,7 @@ mod tests {
             ..Default::default()
         });
         check(&ctx);
-        let _ = ctx.end_pass();
+        ctx.end_pass().drop_without_applying_deltas();
     }
 
     #[test]

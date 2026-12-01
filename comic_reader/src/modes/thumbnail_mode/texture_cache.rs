@@ -31,7 +31,7 @@ impl ThumbnailLoadingGuard {
 
 impl Drop for ThumbnailLoadingGuard {
     fn drop(&mut self) {
-        let loading_id = egui::Id::new(GRID_LOADING_ID);
+        let loading_id = egui::Id::unique(GRID_LOADING_ID);
         self.ctx.data_mut(|data| {
             let mut loading = data
                 .get_temp::<HashSet<usize>>(loading_id)
@@ -46,7 +46,7 @@ pub(super) fn grid_texture_cache(
     ctx: &egui::Context,
     archive_id: usize,
 ) -> Arc<Mutex<GridTextureCache>> {
-    let cache_id = egui::Id::new(GRID_TEXTURE_CACHE_ID);
+    let cache_id = egui::Id::unique(GRID_TEXTURE_CACHE_ID);
     let cache = ctx.data_mut(|data| {
         data.get_temp::<Arc<Mutex<GridTextureCache>>>(cache_id)
             .unwrap_or_else(|| {
@@ -66,7 +66,7 @@ pub(super) fn grid_texture_cache(
 }
 
 pub(super) fn clear_grid_texture_cache(ctx: &egui::Context) {
-    let cache_id = egui::Id::new(GRID_TEXTURE_CACHE_ID);
+    let cache_id = egui::Id::unique(GRID_TEXTURE_CACHE_ID);
     if let Some(cache) = ctx.data(|data| data.get_temp::<Arc<Mutex<GridTextureCache>>>(cache_id)) {
         cache.lock().unwrap().textures.clear();
     }
@@ -121,7 +121,7 @@ pub(super) fn get_thumbnail_texture(
 }
 
 pub(super) fn mark_thumbnail_loading(ctx: &egui::Context, page_idx: usize) -> bool {
-    let loading_id = egui::Id::new(GRID_LOADING_ID);
+    let loading_id = egui::Id::unique(GRID_LOADING_ID);
     ctx.data_mut(|data| {
         let mut loading = data
             .get_temp::<HashSet<usize>>(loading_id)

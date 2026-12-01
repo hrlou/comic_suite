@@ -196,7 +196,16 @@ impl CBZViewerApp {
                 .color(Color32::from_rgb(255, 100, 100))
                 .strong(),
         );
-        let mut sys = sysinfo::System::new();
+        let mut sys = match sysinfo::System::new() {
+            Ok(sys) => sys,
+            Err(error) => {
+                ui.colored_label(
+                    Color32::RED,
+                    format!("Unable to get process memory info: {error}"),
+                );
+                return;
+            }
+        };
         sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
         let pid = sysinfo::get_current_pid().unwrap();
         if let Some(proc) = sys.process(pid) {

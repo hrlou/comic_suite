@@ -43,12 +43,12 @@ pub(crate) fn scrollable_grid_width(ui: &Ui) -> f32 {
 }
 
 pub(crate) fn update_grid_zoom(ctx: &egui::Context) -> (f32, bool) {
-    let zoom_id = egui::Id::new(GRID_ZOOM_ID);
+    let zoom_id = egui::Id::unique(GRID_ZOOM_ID);
     let current_zoom = ctx
         .data(|data| data.get_temp::<f32>(zoom_id))
         .unwrap_or(1.0);
     use crate::controls::{ControlAction, pressed};
-    let (zoom_in, zoom_out) = if ctx.wants_keyboard_input() {
+    let (zoom_in, zoom_out) = if ctx.egui_wants_keyboard_input() {
         (false, false)
     } else {
         (
@@ -151,7 +151,7 @@ pub(crate) fn show_grid_rows(
 
     GridRowsOutput {
         visible_rows: output.inner,
-        scroll_offset: output.state.offset.y,
+        scroll_offset: output.state.clamped_offset().y,
     }
 }
 

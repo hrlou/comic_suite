@@ -62,10 +62,12 @@ pub(crate) enum HomeAction {
 impl HomeMode {
     pub(crate) fn show(
         &mut self,
-        ctx: &egui::Context,
+        root_ui: &mut egui::Ui,
         config: &mut AppConfig,
         logger: Arc<Mutex<UiLogger>>,
     ) -> HomeAction {
+        let ctx = root_ui.ctx().clone();
+        let ctx = &ctx;
         let mut action = HomeAction::None;
         let bookmark_paths = config.bookmarks.clone();
         let recent_paths = if config.show_recent_comics {
@@ -92,7 +94,7 @@ impl HomeMode {
             HomeFocus::Recent(index) => HomeFocus::Recent(index.min(recent_paths.len() - 1)),
             focus => focus,
         };
-        egui::CentralPanel::default().show(ctx, |ui| {
+        egui::CentralPanel::default().show(root_ui, |ui| {
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
                 ui.heading("Welcome to Comic Reader");
@@ -153,7 +155,7 @@ impl HomeMode {
                 pressed(ctx, ControlAction::Down),
                 pressed(ctx, ControlAction::Select),
             );
-            if !ctx.wants_keyboard_input() {
+            if !ctx.egui_wants_keyboard_input() {
                 focus = move_home_focus(
                     focus,
                     bookmark_paths.len(),
@@ -436,8 +438,8 @@ impl HomeMode {
                 if let Some(texture) = self.recent_cover_textures.get(path) {
                     let fitted = crate::modes::grid::fit_thumbnail_rect(
                         image_area,
-                        texture.size()[0] as f32,
-                        texture.size()[1] as f32,
+                        texture.resolution()[0] as f32,
+                        texture.resolution()[1] as f32,
                         image_area.width().min(image_area.height()),
                     );
                     ui.painter().image(
