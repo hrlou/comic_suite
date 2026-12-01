@@ -34,6 +34,11 @@ struct ConversionCompletion {
     delete_source: bool,
 }
 
+struct InspectionReturnState {
+    current_page: usize,
+    double_page_mode: bool,
+}
+
 /// The main application struct, holding all state.
 pub struct CBZViewerApp {
     pub(crate) archive_path: Option<PathBuf>,
@@ -48,6 +53,7 @@ pub struct CBZViewerApp {
     pub(crate) folder_browser: FolderBrowserMode,
     pub(crate) mode: ReaderMode,
     pub(crate) last_displayed_mode: ReaderMode,
+    inspection_return: Option<InspectionReturnState>,
     pub(crate) loading_pages: Arc<Mutex<HashSet<usize>>>,
     pub(crate) failed_pages: Arc<Mutex<std::collections::HashMap<usize, Instant>>>,
     pub(crate) page_goto_box: String,
@@ -89,6 +95,7 @@ impl Default for CBZViewerApp {
             folder_browser: FolderBrowserMode::new(None),
             mode: ReaderMode::Home,
             last_displayed_mode: ReaderMode::Home,
+            inspection_return: None,
             loading_pages: Arc::new(Mutex::new(HashSet::new())),
             failed_pages: Arc::new(Mutex::new(std::collections::HashMap::new())),
             page_goto_box: "1".to_string(),
@@ -118,6 +125,35 @@ impl Default for CBZViewerApp {
 }
 
 impl CBZViewerApp {
+    pub(crate) fn inspect_editor_page(&mut self, page: usize) {
+        self.inspection_return = Some(InspectionReturnState {
+            current_page: self.current_page,
+            double_page_mode: self.image_view_mode.double_page_mode,
+        });
+        self.current_page = page;
+        self.image_view_mode.double_page_mode = false;
+        self.image_view_mode.on_page_changed();
+        self.mode = ReaderMode::ImageView;
+    }
+
+    fn return_from_inspection_on_escape(&mut self, ctx: &egui::Context) -> bool {
+        if self.mode != ReaderMode::ImageView
+            || self.inspection_return.is_none()
+            || ctx.wants_keyboard_input()
+            || !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            return false;
+        }
+        let Some(previous) = self.inspection_return.take() else {
+            return false;
+        };
+        self.current_page = previous.current_page;
+        self.image_view_mode.double_page_mode = previous.double_page_mode;
+        self.image_view_mode.on_page_changed();
+        self.mode = ReaderMode::ComicEditor;
+        true
+    }
+
     /// Create a new app instance from a given archive path.
     pub fn new(cc: &CreationContext, path: Option<PathBuf>) -> Result<Self, AppError> {
         let mut app = Self::default();
@@ -160,6 +196,10 @@ impl CBZViewerApp {
     }
 
     pub(crate) fn show_reader_mode(&mut self, ctx: &egui::Context) {
+        if self.return_from_inspection_on_escape(ctx) {
+            self.display_manifest_editor(ctx);
+            return;
+        }
         if self.mode == ReaderMode::Home {
             match self
                 .home_mode
@@ -226,5 +266,60 @@ impl CBZViewerApp {
                 self.mode = ReaderMode::ImageView;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn escape_input() -> egui::RawInput {
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn escape_returns_from_inspection_and_restores_reader_state() {
+        let ctx = egui::Context::default();
+        let mut app = CBZViewerApp::default();
+        app.mode = ReaderMode::ComicEditor;
+        app.current_page = 3;
+        app.image_view_mode.double_page_mode = true;
+        app.inspect_editor_page(7);
+        assert_eq!(app.mode, ReaderMode::ImageView);
+        assert_eq!(app.current_page, 7);
+        assert!(!app.image_view_mode.double_page_mode);
+
+        let _ = ctx.run(escape_input(), |ctx| {
+            assert!(app.return_from_inspection_on_escape(ctx));
+            assert!(!ctx.input(|input| input.key_pressed(egui::Key::Escape)));
+        });
+
+        assert_eq!(app.mode, ReaderMode::ComicEditor);
+        assert_eq!(app.current_page, 3);
+        assert!(app.image_view_mode.double_page_mode);
+        assert!(app.inspection_return.is_none());
+    }
+
+    #[test]
+    fn escape_in_normal_reader_remains_available_to_image_view() {
+        let ctx = egui::Context::default();
+        let mut app = CBZViewerApp::default();
+        app.mode = ReaderMode::ImageView;
+
+        let _ = ctx.run(escape_input(), |ctx| {
+            assert!(!app.return_from_inspection_on_escape(ctx));
+            assert!(ctx.input(|input| input.key_pressed(egui::Key::Escape)));
+        });
+
+        assert_eq!(app.mode, ReaderMode::ImageView);
     }
 }

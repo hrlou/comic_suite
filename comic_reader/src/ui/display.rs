@@ -138,10 +138,7 @@ impl CBZViewerApp {
         if let Some(page) = inspect_page
             && page < self.total_pages
         {
-            self.current_page = page;
-            self.image_view_mode.double_page_mode = false;
-            self.image_view_mode.on_page_changed();
-            self.mode = crate::modes::ReaderMode::ImageView;
+            self.inspect_editor_page(page);
         }
     }
 

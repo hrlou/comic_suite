@@ -55,6 +55,10 @@ impl eframe::App for CBZViewerApp {
         self.display_top_bar(ctx);
         self.display_bottom_bar(ctx);
 
+        if self.mode != ReaderMode::ImageView {
+            self.inspection_return = None;
+        }
+
         if self.last_displayed_mode != self.mode {
             match self.mode {
                 ReaderMode::FolderBrowser => {
