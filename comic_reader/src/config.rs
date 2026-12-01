@@ -238,6 +238,7 @@ mod tests {
         assert!(config.recent_comics.is_empty());
         assert!(config.bookmarks.is_empty());
         assert!(config.show_recent_comics);
+        assert_eq!(config.controls, crate::controls::Controls::default());
         assert!(
             !toml::to_string(&config)
                 .expect("settings serialize")

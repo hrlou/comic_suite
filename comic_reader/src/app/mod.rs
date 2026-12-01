@@ -311,11 +311,14 @@ mod tests {
     #[test]
     fn remapped_back_key_returns_from_inspection() {
         let mut app = CBZViewerApp::default();
-        app.config.controls.assign(
-            crate::controls::ControlAction::Back,
-            egui::Key::B,
-            egui::Modifiers::NONE,
-        ).unwrap();
+        app.config
+            .controls
+            .assign(
+                crate::controls::ControlAction::Back,
+                egui::Key::B,
+                egui::Modifiers::NONE,
+            )
+            .unwrap();
         app.mode = ReaderMode::ComicEditor;
         app.inspect_editor_page(2);
         let ctx = egui::Context::default();
