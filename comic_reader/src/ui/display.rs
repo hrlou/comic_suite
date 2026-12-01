@@ -99,8 +99,8 @@ impl CBZViewerApp {
             crate::ui::manifest_editor::ManifestEditorAction::Exit => {
                 self.mode = crate::modes::ReaderMode::ImageView;
             }
-            crate::ui::manifest_editor::ManifestEditorAction::Inspect(page) => {
-                inspect_page = Some(page);
+            crate::ui::manifest_editor::ManifestEditorAction::Inspect(source) => {
+                inspect_page = Some(source);
             }
             crate::ui::manifest_editor::ManifestEditorAction::Continue => {}
         }
@@ -135,10 +135,19 @@ impl CBZViewerApp {
             }
         }
 
-        if let Some(page) = inspect_page
-            && page < self.total_pages
-        {
+        if let Some(source) = inspect_page {
+            self.inspect_editor_source(ctx, &source);
+        }
+    }
+
+    fn inspect_editor_source(&mut self, ctx: &egui::Context, source: &str) {
+        if let Some(page) = inspection_page_index(self.filenames.as_deref(), source) {
             self.inspect_editor_page(page);
+        } else {
+            if let Ok(mut logger) = self.ui_logger.lock() {
+                logger.warn("Save Changes before inspecting this page.", None);
+            }
+            ctx.request_repaint();
         }
     }
 
@@ -200,5 +209,44 @@ impl CBZViewerApp {
             });
         });
         self.display_notification_bar(ctx);
+    }
+}
+
+fn inspection_page_index(filenames: Option<&[String]>, source: &str) -> Option<usize> {
+    filenames?.iter().position(|filename| filename == source)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CBZViewerApp, inspection_page_index};
+    use crate::modes::ReaderMode;
+    use crate::ui::log::UiLogLevel;
+
+    #[test]
+    fn inspection_resolves_saved_source_even_when_draft_order_changes() {
+        let filenames = vec!["first.png".to_owned(), "second.png".to_owned()];
+        assert_eq!(
+            inspection_page_index(Some(&filenames), "second.png"),
+            Some(1)
+        );
+        assert_eq!(inspection_page_index(Some(&filenames), "new.png"), None);
+        assert_eq!(inspection_page_index(None, "first.png"), None);
+    }
+
+    #[test]
+    fn inspection_of_unsaved_page_shows_standard_warning() {
+        let mut app = CBZViewerApp::default();
+        app.mode = ReaderMode::ComicEditor;
+        app.filenames = Some(vec!["saved.png".to_owned()]);
+        app.inspect_editor_source(&egui::Context::default(), "new.png");
+
+        assert_eq!(app.mode, ReaderMode::ComicEditor);
+        let logger = app.ui_logger.lock().unwrap();
+        assert!(matches!(
+            &logger.message,
+            Some((message, UiLogLevel::Warning))
+                if message == "Save Changes before inspecting this page."
+        ));
+        assert_eq!(logger.timeout_override, None);
     }
 }

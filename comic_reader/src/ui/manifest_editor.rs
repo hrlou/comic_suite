@@ -61,7 +61,7 @@ pub enum ManifestEditorAction {
     Continue,
     Saved,
     SavedAndExit,
-    Inspect(usize),
+    Inspect(String),
     Convert,
     Exit,
 }
@@ -757,7 +757,10 @@ impl<'a> ManifestEditor<'a> {
                     });
                     if let Some((page_index, action)) = requested_page_action {
                         match action {
-                            PageEditAction::Inspect => inspect_page = Some(page_index),
+                            PageEditAction::Inspect => {
+                                inspect_page =
+                                    manifest.pages.get(page_index).map(|page| page.filename.clone());
+                            }
                             PageEditAction::MoveUp if page_index > 0 => {
                                 drop_move = Some((page_index, page_index - 1));
                             }
@@ -1322,8 +1325,8 @@ impl<'a> ManifestEditor<'a> {
             return Ok(ManifestEditorAction::Convert);
         }
 
-        if let Some(page_index) = inspect_page {
-            return Ok(ManifestEditorAction::Inspect(page_index));
+        if let Some(source) = inspect_page {
+            return Ok(ManifestEditorAction::Inspect(source));
         }
 
         if exit {
