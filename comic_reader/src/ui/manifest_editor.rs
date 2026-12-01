@@ -23,6 +23,8 @@ pub struct ManifestEditorState {
     staged_assets: Vec<String>,
     pending_deleted_pages: Vec<String>,
     pending_removed_assets: Vec<String>,
+    dropped_files: Vec<egui::DroppedFile>,
+    drop_errors: Vec<String>,
     // No button click guard needed
 }
 
@@ -48,6 +50,8 @@ impl Default for ManifestEditorState {
             staged_assets: Vec::new(),
             pending_deleted_pages: Vec::new(),
             pending_removed_assets: Vec::new(),
+            dropped_files: Vec::new(),
+            drop_errors: Vec::new(),
             // No button click guard needed
         }
     }
@@ -103,6 +107,13 @@ enum PageEditAction {
 }
 
 impl ManifestEditorState {
+    pub(crate) fn queue_dropped_files(
+        &mut self,
+        files: impl IntoIterator<Item = egui::DroppedFile>,
+    ) {
+        self.dropped_files.extend(files);
+    }
+
     pub fn discard(&mut self) {
         self.draft = None;
         self.selected_page = None;
@@ -117,6 +128,8 @@ impl ManifestEditorState {
         self.staged_assets.clear();
         self.pending_deleted_pages.clear();
         self.pending_removed_assets.clear();
+        self.dropped_files.clear();
+        self.drop_errors.clear();
         self.dirty = false;
     }
 }
@@ -242,6 +255,18 @@ impl<'a> ManifestEditor<'a> {
             self.state.manifest_text_editor_open = true;
         }
         ui.separator();
+
+        if !self.state.drop_errors.is_empty() {
+            ui.horizontal(|ui| {
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    self.state.drop_errors.join("\n"),
+                );
+                if ui.button("Dismiss").clicked() {
+                    self.state.drop_errors.clear();
+                }
+            });
+        }
 
         egui::ScrollArea::vertical()
             .id_salt("comic_editor_content")
@@ -442,6 +467,7 @@ impl<'a> ManifestEditor<'a> {
                     });
                     if supports_advanced_editor {
                         add_page_action = draw_add_page_buttons(ui);
+                        ui.small("Drop image files into the editor to add pages.");
                     }
                     ui.separator();
 
@@ -1142,6 +1168,25 @@ impl<'a> ManifestEditor<'a> {
                 editor.manifest_mut().remove_page(index);
             }
         }
+        let dropped_files = std::mem::take(&mut self.state.dropped_files);
+        if !dropped_files.is_empty() {
+            if supports_advanced_editor {
+                self.state.drop_errors = import_dropped_pages(
+                    &mut editor,
+                    dropped_files,
+                    &mut self.state.staged_assets,
+                    &mut self.state.selected_page,
+                    &mut self.state.dirty,
+                )
+                .await;
+            } else {
+                self.state.drop_errors = vec![
+                    "Adding pages is unavailable for this archive. Convert it to CBZ first."
+                        .to_owned(),
+                ];
+            }
+            ui.ctx().request_repaint();
+        }
         if request_local_page_picker
             && let Some(paths) = rfd::FileDialog::new()
                 .add_filter("Images", &["png", "jpg", "jpeg", "gif", "bmp", "webp"])
@@ -1287,6 +1332,52 @@ impl<'a> ManifestEditor<'a> {
             Ok(ManifestEditorAction::Continue)
         }
     }
+}
+
+async fn import_dropped_pages(
+    editor: &mut ComicEditor<'_>,
+    files: Vec<egui::DroppedFile>,
+    staged_assets: &mut Vec<String>,
+    selected_page: &mut Option<String>,
+    dirty: &mut bool,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    for file in files {
+        let label = file
+            .path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .filter(|name| !name.is_empty())
+            .or_else(|| (!file.name.is_empty()).then_some(file.name.clone()))
+            .unwrap_or_else(|| "Dropped item".to_owned());
+        let bytes = if let Some(bytes) = file.bytes {
+            Ok(bytes.to_vec())
+        } else if let Some(path) = file.path {
+            tokio::fs::read(path)
+                .await
+                .map_err(|error| error.to_string())
+        } else {
+            Err("No file data was provided by the source.".to_owned())
+        };
+        let result = match bytes {
+            Ok(bytes) => editor
+                .add_local_page(&bytes)
+                .await
+                .map_err(|error| error.to_string()),
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(source) => {
+                if !staged_assets.contains(&source) {
+                    staged_assets.push(source.clone());
+                }
+                *selected_page = Some(source);
+                *dirty = true;
+            }
+            Err(error) => errors.push(format!("Could not add {label}: {error}")),
+        }
+    }
+    errors
 }
 
 fn centered_overlay(
@@ -1588,6 +1679,69 @@ fn edit_string_list(ui: &mut Ui, label: &str, values: &mut Vec<String>) -> bool 
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[tokio::test]
+    async fn dropped_pages_import_files_and_bytes_report_errors_and_save() {
+        let directory = tempfile::tempdir().unwrap();
+        let archive_path = directory.path().join("comic.cbz");
+        comic_archive::editor::create_cbz(&archive_path).unwrap();
+        let mut archive = ImageArchive::process_with_web_cache(&archive_path, false)
+            .await
+            .unwrap();
+        let mut draft = archive.manifest.clone();
+        let mut image_bytes = std::io::Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(2, 2)
+            .write_to(&mut image_bytes, image::ImageFormat::Png)
+            .unwrap();
+        let image_bytes = image_bytes.into_inner();
+        let image_path = directory.path().join("page.png");
+        tokio::fs::write(&image_path, &image_bytes).await.unwrap();
+
+        let mut staged = Vec::new();
+        let mut selected = None;
+        let mut dirty = false;
+        let mut editor = ComicEditor::new(&mut archive, &mut draft);
+        let errors = import_dropped_pages(
+            &mut editor,
+            vec![
+                egui::DroppedFile {
+                    path: Some(image_path),
+                    ..Default::default()
+                },
+                egui::DroppedFile {
+                    name: "broken.png".into(),
+                    bytes: Some(Arc::from(&b"not an image"[..])),
+                    ..Default::default()
+                },
+                egui::DroppedFile {
+                    name: "memory.png".into(),
+                    bytes: Some(Arc::from(image_bytes)),
+                    ..Default::default()
+                },
+                egui::DroppedFile {
+                    name: "missing".into(),
+                    ..Default::default()
+                },
+            ],
+            &mut staged,
+            &mut selected,
+            &mut dirty,
+        )
+        .await;
+
+        assert_eq!(errors.len(), 2);
+        assert!(errors[0].contains("broken.png"));
+        assert!(errors[1].contains("missing"));
+        assert_eq!(staged, vec!["page-0001.png", "page-0002.png"]);
+        assert_eq!(selected.as_deref(), Some("page-0002.png"));
+        assert!(dirty);
+        editor.save().await.unwrap();
+        let reopened = ImageArchive::process_with_web_cache(&archive_path, false)
+            .await
+            .unwrap();
+        assert_eq!(reopened.list_images(), staged);
+        assert_eq!(reopened.manifest.pages.len(), 2);
+    }
 
     #[test]
     fn enabling_page_stitch_turns_on_custom_dual_page_mode() {

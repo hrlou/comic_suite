@@ -33,9 +33,14 @@ impl eframe::App for CBZViewerApp {
         }
 
         ctx.input(|input| {
-            for file in &input.raw.dropped_files {
-                if let Some(path) = &file.path {
-                    self.new_page = Some(path.clone());
+            if self.mode == ReaderMode::ComicEditor {
+                self.manifest_editor_state
+                    .queue_dropped_files(input.raw.dropped_files.iter().cloned());
+            } else {
+                for file in &input.raw.dropped_files {
+                    if let Some(path) = &file.path {
+                        self.new_page = Some(path.clone());
+                    }
                 }
             }
         });

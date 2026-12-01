@@ -114,6 +114,11 @@ changes prompts you to save, discard, or keep editing. Deleting a page requires
 confirmation; the page and its stored image/cache assets are removed only when
 changes are saved. Discarding changes preserves the page and its assets.
 
+In the editor, drop local image files onto the window to add them as pages,
+including downloaded images when the browser supplies a filesystem path. The
+desktop window backend does not accept direct drags of images from web pages;
+use **Download image from URL** or save the image first.
+
 Folders and CBZ/ZIP archives support the full editor, including page sources,
 page order, per-page metadata, and embedded snapshots. RAR and 7z archives
 support comic details and reading preferences; page-level editing is
