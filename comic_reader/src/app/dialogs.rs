@@ -249,8 +249,6 @@ impl CBZViewerApp {
                 ui.add_space(16.0);
                 ui.collapsing("Controls", |ui| {
                     use crate::controls::ControlAction;
-                    ui.checkbox(&mut self.config.controls.vim_navigation, "Vim navigation (H/J/K/L)")
-                        .on_hover_text("Vim keys override other shortcuts using H, J, K or L without modifiers.");
                     ui.label("Select a shortcut, then press a key combination to reassign it.");
                     if let Some(action) = self.rebinding_control {
                         ui.horizontal(|ui| {
@@ -414,9 +412,7 @@ impl CBZViewerApp {
                             });
                         ui.add_space(6.0);
                         ui.label(
-                            "Vim navigation adds H/J/K/L and takes priority over other unmodified \
-                             bindings using those keys. In Image View, horizontal navigation can \
-                             follow the reading direction.",
+                            "In Image View, horizontal navigation can follow the reading direction.",
                         );
                     });
                 ui.add_space(12.0);

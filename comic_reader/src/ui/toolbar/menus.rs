@@ -88,7 +88,14 @@ pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
         if ui
             .add_enabled(
                 has_comic,
-                egui::Button::new("Thumbnail Grid").selected(app.mode == ReaderMode::ThumbnailGrid),
+                egui::Button::new("Thumbnail Grid")
+                    .shortcut_text(
+                        app.config
+                            .controls
+                            .binding(crate::controls::ControlAction::Thumbnails)
+                            .label(ui.ctx()),
+                    )
+                    .selected(app.mode == ReaderMode::ThumbnailGrid),
             )
             .clicked()
         {
@@ -141,7 +148,15 @@ pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
 pub fn ui_tools(app: &mut CBZViewerApp, ui: &mut Ui) {
     ui.menu_button("Tools", |ui| {
         if ui
-            .add_enabled(app.archive_path.is_some(), egui::Button::new("Edit Comic"))
+            .add_enabled(
+                app.archive_path.is_some(),
+                egui::Button::new("Edit Comic").shortcut_text(
+                    app.config
+                        .controls
+                        .binding(crate::controls::ControlAction::Editor)
+                        .label(ui.ctx()),
+                ),
+            )
             .clicked()
         {
             app.mode = ReaderMode::ComicEditor;

@@ -19,6 +19,8 @@ impl eframe::App for CBZViewerApp {
                 && self.config.controls.consume(ctx, ControlAction::Reader)
             {
                 self.mode = ReaderMode::ImageView;
+            } else {
+                self.handle_editor_and_thumbnail_shortcuts(ctx);
             }
         }
 
@@ -163,6 +165,25 @@ impl eframe::App for CBZViewerApp {
 }
 
 impl CBZViewerApp {
+    fn handle_editor_and_thumbnail_shortcuts(&mut self, ctx: &egui::Context) {
+        use crate::controls::ControlAction;
+        if self.archive_path.is_none()
+            || self.mode == ReaderMode::Settings
+            || ctx.egui_wants_keyboard_input()
+            || ctx.any_popup_open()
+            || (self.mode == ReaderMode::ComicEditor
+                && self.manifest_editor_state.has_open_dialog())
+        {
+            return;
+        }
+
+        if self.config.controls.consume(ctx, ControlAction::Editor) {
+            self.mode = ReaderMode::ComicEditor;
+        } else if self.config.controls.consume(ctx, ControlAction::Thumbnails) {
+            self.mode = ReaderMode::ThumbnailGrid;
+        }
+    }
+
     fn update_slideshow(&mut self) {
         if !self.slideshow_mode || self.total_pages == 0 {
             return;
@@ -178,5 +199,71 @@ impl CBZViewerApp {
             self.goto_next_page();
             self.slideshow_last_tick = now;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controls::ControlAction;
+
+    fn press(app: &mut CBZViewerApp, key: egui::Key, focused: bool) {
+        let ctx = egui::Context::default();
+        ctx.begin_pass(egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        });
+        if focused {
+            ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("text")));
+        }
+        app.handle_editor_and_thumbnail_shortcuts(&ctx);
+        ctx.end_pass().drop_without_applying_deltas();
+    }
+
+    #[test]
+    fn mode_shortcuts_require_a_comic_and_respect_focus_and_settings() {
+        let mut app = CBZViewerApp::default();
+        press(&mut app, egui::Key::D, false);
+        assert_eq!(app.mode, ReaderMode::Home);
+        app.archive_path = Some("comic.cbz".into());
+        press(&mut app, egui::Key::D, true);
+        assert_eq!(app.mode, ReaderMode::Home);
+        press(&mut app, egui::Key::D, false);
+        assert_eq!(app.mode, ReaderMode::ComicEditor);
+        press(&mut app, egui::Key::K, false);
+        assert_eq!(app.mode, ReaderMode::ThumbnailGrid);
+        app.mode = ReaderMode::Settings;
+        press(&mut app, egui::Key::D, false);
+        assert_eq!(app.mode, ReaderMode::Settings);
+        app.mode = ReaderMode::ImageView;
+        press(&mut app, egui::Key::K, false);
+        assert_eq!(app.mode, ReaderMode::ThumbnailGrid);
+        app.config
+            .controls
+            .assign(
+                ControlAction::Thumbnails,
+                egui::Key::G,
+                egui::Modifiers::NONE,
+            )
+            .unwrap();
+        app.mode = ReaderMode::ImageView;
+        press(&mut app, egui::Key::K, false);
+        assert_eq!(app.mode, ReaderMode::ImageView);
+        press(&mut app, egui::Key::G, false);
+        assert_eq!(app.mode, ReaderMode::ThumbnailGrid);
+        app.config
+            .controls
+            .assign(ControlAction::Editor, egui::Key::E, egui::Modifiers::NONE)
+            .unwrap();
+        press(&mut app, egui::Key::D, false);
+        assert_eq!(app.mode, ReaderMode::ThumbnailGrid);
+        press(&mut app, egui::Key::E, false);
+        assert_eq!(app.mode, ReaderMode::ComicEditor);
     }
 }

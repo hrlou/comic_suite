@@ -45,14 +45,12 @@ macro_rules! control_actions {
         #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
         #[serde(default)]
         pub struct Controls {
-            pub(crate) vim_navigation: bool,
             $( $field: Binding, )+
         }
 
         impl Default for Controls {
             fn default() -> Self {
                 Self {
-                    vim_navigation: false,
                     $( $field: Binding::new(Key::$key, $modifiers), )+
                 }
             }
@@ -89,6 +87,8 @@ control_actions! {
     Home => home, "Go to Home", H, Modifiers::NONE, ALL;
     Browse => browse, "Browse folders", T, Modifiers::NONE, ALL;
     Reader => reader, "Open image view", Y, Modifiers::NONE, ALL;
+    Editor => editor, "Open comic editor", D, Modifiers::NONE, ALL;
+    Thumbnails => thumbnails, "Open thumbnail grid", K, Modifiers::NONE, ALL;
     DualPage => dual_page, "Toggle dual-page layout", F, Modifiers::NONE, ALL;
     SavePage => save_page, "Save current page", S, Modifiers::CTRL, ALL;
     ZoomIn => zoom_in, "Zoom grid in", Equals, Modifiers::NONE, HOME | FOLDER | GRID;
@@ -140,21 +140,6 @@ impl Controls {
                 else {
                     return false;
                 };
-                let vim_action = if self.vim_navigation && modifiers.matches_exact(Modifiers::NONE)
-                {
-                    match key {
-                        Key::H => Some(ControlAction::Left),
-                        Key::J => Some(ControlAction::Down),
-                        Key::K => Some(ControlAction::Up),
-                        Key::L => Some(ControlAction::Right),
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
-                if let Some(vim_action) = vim_action {
-                    return action == vim_action;
-                }
                 binding.matches(*key, *modifiers)
                     || (action == ControlAction::ZoomIn
                         && binding == Controls::default().zoom_in
@@ -209,13 +194,42 @@ mod tests {
     }
 
     #[test]
+    fn new_mode_bindings_default_for_existing_configs_without_resetting_other_keys() {
+        let config: crate::config::AppConfig = toml::from_str(
+            "[controls]\nvim_navigation = true\nbrowse = { key = 'F', modifiers = { alt = false, ctrl = false, shift = false, mac_cmd = false, command = false } }\nreader = { key = 'J', modifiers = { alt = false, ctrl = false, shift = false, mac_cmd = false, command = false } }",
+        )
+        .unwrap();
+        assert_eq!(config.controls.binding(ControlAction::Editor).key, Key::D);
+        assert_eq!(
+            config.controls.binding(ControlAction::Thumbnails).key,
+            Key::K
+        );
+        assert_eq!(config.controls.binding(ControlAction::Browse).key, Key::F);
+        assert_eq!(config.controls.binding(ControlAction::Reader).key, Key::J);
+        with_key(Key::K, Modifiers::NONE, |ctx| {
+            assert!(config.controls.pressed(ctx, ControlAction::Thumbnails));
+            assert!(!config.controls.pressed(ctx, ControlAction::Up));
+        });
+        with_key(Key::H, Modifiers::NONE, |ctx| {
+            assert!(config.controls.pressed(ctx, ControlAction::Home));
+            assert!(!config.controls.pressed(ctx, ControlAction::Left));
+        });
+        with_key(Key::L, Modifiers::NONE, |ctx| {
+            assert!(!config.controls.pressed(ctx, ControlAction::Right));
+        });
+        let serialized = toml::to_string(&config).unwrap();
+        assert!(!serialized.contains("vim_navigation"));
+        let restored: crate::config::AppConfig = toml::from_str(&serialized).unwrap();
+        assert_eq!(restored.controls, config.controls);
+    }
+
+    #[test]
     fn remapped_keys_round_trip_and_replace_defaults() {
         let mut config = crate::config::AppConfig::default();
         config
             .controls
             .assign(ControlAction::Left, Key::A, Modifiers::ALT)
             .unwrap();
-        config.controls.vim_navigation = true;
         let contents = toml::to_string(&config).unwrap();
         let restored: crate::config::AppConfig = toml::from_str(&contents).unwrap();
         assert_eq!(restored.controls, config.controls);
@@ -228,26 +242,27 @@ mod tests {
     }
 
     #[test]
-    fn vim_keys_navigate_and_override_home_without_modifiers() {
+    fn directional_keys_can_be_remapped_to_hjkl() {
         let mut controls = Controls::default();
-        with_key(Key::H, Modifiers::NONE, |ctx| {
-            assert!(controls.pressed(ctx, ControlAction::Home));
-            assert!(!controls.pressed(ctx, ControlAction::Left));
-        });
-        controls.vim_navigation = true;
+        controls
+            .assign(ControlAction::Home, Key::P, Modifiers::NONE)
+            .unwrap();
+        controls
+            .assign(ControlAction::Thumbnails, Key::G, Modifiers::NONE)
+            .unwrap();
         for (key, action) in [
             (Key::H, ControlAction::Left),
             (Key::J, ControlAction::Down),
             (Key::K, ControlAction::Up),
             (Key::L, ControlAction::Right),
         ] {
+            controls.assign(action, key, Modifiers::NONE).unwrap();
             with_key(key, Modifiers::NONE, |ctx| {
                 assert!(controls.pressed(ctx, action));
-                assert!(!controls.pressed(ctx, ControlAction::Home));
             });
         }
         with_key(Key::ArrowLeft, Modifiers::NONE, |ctx| {
-            assert!(controls.pressed(ctx, ControlAction::Left));
+            assert!(!controls.pressed(ctx, ControlAction::Left));
         });
     }
 

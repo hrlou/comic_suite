@@ -107,6 +107,14 @@ enum PageEditAction {
 }
 
 impl ManifestEditorState {
+    pub(crate) fn has_open_dialog(&self) -> bool {
+        self.exit_confirmation
+            || self.delete_confirmation.is_some()
+            || self.conversion_confirmation
+            || self.url_dialog.is_some()
+            || self.manifest_text_editor_open
+    }
+
     pub(crate) fn queue_dropped_files(
         &mut self,
         files: impl IntoIterator<Item = egui::DroppedFileHandle>,
@@ -1880,7 +1888,6 @@ mod tests {
                 egui::Modifiers::NONE,
             )
             .unwrap();
-        controls.vim_navigation = true;
         crate::controls::set_context_controls(&ctx, &controls);
         let mut state = ManifestEditorState::default();
         let reading = ReadingSettings {
@@ -1917,8 +1924,9 @@ mod tests {
             .drop_without_applying_deltas();
         };
         frame(vec![]);
-        frame(vec![key_event(egui::Key::A)]);
         frame(vec![key_event(egui::Key::L)]);
+        frame(vec![key_event(egui::Key::A)]);
+        frame(vec![key_event(egui::Key::A)]);
         frame(vec![key_event(egui::Key::Delete)]);
         frame(vec![key_event(egui::Key::ArrowLeft)]);
         drop(frame);

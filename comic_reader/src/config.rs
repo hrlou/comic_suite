@@ -78,7 +78,7 @@ pub struct AppConfig {
     pub delete_source_after_conversion: bool,
     /// Show the recent-comics section on the Home screen.
     pub show_recent_comics: bool,
-    /// Keyboard shortcuts and optional Vim-style navigation.
+    /// Configurable keyboard shortcuts.
     pub controls: crate::controls::Controls,
 }
 
