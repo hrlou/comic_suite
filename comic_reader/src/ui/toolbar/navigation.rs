@@ -22,6 +22,10 @@ fn view_toggle(
     }
 }
 
+fn view_is_selected(mode: ReaderMode) -> bool {
+    matches!(mode, ReaderMode::ImageView | ReaderMode::ThumbnailGrid)
+}
+
 pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
     let has_comic = app.archive_path.is_some();
     if let Some(path) = app.archive_path.as_ref() {
@@ -116,7 +120,7 @@ fn ui_view_controls(app: &mut CBZViewerApp, ui: &mut Ui) -> (egui::Response, egu
     let view = ui
         .add_enabled(
             has_comic,
-            egui::Button::new(view_icon).selected(app.mode == ReaderMode::ThumbnailGrid),
+            egui::Button::new(view_icon).selected(view_is_selected(app.mode)),
         )
         .on_hover_text(view_hint);
     if view.clicked() {
@@ -156,8 +160,23 @@ pub(crate) fn set_reading_direction(app: &mut CBZViewerApp, right_to_left: bool)
 
 #[cfg(test)]
 mod tests {
-    use super::{set_reading_direction, ui_view_controls, view_toggle};
+    use super::{set_reading_direction, ui_view_controls, view_is_selected, view_toggle};
     use crate::{CBZViewerApp, modes::ReaderMode};
+
+    #[test]
+    fn view_button_is_selected_only_in_reader_views() {
+        for mode in [ReaderMode::ImageView, ReaderMode::ThumbnailGrid] {
+            assert!(view_is_selected(mode));
+        }
+        for mode in [
+            ReaderMode::Home,
+            ReaderMode::FolderBrowser,
+            ReaderMode::ComicEditor,
+            ReaderMode::Settings,
+        ] {
+            assert!(!view_is_selected(mode));
+        }
+    }
 
     #[test]
     fn view_button_shows_current_mode_and_toggles_between_views() {

@@ -207,7 +207,7 @@ are preserved; use **Reset Controls** in Settings to adopt the new defaults.
 In image view, the bottom bar groups page navigation, page jump, and zoom
 controls. The thumbnail grid uses its own zoom shortcuts instead.
 The top toolbar has a single image/grid toggle and an adjacent comic editor
-button. The toggle is highlighted in grid mode; from another screen it returns
+button. The toggle is highlighted in image and grid modes; from another screen it returns
 to the last image or grid view rather than switching views.
 By default, opening Home or the folder browser unloads the current comic.
 Disable this under **Settings > Advanced** to keep it loaded. Unsaved editor
