@@ -639,7 +639,7 @@ impl<'a> ManifestEditor<'a> {
                                             let card_stroke = if selected {
                                                 egui::Stroke::new(
                                                     3.0_f32,
-                                                    egui::Color32::LIGHT_BLUE,
+                                                    crate::config::selection_highlight_color(ui.ctx()),
                                                 )
                                             } else {
                                                 ui.visuals().widgets.noninteractive.bg_stroke
@@ -728,7 +728,7 @@ impl<'a> ManifestEditor<'a> {
                                                     4.0,
                                                     egui::Stroke::new(
                                                         3.0_f32,
-                                                        egui::Color32::LIGHT_BLUE,
+                                                        crate::config::selection_highlight_color(ui.ctx()),
                                                     ),
                                                     egui::StrokeKind::Inside,
                                                 );

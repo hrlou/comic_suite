@@ -156,7 +156,7 @@ impl CBZViewerApp {
                 ui.heading("Settings");
                 ui.separator();
                 ui.heading("Appearance");
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(
                         &mut self.config.appearance,
                         crate::config::Appearance::System,
@@ -177,7 +177,31 @@ impl CBZViewerApp {
                         crate::config::Appearance::Oled,
                         "OLED",
                     );
+                    ui.selectable_value(
+                        &mut self.config.appearance,
+                        crate::config::Appearance::Custom,
+                        "Custom",
+                    );
                 });
+                if self.config.appearance == crate::config::Appearance::Custom {
+                    ui.label("Customize interface colors and selection highlights.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Start from Light").clicked() {
+                            self.config.custom_theme = egui::Visuals::light();
+                        }
+                        if ui.button("Start from Dark").clicked() {
+                            self.config.custom_theme = egui::Visuals::dark();
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Highlight color")
+                            .on_hover_text("Selection outline, selected page, and bookmark color");
+                        ui.color_edit_button_srgba(
+                            &mut self.config.custom_theme.selection.stroke.color,
+                        );
+                    });
+                    self.config.custom_theme.ui(ui);
+                }
                 ui.add(
                     egui::Slider::new(&mut self.config.ui_scale, 0.75..=1.5)
                         .step_by(0.05)
@@ -391,7 +415,7 @@ impl CBZViewerApp {
 
         self.slideshow_interval_secs = self.config.slideshow_interval_secs;
         if visual_settings_changed {
-            self.config.appearance.apply(ctx);
+            self.config.apply_appearance(ctx);
             ctx.set_zoom_factor(self.config.ui_scale);
         }
     }

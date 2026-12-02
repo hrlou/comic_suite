@@ -15,6 +15,8 @@ pub enum Appearance {
     Dark,
     /// Use a pure-black color scheme for OLED displays.
     Oled,
+    /// Use the saved custom color scheme.
+    Custom,
 }
 
 pub(crate) const MIN_ZOOM_SENSITIVITY: f32 = 0.25;
@@ -22,20 +24,26 @@ pub(crate) const MAX_ZOOM_SENSITIVITY: f32 = 3.0;
 pub(crate) const DEFAULT_ZOOM_SENSITIVITY: f32 = 1.0;
 
 impl Appearance {
-    pub fn theme_preference(self) -> egui::ThemePreference {
+    pub fn theme_preference(self, custom_theme: &egui::Visuals) -> egui::ThemePreference {
         match self {
             Self::System => egui::ThemePreference::System,
             Self::Light => egui::ThemePreference::Light,
             Self::Dark | Self::Oled => egui::ThemePreference::Dark,
+            Self::Custom if !custom_theme.dark_mode => egui::ThemePreference::Light,
+            Self::Custom => egui::ThemePreference::Dark,
         }
     }
 
-    pub fn apply(self, ctx: &egui::Context) {
-        ctx.set_theme(self.theme_preference());
+    pub fn apply(self, ctx: &egui::Context, custom_theme: &egui::Visuals) {
+        ctx.set_theme(self.theme_preference(custom_theme));
         match self {
-            Self::System => {}
+            Self::System => {
+                ctx.set_visuals_of(egui::Theme::Light, egui::Visuals::light());
+                ctx.set_visuals_of(egui::Theme::Dark, egui::Visuals::dark());
+            }
             Self::Light => ctx.set_visuals(egui::Visuals::light()),
             Self::Dark => ctx.set_visuals(egui::Visuals::dark()),
+            Self::Custom => ctx.set_visuals(custom_theme.clone()),
             Self::Oled => {
                 let mut visuals = egui::Visuals::dark();
                 visuals.panel_fill = egui::Color32::BLACK;
@@ -62,6 +70,8 @@ impl Appearance {
 pub struct AppConfig {
     /// Application appearance; system follows the operating system.
     pub appearance: Appearance,
+    /// Visual settings used by the custom appearance.
+    pub custom_theme: egui::Visuals,
     /// UI scale factor applied to the entire interface.
     pub ui_scale: f32,
     /// Installed system font family for text, or automatic CJK-aware selection.
@@ -94,6 +104,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             appearance: Appearance::System,
+            custom_theme: egui::Visuals::dark(),
             ui_scale: 1.0,
             system_font_family: None,
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
@@ -112,6 +123,19 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
+    /// Apply the selected appearance and its reader selection highlight.
+    pub fn apply_appearance(&self, ctx: &egui::Context) {
+        self.appearance.apply(ctx, &self.custom_theme);
+        let highlight = if self.appearance == Appearance::Custom {
+            self.custom_theme.selection.stroke.color
+        } else {
+            egui::Color32::LIGHT_BLUE
+        };
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::unique("reader_selection_highlight"), highlight)
+        });
+    }
+
     /// Put a path at the front of the recent list and retain at most 12 entries.
     pub fn record_recent_comic(&mut self, path: &std::path::Path) {
         let path = path.to_string_lossy().into_owned();
@@ -213,6 +237,13 @@ impl AppConfig {
     }
 }
 
+pub(crate) fn selection_highlight_color(ctx: &egui::Context) -> egui::Color32 {
+    ctx.data(|data| {
+        data.get_temp(egui::Id::unique("reader_selection_highlight"))
+            .unwrap_or(egui::Color32::LIGHT_BLUE)
+    })
+}
+
 pub const NAME: &str = concat!("Comic Reader ", env!("CARGO_PKG_VERSION"));
 /// Default window width.
 pub const WIN_WIDTH: f32 = 720.0;
@@ -240,7 +271,8 @@ pub const LOG_TIMEOUT: usize = 2;
 #[cfg(test)]
 mod tests {
     use super::{
-        AppConfig, Appearance, DEFAULT_ZOOM_SENSITIVITY, MAX_ZOOM_SENSITIVITY, MIN_ZOOM_SENSITIVITY,
+        AppConfig, Appearance, DEFAULT_ZOOM_SENSITIVITY, MAX_ZOOM_SENSITIVITY,
+        MIN_ZOOM_SENSITIVITY, selection_highlight_color,
     };
 
     #[test]
@@ -346,6 +378,70 @@ mod tests {
     }
 
     #[test]
+    fn custom_appearance_round_trips_and_applies_colors() {
+        let mut config = AppConfig {
+            appearance: Appearance::Custom,
+            custom_theme: egui::Visuals::light(),
+            ..AppConfig::default()
+        };
+        config.custom_theme.panel_fill = egui::Color32::from_rgb(12, 34, 56);
+        config.custom_theme.widgets.hovered.fg_stroke.color = egui::Color32::from_rgb(34, 56, 78);
+        config.custom_theme.selection.bg_fill = egui::Color32::from_rgb(45, 67, 89);
+        config.custom_theme.selection.stroke.color = egui::Color32::from_rgb(98, 76, 54);
+
+        let serialized = toml::to_string(&config).expect("custom settings serialize");
+        let restored: AppConfig = toml::from_str(&serialized).expect("custom settings deserialize");
+        assert_eq!(restored, config);
+
+        let context = egui::Context::default();
+        restored.apply_appearance(&context);
+        assert_eq!(context.theme(), egui::Theme::Light);
+        assert_eq!(
+            context.style_of(egui::Theme::Light).visuals,
+            config.custom_theme
+        );
+        assert_eq!(
+            selection_highlight_color(&context),
+            config.custom_theme.selection.stroke.color
+        );
+    }
+
+    #[test]
+    fn leaving_custom_appearance_restores_defaults_and_keeps_custom_colors() {
+        let context = egui::Context::default();
+        let mut config = AppConfig {
+            appearance: Appearance::Custom,
+            ..AppConfig::default()
+        };
+        config.custom_theme.panel_fill = egui::Color32::RED;
+        config.custom_theme.selection.stroke.color = egui::Color32::GREEN;
+        config.apply_appearance(&context);
+
+        config.appearance = Appearance::System;
+        config.apply_appearance(&context);
+        assert_eq!(
+            context.style_of(egui::Theme::Dark).visuals,
+            egui::Visuals::dark()
+        );
+        assert_eq!(
+            context.style_of(egui::Theme::Light).visuals,
+            egui::Visuals::light()
+        );
+        assert_eq!(
+            selection_highlight_color(&context),
+            egui::Color32::LIGHT_BLUE
+        );
+
+        config.appearance = Appearance::Custom;
+        config.apply_appearance(&context);
+        assert_eq!(
+            context.style_of(egui::Theme::Dark).visuals.panel_fill,
+            egui::Color32::RED
+        );
+        assert_eq!(selection_highlight_color(&context), egui::Color32::GREEN);
+    }
+
+    #[test]
     fn oled_appearance_round_trips_and_uses_dark_theme_preference() {
         let config = AppConfig {
             appearance: Appearance::Oled,
@@ -356,7 +452,7 @@ mod tests {
 
         assert_eq!(restored.appearance, Appearance::Oled);
         assert_eq!(
-            restored.appearance.theme_preference(),
+            restored.appearance.theme_preference(&restored.custom_theme),
             egui::ThemePreference::Dark
         );
     }
@@ -364,12 +460,12 @@ mod tests {
     #[test]
     fn oled_and_dark_apply_distinct_visuals_and_dark_restores_after_oled() {
         let context = egui::Context::default();
-        Appearance::Oled.apply(&context);
+        Appearance::Oled.apply(&context, &egui::Visuals::dark());
         let oled = context.style_of(egui::Theme::Dark).visuals.clone();
         assert_eq!(oled.panel_fill, egui::Color32::BLACK);
         assert_eq!(oled.window_fill, egui::Color32::BLACK);
 
-        Appearance::Dark.apply(&context);
+        Appearance::Dark.apply(&context, &egui::Visuals::dark());
         let dark = context.style_of(egui::Theme::Dark).visuals.clone();
         assert_eq!(dark, egui::Visuals::dark());
         assert_ne!(oled.panel_fill, dark.panel_fill);

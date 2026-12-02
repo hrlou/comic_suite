@@ -641,7 +641,7 @@ impl ThumbnailMode {
             ui.painter().rect_stroke(
                 rect,
                 6.0,
-                egui::Stroke::new(3.0_f32, egui::Color32::LIGHT_BLUE),
+                egui::Stroke::new(3.0_f32, crate::config::selection_highlight_color(ui.ctx())),
                 egui::StrokeKind::Outside,
             );
         }

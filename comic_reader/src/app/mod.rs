@@ -232,7 +232,7 @@ impl CBZViewerApp {
             }
             crate::ui::setup_fonts(&cc.egui_ctx, None).map_err(AppError::Other)?;
         }
-        app.config.appearance.apply(&cc.egui_ctx);
+        app.config.apply_appearance(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(app.config.ui_scale);
         app.image_view_mode.right_to_left = app.config.right_to_left;
         app.slideshow_interval_secs = app.config.slideshow_interval_secs;
@@ -420,6 +420,26 @@ mod tests {
             })
             .drop_without_applying_deltas();
         }
+    }
+
+    #[test]
+    fn custom_appearance_settings_render_without_changing_the_theme() {
+        let ctx = egui::Context::default();
+        let mut app = CBZViewerApp::default();
+        app.mode = ReaderMode::Settings;
+        app.config.appearance = crate::config::Appearance::Custom;
+        app.config.custom_theme.selection.stroke.color = egui::Color32::GREEN;
+        app.config.apply_appearance(&ctx);
+        let previous = app.config.clone();
+
+        ctx.run_ui(egui::RawInput::default(), |ui| app.show_settings(ui))
+            .drop_without_applying_deltas();
+
+        assert_eq!(app.config, previous);
+        assert_eq!(
+            crate::config::selection_highlight_color(&ctx),
+            egui::Color32::GREEN
+        );
     }
 
     #[test]

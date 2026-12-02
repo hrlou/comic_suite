@@ -9,11 +9,19 @@ Comic Suite is a modular, cross-platform comic archive toolkit and reader. It pr
 - **Read CBZ (ZIP) and CBR (RAR) archives, including comics with URL-backed pages**
 - **Browse folders from an editable path bar, open image folders as comics, and see cover thumbnails for supported archives**
 - **Fast, responsive UI with pan/zoom and dual/single page modes**
+- **Customizable reader appearance, including interface colors and selection highlights**
 - **Manifest support for metadata, per-page sources, and reading preferences**
 - **Thumbnail generation CLI for integration with file managers**
 - **Scriptable comic creation and editing CLI**
 - **Modular Rust library for archive handling, usable in other projects**
 - **Cross-platform: Windows and Linux support**
+
+---
+
+In the reader's Settings, choose **Custom** under Appearance to edit interface
+colors. Start from the light or dark preset, then use **Highlight color** and
+the **Selection** section to adjust selection and page highlights. Changes are
+saved automatically. Page overlays and diagnostic colors remain unchanged.
 
 ---
 

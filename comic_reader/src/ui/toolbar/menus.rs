@@ -203,7 +203,16 @@ pub fn ui_tools(app: &mut CBZViewerApp, ui: &mut Ui) {
         if ui
             .add_enabled(
                 app.archive_path.is_some(),
-                egui::Button::new(bookmark_menu_label(bookmarked, ui.visuals().dark_mode)),
+                egui::Button::new(bookmark_menu_label(
+                    bookmarked,
+                    if app.config.appearance == crate::config::Appearance::Custom {
+                        crate::config::selection_highlight_color(ui.ctx())
+                    } else if ui.visuals().dark_mode {
+                        egui::Color32::LIGHT_BLUE
+                    } else {
+                        egui::Color32::from_rgb(0, 100, 200)
+                    },
+                )),
             )
             .clicked()
         {
@@ -240,13 +249,9 @@ pub fn ui_tools(app: &mut CBZViewerApp, ui: &mut Ui) {
     });
 }
 
-fn bookmark_menu_label(bookmarked: bool, dark_mode: bool) -> egui::RichText {
+fn bookmark_menu_label(bookmarked: bool, highlight: egui::Color32) -> egui::RichText {
     if bookmarked {
-        egui::RichText::new("★ Remove Bookmark").color(if dark_mode {
-            egui::Color32::LIGHT_BLUE
-        } else {
-            egui::Color32::from_rgb(0, 100, 200)
-        })
+        egui::RichText::new("★ Remove Bookmark").color(highlight)
     } else {
         egui::RichText::new("☆ Bookmark Comic")
     }
@@ -268,18 +273,18 @@ mod tests {
 
     #[test]
     fn bookmark_menu_label_shows_state_and_theme_appropriate_color() {
-        for dark_mode in [false, true] {
+        for color in [Color32::LIGHT_BLUE, Color32::from_rgb(0, 100, 200)] {
             assert_eq!(
-                bookmark_menu_label(false, dark_mode),
+                bookmark_menu_label(false, color),
                 RichText::new("☆ Bookmark Comic")
             );
         }
         assert_eq!(
-            bookmark_menu_label(true, true),
+            bookmark_menu_label(true, Color32::LIGHT_BLUE),
             RichText::new("★ Remove Bookmark").color(Color32::LIGHT_BLUE)
         );
         assert_eq!(
-            bookmark_menu_label(true, false),
+            bookmark_menu_label(true, Color32::from_rgb(0, 100, 200)),
             RichText::new("★ Remove Bookmark").color(Color32::from_rgb(0, 100, 200))
         );
     }
