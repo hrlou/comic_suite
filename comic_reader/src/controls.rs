@@ -43,9 +43,36 @@ macro_rules! control_actions {
         }
 
         #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-        #[serde(default)]
+        #[serde(try_from = "ControlsWire")]
         pub struct Controls {
             $( $field: Binding, )+
+        }
+
+        #[derive(Deserialize)]
+        struct ControlsWire {
+            $( $field: Option<Binding>, )+
+        }
+
+        impl TryFrom<ControlsWire> for Controls {
+            type Error = String;
+
+            fn try_from(wire: ControlsWire) -> Result<Self, Self::Error> {
+                let needs_reset_binding = wire.reset_zoom.is_none();
+                let mut controls = Self::default();
+                $( if let Some(binding) = wire.$field { controls.$field = binding; } )+
+                if needs_reset_binding {
+                    let candidates = [
+                        Key::Space, Key::R, Key::Z, Key::X, Key::C, Key::V,
+                        Key::B, Key::N, Key::M, Key::P, Key::Q, Key::W,
+                    ];
+                    if !candidates.into_iter().any(|key| {
+                        controls.assign(ControlAction::ResetZoom, key, Modifiers::NONE).is_ok()
+                    }) {
+                        return Err("No available default shortcut for resetting image zoom.".into());
+                    }
+                }
+                Ok(controls)
+            }
         }
 
         impl Default for Controls {
@@ -81,7 +108,8 @@ control_actions! {
     Down => down, "Navigate down", ArrowDown, Modifiers::NONE, HOME | FOLDER | GRID | EDITOR;
     Select => select, "Open selected item", Enter, Modifiers::NONE, HOME | FOLDER | GRID | EDITOR;
     Back => back, "Back / close inspection", Escape, Modifiers::NONE, FOLDER | IMAGE | GRID;
-    ToggleGrid => toggle_grid, "Toggle thumbnail grid", Space, Modifiers::NONE, IMAGE | GRID;
+    ToggleGrid => toggle_grid, "Return from thumbnail grid", Space, Modifiers::NONE, GRID;
+    ResetZoom => reset_zoom, "Reset image zoom and position", Space, Modifiers::NONE, IMAGE;
     ParentFolder => parent_folder, "Parent folder", Backspace, Modifiers::NONE, FOLDER;
     DeletePage => delete_page, "Delete selected page", Delete, Modifiers::NONE, EDITOR;
     Home => home, "Go to Home", H, Modifiers::NONE, ALL;
@@ -239,6 +267,54 @@ mod tests {
         with_key(Key::ArrowLeft, Modifiers::NONE, |ctx| {
             assert!(!restored.controls.pressed(ctx, ControlAction::Left));
         });
+    }
+
+    #[test]
+    fn reset_zoom_defaults_for_older_settings_and_preserves_grid_binding() {
+        let config: crate::config::AppConfig = toml::from_str(
+            "[controls]\ntoggle_grid = { key = 'G', modifiers = { alt = false, ctrl = false, shift = false, mac_cmd = false, command = false } }",
+        )
+        .unwrap();
+        assert_eq!(
+            config.controls.binding(ControlAction::ResetZoom).key,
+            Key::Space
+        );
+        assert_eq!(
+            config.controls.binding(ControlAction::ToggleGrid).key,
+            Key::G
+        );
+        let restored: crate::config::AppConfig =
+            toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(restored.controls, config.controls);
+        let mut controls = config.controls;
+        controls
+            .assign(ControlAction::ResetZoom, Key::G, Modifiers::NONE)
+            .unwrap();
+        assert!(
+            controls
+                .assign(ControlAction::ResetZoom, Key::K, Modifiers::NONE)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn older_settings_with_space_already_assigned_keep_their_bindings() {
+        let config: crate::config::AppConfig = toml::from_str(
+            "[controls]\ntoggle_grid = { key = 'G', modifiers = { alt = false, ctrl = false, shift = false, mac_cmd = false, command = false } }\nleft = { key = 'Space', modifiers = { alt = false, ctrl = false, shift = false, mac_cmd = false, command = false } }",
+        )
+        .unwrap();
+        assert_eq!(config.controls.binding(ControlAction::Left).key, Key::Space);
+        assert_eq!(
+            config.controls.binding(ControlAction::ToggleGrid).key,
+            Key::G
+        );
+        assert_eq!(
+            config.controls.binding(ControlAction::ResetZoom).key,
+            Key::R
+        );
+        let restored: crate::config::AppConfig =
+            toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(restored.controls, config.controls);
     }
 
     #[test]

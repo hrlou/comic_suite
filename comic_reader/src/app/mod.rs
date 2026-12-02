@@ -265,6 +265,7 @@ impl CBZViewerApp {
                 self.current_page,
                 self.total_pages,
                 self.config.arrow_keys_follow_reading_direction,
+                self.config.zoom_sensitivity,
             ),
             ReaderMode::ThumbnailGrid => {
                 let source = crate::modes::thumbnail_mode::ThumbnailSource {

@@ -10,7 +10,7 @@ use webp_animation::Decoder as WebpAnimDecoder;
 #[derive(Clone)]
 pub enum PageImage {
     /// A single decoded image.
-    Static(DynamicImage),
+    Static(Arc<DynamicImage>),
     /// Frames and delays for an animated GIF.
     AnimatedGif {
         frames: Vec<egui::TextureHandle>,
@@ -194,7 +194,7 @@ fn decode_page_image(
         }
     }
 
-    image::load_from_memory(buf).map(PageImage::Static)
+    image::load_from_memory(buf).map(|image| PageImage::Static(Arc::new(image)))
 }
 
 struct LoadingPageGuard {
@@ -323,4 +323,24 @@ pub async fn load_image_async(
     failed_pages.lock().unwrap().remove(&page);
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cloned_static_pages_share_decoded_image_memory() {
+        let page = LoadedPage {
+            image: PageImage::Static(Arc::new(DynamicImage::new_rgba8(8, 8))),
+            index: 0,
+            filename: "page.png".to_owned(),
+        };
+        let cloned = page.clone();
+        let (PageImage::Static(original), PageImage::Static(copy)) = (&page.image, &cloned.image)
+        else {
+            panic!("expected static pages");
+        };
+        assert!(Arc::ptr_eq(original, copy));
+    }
 }

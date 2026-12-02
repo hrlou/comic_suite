@@ -153,6 +153,7 @@ reading preferences, page notes and tags, and page order. Changes are staged
 until **Save Changes** is clicked. Select a page and press Enter (or the
 configured **Open selected item** shortcut) to inspect it. Stitched pages are
 shown together; newly added pages must be saved before inspection.
+Page previews load in the background, with a spinner on each loading page.
 Press Enter to confirm page deletion or CBZ conversion; deleting a page remains
 staged until you save the editor's changes.
 
@@ -163,6 +164,13 @@ deletion after successful conversion is optional in Settings.
 
 Open Settings with the cog in the top-right toolbar. Under **Controls**, select
 a shortcut and press a new key combination; changes are saved automatically.
+Under **Reading**, adjust **Wheel zoom sensitivity** to control image-view
+scroll-wheel zoom speed.
+In image view, Space resets the zoom and centers the image; this shortcut can
+also be reassigned under **Controls**. Space in the thumbnail grid still returns
+to image view by default. Existing custom shortcuts are preserved; if Space is
+already assigned to another image-view action, the reset shortcut is assigned
+an available key instead.
 To use H/J/K/L for navigation, reassign the directional shortcuts; first
 reassign any conflicting shortcuts, including the default H for Home and K for
 the thumbnail grid. By default, D opens the comic editor and K opens the

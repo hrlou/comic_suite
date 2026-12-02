@@ -17,14 +17,16 @@ pub struct ManifestEditorState {
     manifest_text_editor_open: bool,
     manifest_text: String,
     manifest_text_error: Option<String>,
-    previews: Arc<Mutex<HashMap<String, Result<DynamicImage, String>>>>,
+    previews: Arc<Mutex<LruCache<String, Result<Arc<DynamicImage>, String>>>>,
     loading_previews: Arc<Mutex<HashSet<String>>>,
+    preview_semaphore: Arc<tokio::sync::Semaphore>,
     preview_textures: HashMap<String, TextureHandle>,
     staged_assets: Vec<String>,
     pending_deleted_pages: Vec<String>,
     pending_removed_assets: Vec<String>,
     dropped_files: Vec<egui::DroppedFileHandle>,
     drop_errors: Vec<String>,
+    next_page_sync: Instant,
     // No button click guard needed
 }
 
@@ -44,14 +46,16 @@ impl Default for ManifestEditorState {
             manifest_text_editor_open: false,
             manifest_text: String::new(),
             manifest_text_error: None,
-            previews: Arc::new(Mutex::new(HashMap::new())),
+            previews: Arc::new(Mutex::new(LruCache::new(NonZeroUsize::new(256).unwrap()))),
             loading_previews: Arc::new(Mutex::new(HashSet::new())),
+            preview_semaphore: Arc::new(tokio::sync::Semaphore::new(4)),
             preview_textures: HashMap::new(),
             staged_assets: Vec::new(),
             pending_deleted_pages: Vec::new(),
             pending_removed_assets: Vec::new(),
             dropped_files: Vec::new(),
             drop_errors: Vec::new(),
+            next_page_sync: Instant::now(),
             // No button click guard needed
         }
     }
@@ -107,6 +111,11 @@ enum PageEditAction {
 }
 
 impl ManifestEditorState {
+    #[cfg(test)]
+    pub(crate) fn has_draft(&self) -> bool {
+        self.draft.is_some()
+    }
+
     pub(crate) fn has_open_dialog(&self) -> bool {
         self.exit_confirmation
             || self.delete_confirmation.is_some()
@@ -139,12 +148,16 @@ impl ManifestEditorState {
         self.dropped_files.clear();
         self.drop_errors.clear();
         self.dirty = false;
+        self.next_page_sync = Instant::now();
+        self.previews = Arc::new(Mutex::new(LruCache::new(NonZeroUsize::new(256).unwrap())));
+        self.loading_previews = Arc::new(Mutex::new(HashSet::new()));
+        self.preview_textures.clear();
     }
 }
 
 pub struct ManifestEditor<'a> {
     archive: &'a mut ImageArchive,
-    preview_archive: Arc<Mutex<ImageArchive>>,
+    preview_path: PathBuf,
     default_reading: ReadingSettings,
     effective_right_to_left: bool,
     auto_delete_source_after_conversion: bool,
@@ -154,15 +167,15 @@ pub struct ManifestEditor<'a> {
 impl<'a> ManifestEditor<'a> {
     pub fn new(
         archive: &'a mut ImageArchive,
-        preview_archive: Arc<Mutex<ImageArchive>>,
         default_reading: ReadingSettings,
         effective_right_to_left: bool,
         auto_delete_source_after_conversion: bool,
         state: &'a mut ManifestEditorState,
     ) -> Self {
+        let preview_path = archive.path.clone();
         Self {
             archive,
-            preview_archive,
+            preview_path,
             default_reading,
             effective_right_to_left,
             auto_delete_source_after_conversion,
@@ -190,6 +203,7 @@ impl<'a> ManifestEditor<'a> {
             self.state.selected_page = None;
             self.state.dirty = draft.pages != original_pages || draft.stitches != original_stitches;
             self.state.draft = Some(draft);
+            self.state.next_page_sync = Instant::now() + Duration::from_secs(2);
         }
         let manifest = self.state.draft.as_mut().expect("draft initialized");
         let supports_advanced_editor = self.archive.supports_archive_assets();
@@ -197,20 +211,24 @@ impl<'a> ManifestEditor<'a> {
             .reading
             .and_then(|reading| reading.right_to_left)
             .unwrap_or(self.effective_right_to_left);
-        let mut available_filenames = self.archive.backend.list_images();
-        for page in &manifest.pages {
-            if crate::prelude::is_remote_source(&page.filename)
-                && !available_filenames.contains(&page.filename)
-            {
-                available_filenames.push(page.filename.clone());
+        if Instant::now() >= self.state.next_page_sync {
+            let mut available_filenames = self.archive.backend.list_images();
+            for page in &manifest.pages {
+                if crate::prelude::is_remote_source(&page.filename)
+                    && !available_filenames.contains(&page.filename)
+                {
+                    available_filenames.push(page.filename.clone());
+                }
             }
+            available_filenames
+                .retain(|filename| !self.state.pending_deleted_pages.contains(filename));
+            let original_pages = manifest.pages.clone();
+            let original_stitches = manifest.stitches.clone();
+            manifest.synchronize_pages(&available_filenames);
+            self.state.dirty |=
+                manifest.pages != original_pages || manifest.stitches != original_stitches;
+            self.state.next_page_sync = Instant::now() + Duration::from_secs(2);
         }
-        available_filenames.retain(|filename| !self.state.pending_deleted_pages.contains(filename));
-        let original_pages = manifest.pages.clone();
-        let original_stitches = manifest.stitches.clone();
-        manifest.synchronize_pages(&available_filenames);
-        self.state.dirty |=
-            manifest.pages != original_pages || manifest.stitches != original_stitches;
         let mut saved = false;
         let mut discard = false;
         let mut exit = false;
@@ -611,7 +629,8 @@ impl<'a> ManifestEditor<'a> {
                                                 &mut self.state.preview_textures,
                                                 &self.state.previews,
                                                 &self.state.loading_previews,
-                                                self.preview_archive.clone(),
+                                                self.state.preview_semaphore.clone(),
+                                                self.preview_path.clone(),
                                                 &filename,
                                                 ui.ctx().clone(),
                                                 &mut visible_previews,
@@ -708,12 +727,6 @@ impl<'a> ManifestEditor<'a> {
                     self.state
                         .preview_textures
                         .retain(|filename, _| visible_previews.contains(filename));
-                    self.state
-                        .previews
-                        .lock()
-                        .unwrap()
-                        .retain(|filename, _| visible_previews.contains(filename));
-
                     });
                     ui.separator();
                     ui.allocate_ui_with_layout(
@@ -979,7 +992,7 @@ impl<'a> ManifestEditor<'a> {
                             .map_err(|_| {
                                 AppError::Other("Page preview cache was poisoned".to_string())
                             })?
-                            .remove(&source);
+                            .pop(&source);
                         self.state.dirty = true;
                     }
                 }
@@ -1188,6 +1201,25 @@ impl<'a> ManifestEditor<'a> {
             return Ok(ManifestEditorAction::Exit);
         }
 
+        if !saved
+            && !conversion_requested
+            && !request_local_page_picker
+            && url_submission.is_none()
+            && store_locally_changes.is_empty()
+            && refresh_local_copy.is_none()
+            && self.state.dropped_files.is_empty()
+        {
+            if let Some(source) = inspect_page {
+                let (first, second) = inspection_sources(manifest, &source);
+                return Ok(ManifestEditorAction::Inspect(first, second));
+            }
+            return Ok(if exit {
+                ManifestEditorAction::Exit
+            } else {
+                ManifestEditorAction::Continue
+            });
+        }
+
         let mut new_snapshots = Vec::new();
         for (source, store_locally) in &store_locally_changes {
             if *store_locally {
@@ -1310,7 +1342,7 @@ impl<'a> ManifestEditor<'a> {
                 .previews
                 .lock()
                 .map_err(|_| AppError::Other("Page preview cache was poisoned".to_string()))?
-                .remove(&source);
+                .pop(&source);
         }
 
         self.state.dirty |= actions_changed;
@@ -1683,9 +1715,10 @@ fn edit_text(ui: &mut Ui, label: &str, value: &mut String) -> bool {
 fn draw_page_preview(
     ui: &mut Ui,
     textures: &mut HashMap<String, TextureHandle>,
-    previews: &Arc<Mutex<HashMap<String, Result<DynamicImage, String>>>>,
+    previews: &Arc<Mutex<LruCache<String, Result<Arc<DynamicImage>, String>>>>,
     loading: &Arc<Mutex<HashSet<String>>>,
-    archive: Arc<Mutex<ImageArchive>>,
+    semaphore: Arc<tokio::sync::Semaphore>,
+    archive_path: PathBuf,
     filename: &str,
     ctx: Context,
     visible_previews: &mut HashSet<String>,
@@ -1703,32 +1736,19 @@ fn draw_page_preview(
         let loading = loading.clone();
         tokio::spawn(async move {
             let image_filename = filename.clone();
-            let result = tokio::task::spawn_blocking(move || {
-                let bytes = {
-                    let mut archive = archive
-                        .lock()
-                        .map_err(|error| format!("Could not lock archive: {error}"))?;
-                    if crate::prelude::is_remote_source(&image_filename) {
-                        archive
-                            .generate_thumbnail_sync(&image_filename)
-                            .map_err(|error| {
-                                format!("Could not generate page thumbnail: {error}")
-                            })?
-                    } else {
-                        archive
-                            .backend
-                            .read_image_by_name_sync(&image_filename)
-                            .map_err(|error| format!("Could not read page for preview: {error}"))?
-                    }
-                };
-                image::load_from_memory(&bytes)
-                    .map(|image| image.thumbnail(116, 76))
-                    .map_err(|error| format!("Could not decode page thumbnail: {error}"))
-            })
-            .await
-            .map_err(|error| format!("Preview task failed: {error}"))
-            .and_then(|result| result);
-            previews.lock().unwrap().insert(filename.clone(), result);
+            let result = match semaphore.acquire().await {
+                Ok(_permit) => tokio::task::spawn_blocking(move || {
+                    let bytes = read_preview_bytes(&archive_path, &image_filename)?;
+                    image::load_from_memory(&bytes)
+                        .map(|image| Arc::new(image.thumbnail(116, 76)))
+                        .map_err(|error| format!("Could not decode page thumbnail: {error}"))
+                })
+                .await
+                .map_err(|error| format!("Preview task failed: {error}"))
+                .and_then(|result| result),
+                Err(error) => Err(format!("Preview loading unavailable: {error}")),
+            };
+            previews.lock().unwrap().put(filename.clone(), result);
             loading.lock().unwrap().remove(&filename);
             ctx.request_repaint();
         });
@@ -1789,15 +1809,51 @@ fn draw_page_preview(
         None => {
             ui.painter()
                 .rect_filled(rect, 3.0, ui.visuals().widgets.noninteractive.bg_fill);
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "Loading preview…",
-                egui::FontId::proportional(11.0),
-                ui.visuals().weak_text_color(),
-            );
+            let spinner = egui::Rect::from_center_size(rect.center(), egui::vec2(24.0, 24.0));
+            ui.put(spinner, egui::Spinner::new().size(24.0));
             rect
         }
+    }
+}
+
+fn read_preview_bytes(path: &std::path::Path, filename: &str) -> Result<Vec<u8>, String> {
+    fn read_from<T: ImageArchiveTrait + Send + Sync>(
+        backend: T,
+        filename: &str,
+    ) -> Result<Vec<u8>, String> {
+        if is_remote_source(filename) {
+            for asset in [
+                remote_page_thumbnail_path(filename),
+                remote_page_snapshot_path(filename),
+            ] {
+                if let Some(bytes) = backend
+                    .read_archive_asset_sync(&asset)
+                    .map_err(|error| format!("Could not read cached page preview: {error}"))?
+                    && image::load_from_memory(&bytes).is_ok()
+                {
+                    return Ok(bytes);
+                }
+            }
+            let mut web = WebImageArchive::new_with_temp_files(backend, Manifest::default(), false)
+                .map_err(|error| format!("Could not initialize page preview: {error}"))?;
+            web.read_image_by_name_sync(filename)
+                .map_err(|error| format!("Could not load page preview: {error}"))
+        } else {
+            let mut backend = backend;
+            backend
+                .read_image_by_name_sync(filename)
+                .map_err(|error| format!("Could not read page for preview: {error}"))
+        }
+    }
+
+    if path.is_dir() {
+        let backend = comic_archive::FolderImageArchive::new(path)
+            .map_err(|error| format!("Could not open comic folder: {error}"))?;
+        read_from(backend, filename)
+    } else {
+        let backend = ZipImageArchive::new(path)
+            .map_err(|error| format!("Could not open comic archive: {error}"))?;
+        read_from(backend, filename)
     }
 }
 
@@ -1833,6 +1889,223 @@ mod tests {
     use super::*;
     use comic_archive::model::PageMetadata;
     use std::cell::Cell;
+
+    #[test]
+    fn discarding_editor_state_isolates_inflight_preview_results() {
+        let mut state = ManifestEditorState::default();
+        let old_previews = state.previews.clone();
+        let old_loading = state.loading_previews.clone();
+        state.discard();
+        old_previews.lock().unwrap().put(
+            "page.png".to_owned(),
+            Ok(Arc::new(DynamicImage::new_rgba8(1, 1))),
+        );
+        old_loading.lock().unwrap().insert("page.png".to_owned());
+        assert!(state.previews.lock().unwrap().is_empty());
+        assert!(state.loading_previews.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn preview_reads_are_independent_of_the_editor_archive_lock() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("page.png");
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(2, 2)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        tokio::fs::write(&path, bytes.get_ref()).await.unwrap();
+        let archive = Arc::new(Mutex::new(
+            ImageArchive::process_with_web_cache(directory.path(), false)
+                .await
+                .unwrap(),
+        ));
+        let guard = archive.lock().unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let archive_path = directory.path().to_path_buf();
+        let worker = std::thread::spawn(move || {
+            sender
+                .send(read_preview_bytes(&archive_path, "page.png"))
+                .unwrap();
+        });
+        let result = receiver.recv_timeout(Duration::from_secs(2));
+        drop(guard);
+        worker.join().unwrap();
+        assert_eq!(result.unwrap().unwrap(), bytes.into_inner());
+    }
+
+    #[tokio::test]
+    async fn preview_reads_staged_zip_pages_without_using_the_editor_archive() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("comic.cbz");
+        comic_archive::editor::create_cbz(&path).unwrap();
+        let mut archive = ImageArchive::process_with_web_cache(&path, false)
+            .await
+            .unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(2, 2)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        archive
+            .backend
+            .write_archive_asset_sync("staged.png", bytes.get_ref())
+            .unwrap();
+        assert_eq!(
+            read_preview_bytes(&path, "staged.png").unwrap(),
+            bytes.into_inner()
+        );
+    }
+
+    #[tokio::test]
+    async fn editor_reconciles_externally_added_pages_after_refresh_interval() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut archive = ImageArchive::process_with_web_cache(directory.path(), false)
+            .await
+            .unwrap();
+        let ctx = egui::Context::default();
+        let mut state = ManifestEditorState::default();
+        let frame = |archive: &mut ImageArchive, state: &mut ManifestEditorState| {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut editor = ManifestEditor::new(
+                        archive,
+                        ReadingSettings::default(),
+                        false,
+                        false,
+                        state,
+                    );
+                    futures::executor::block_on(editor.ui(ui)).unwrap();
+                });
+            })
+            .drop_without_applying_deltas();
+        };
+        frame(&mut archive, &mut state);
+        std::fs::write(directory.path().join("new.png"), b"image").unwrap();
+        frame(&mut archive, &mut state);
+        assert!(state.draft.as_ref().unwrap().pages.is_empty());
+        state.next_page_sync = Instant::now();
+        frame(&mut archive, &mut state);
+        assert_eq!(state.draft.as_ref().unwrap().pages[0].filename, "new.png");
+        assert!(state.dirty);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn editor_remains_interactive_while_remote_preview_is_loading() {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/page.png", listener.local_addr().unwrap());
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let (mut stream, _) = loop {
+                match listener.accept() {
+                    Ok(connection) => break connection,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "preview request did not connect");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("preview server failed: {error}"),
+                }
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            {
+                let mut reader = std::io::BufReader::new(&mut stream);
+                loop {
+                    let mut line = String::new();
+                    let count = reader.read_line(&mut line).unwrap();
+                    assert!(count > 0, "preview request ended before its headers");
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+            }
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let mut image = std::io::Cursor::new(Vec::new());
+            DynamicImage::new_rgba8(2, 2)
+                .write_to(&mut image, image::ImageFormat::Png)
+                .unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                image.get_ref().len()
+            )
+            .unwrap();
+            stream.write_all(image.get_ref()).unwrap();
+        });
+
+        let directory = tempfile::tempdir().unwrap();
+        let mut archive = ImageArchive::process_with_web_cache(directory.path(), false)
+            .await
+            .unwrap();
+        archive.manifest.pages.push(PageMetadata {
+            filename: url.clone(),
+            ..Default::default()
+        });
+        let ctx = egui::Context::default();
+        let mut state = ManifestEditorState::default();
+        let mut frame = |events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1800.0, 1800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let mut editor = ManifestEditor::new(
+                            &mut archive,
+                            ReadingSettings::default(),
+                            false,
+                            false,
+                            &mut state,
+                        );
+                        futures::executor::block_on(editor.ui(ui)).unwrap();
+                    });
+                },
+            )
+            .drop_without_applying_deltas();
+        };
+        frame(vec![]);
+        let started = started_rx.recv_timeout(Duration::from_secs(5));
+        if started.is_ok() {
+            frame(vec![key_event(egui::Key::ArrowRight)]);
+        }
+        drop(frame);
+        release_tx.send(()).ok();
+        server.join().unwrap();
+        assert!(started.is_ok(), "preview request did not start");
+        assert_eq!(state.selected_page.as_deref(), Some(url.as_str()));
+    }
+
+    #[test]
+    fn remote_preview_uses_stored_image_without_modifying_archive() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = "https://example.invalid/page.png";
+        let snapshot = directory.path().join(remote_page_snapshot_path(source));
+        std::fs::create_dir_all(snapshot.parent().unwrap()).unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(2, 2)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        std::fs::write(&snapshot, bytes.get_ref()).unwrap();
+        assert_eq!(
+            read_preview_bytes(directory.path(), source).unwrap(),
+            bytes.into_inner()
+        );
+        assert!(
+            !directory
+                .path()
+                .join(remote_page_thumbnail_path(source))
+                .exists()
+        );
+    }
 
     #[derive(Debug)]
     struct TestDroppedFile {
@@ -2043,7 +2316,6 @@ mod tests {
                         let mut guard = archive.lock().unwrap();
                         let mut editor = ManifestEditor::new(
                             &mut guard,
-                            archive.clone(),
                             ReadingSettings::default(),
                             false,
                             false,
@@ -2113,7 +2385,6 @@ mod tests {
                         let mut archive_guard = archive.lock().unwrap();
                         let mut editor = ManifestEditor::new(
                             &mut archive_guard,
-                            archive.clone(),
                             reading,
                             false,
                             false,
@@ -2186,7 +2457,6 @@ mod tests {
                         let mut guard = archive.lock().unwrap();
                         let mut editor = ManifestEditor::new(
                             &mut guard,
-                            archive.clone(),
                             ReadingSettings::default(),
                             false,
                             false,
@@ -2255,7 +2525,6 @@ mod tests {
                         let mut guard = archive.lock().unwrap();
                         let mut editor = ManifestEditor::new(
                             &mut guard,
-                            archive.clone(),
                             ReadingSettings::default(),
                             false,
                             true,

@@ -1,76 +1,36 @@
 //! Per-reader-mode egui texture handles, separate from decoded image data.
 
 use crate::prelude::*;
-use std::collections::HashMap;
 
-/// Key for a cached texture (page index and zoom).
-#[derive(Clone, PartialEq)]
-pub struct TextureKey {
-    pub page_idx: usize,
-    pub zoom: f32,
-}
-
-/// A cached page texture.
-pub struct PageTexture {
-    pub key: TextureKey,
-    pub handle: TextureHandle,
-}
-
-/// Texture cache for single and dual page modes.
+/// Texture cache for the current single page or spread.
 pub struct TextureCache {
-    pub single: Option<PageTexture>,
-    pub dual: Option<(PageTexture, Option<PageTexture>)>,
-    pub animated: HashMap<String, TextureHandle>, // Add this line
+    pages: Vec<(usize, TextureHandle)>,
 }
 
 impl TextureCache {
     pub fn new() -> Self {
-        debug!("TextureCache created");
-        Self {
-            single: None,
-            dual: None,
-            animated: HashMap::new(), // Initialize the new field
-        }
+        Self { pages: Vec::new() }
     }
 
-    pub fn get_single(&self, page_idx: usize, zoom: f32) -> Option<&TextureHandle> {
-        if let Some(pt) = &self.single {
-            if pt.key.page_idx == page_idx && (pt.key.zoom - zoom).abs() < f32::EPSILON {
-                debug!("TextureCache hit: single page {} @ zoom {}", page_idx, zoom);
-                return Some(&pt.handle);
+    pub fn get_single(&self, page_idx: usize) -> Option<&TextureHandle> {
+        self.pages
+            .iter()
+            .find(|(index, _)| *index == page_idx)
+            .map(|(_, handle)| handle)
+    }
+
+    pub fn set_single(&mut self, page_idx: usize, handle: TextureHandle) {
+        if let Some((_, existing)) = self.pages.iter_mut().find(|(index, _)| *index == page_idx) {
+            *existing = handle;
+        } else {
+            if self.pages.len() == 2 {
+                drop(self.pages.remove(0));
             }
+            self.pages.push((page_idx, handle));
         }
-        debug!(
-            "TextureCache miss: single page {} @ zoom {}",
-            page_idx, zoom
-        );
-        None
     }
-
-    pub fn set_single(&mut self, page_idx: usize, zoom: f32, handle: TextureHandle) {
-        debug!("TextureCache set: single page {} @ zoom {}", page_idx, zoom);
-        self.single = Some(PageTexture {
-            key: TextureKey { page_idx, zoom },
-            handle,
-        });
-    }
-
-    /*
-    /// Get cached animated GIF frame texture by key.
-    pub fn get_animated(&self, key: &str) -> Option<&TextureHandle> {
-        self.animated.get(key)
-    }
-
-    /// Set cached animated GIF frame texture by key.
-    pub fn set_animated(&mut self, key: String, handle: TextureHandle) {
-        self.animated.insert(key, handle);
-    }
-    */
 
     pub fn clear(&mut self) {
-        debug!("TextureCache cleared");
-        self.single = None;
-        self.dual = None;
-        self.animated.clear(); // Clear animated cache as well
+        self.pages.clear();
     }
 }

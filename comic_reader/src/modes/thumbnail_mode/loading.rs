@@ -125,7 +125,7 @@ pub(super) fn ensure_thumbnail_loaded(
             lru.put(
                 page_idx,
                 LoadedPage {
-                    image: PageImage::Static(image),
+                    image: PageImage::Static(Arc::new(image)),
                     filename: lru_filename,
                     index: page_idx,
                 },

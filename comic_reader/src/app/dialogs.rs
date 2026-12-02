@@ -232,6 +232,16 @@ impl CBZViewerApp {
                     &mut self.config.arrow_keys_follow_reading_direction,
                     "Horizontal navigation follows reading direction",
                 );
+                ui.add(
+                    egui::Slider::new(
+                        &mut self.config.zoom_sensitivity,
+                        crate::config::MIN_ZOOM_SENSITIVITY..=crate::config::MAX_ZOOM_SENSITIVITY,
+                    )
+                    .step_by(0.05)
+                    .suffix("x")
+                    .text("Wheel zoom sensitivity"),
+                )
+                .on_hover_text("Controls how quickly the scroll wheel zooms in image view.");
                 ui.checkbox(
                     &mut self.config.delete_source_after_conversion,
                     "Delete original RAR/7z after successful CBZ conversion",

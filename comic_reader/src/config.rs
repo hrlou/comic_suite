@@ -17,6 +17,10 @@ pub enum Appearance {
     Oled,
 }
 
+pub(crate) const MIN_ZOOM_SENSITIVITY: f32 = 0.25;
+pub(crate) const MAX_ZOOM_SENSITIVITY: f32 = 3.0;
+pub(crate) const DEFAULT_ZOOM_SENSITIVITY: f32 = 1.0;
+
 impl Appearance {
     pub fn theme_preference(self) -> egui::ThemePreference {
         match self {
@@ -66,6 +70,8 @@ pub struct AppConfig {
     pub right_to_left: bool,
     /// Whether horizontal arrow keys follow the comic's reading direction.
     pub arrow_keys_follow_reading_direction: bool,
+    /// Multiplier for mouse-wheel zoom in image view.
+    pub zoom_sensitivity: f32,
     /// Default slideshow delay in seconds.
     pub slideshow_interval_secs: f32,
     /// Last directory shown by the folder browser.
@@ -90,6 +96,7 @@ impl Default for AppConfig {
             system_font_family: None,
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
             arrow_keys_follow_reading_direction: true,
+            zoom_sensitivity: DEFAULT_ZOOM_SENSITIVITY,
             slideshow_interval_secs: 5.0,
             last_folder_directory: None,
             recent_comics: Vec::new(),
@@ -155,21 +162,31 @@ impl AppConfig {
             Ok(contents) => {
                 let mut config: Self = toml::from_str(&contents)
                     .map_err(|error| format!("Failed to parse {}: {error}", path.display()))?;
-                config.ui_scale = if config.ui_scale.is_finite() {
-                    config.ui_scale.clamp(0.75, 1.5)
-                } else {
-                    Self::default().ui_scale
-                };
-                config.slideshow_interval_secs = if config.slideshow_interval_secs.is_finite() {
-                    config.slideshow_interval_secs.clamp(1.0, 60.0)
-                } else {
-                    Self::default().slideshow_interval_secs
-                };
+                config.normalize();
                 Ok(config)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(format!("Failed to read {}: {error}", path.display())),
         }
+    }
+
+    fn normalize(&mut self) {
+        self.ui_scale = if self.ui_scale.is_finite() {
+            self.ui_scale.clamp(0.75, 1.5)
+        } else {
+            Self::default().ui_scale
+        };
+        self.slideshow_interval_secs = if self.slideshow_interval_secs.is_finite() {
+            self.slideshow_interval_secs.clamp(1.0, 60.0)
+        } else {
+            Self::default().slideshow_interval_secs
+        };
+        self.zoom_sensitivity = if self.zoom_sensitivity.is_finite() {
+            self.zoom_sensitivity
+                .clamp(MIN_ZOOM_SENSITIVITY, MAX_ZOOM_SENSITIVITY)
+        } else {
+            DEFAULT_ZOOM_SENSITIVITY
+        };
     }
 
     /// Create the configuration directory and write the current settings.
@@ -219,7 +236,9 @@ pub const LOG_TIMEOUT: usize = 2;
 
 #[cfg(test)]
 mod tests {
-    use super::{AppConfig, Appearance};
+    use super::{
+        AppConfig, Appearance, DEFAULT_ZOOM_SENSITIVITY, MAX_ZOOM_SENSITIVITY, MIN_ZOOM_SENSITIVITY,
+    };
 
     #[test]
     fn older_settings_load_with_defaults_for_new_options() {
@@ -232,6 +251,7 @@ mod tests {
         assert_eq!(config.system_font_family, None);
         assert!(!config.right_to_left);
         assert!(config.arrow_keys_follow_reading_direction);
+        assert_eq!(config.zoom_sensitivity, DEFAULT_ZOOM_SENSITIVITY);
         assert_eq!(config.slideshow_interval_secs, 5.0);
         assert_eq!(config.last_folder_directory, None);
         assert!(config.recent_comics.is_empty());
@@ -243,6 +263,28 @@ mod tests {
                 .expect("settings serialize")
                 .contains("double_page_mode")
         );
+    }
+
+    #[test]
+    fn zoom_sensitivity_round_trips_and_invalid_values_are_normalized() {
+        let config = AppConfig {
+            zoom_sensitivity: 1.75,
+            ..Default::default()
+        };
+        let serialized = toml::to_string(&config).unwrap();
+        let mut restored: AppConfig = toml::from_str(&serialized).unwrap();
+        restored.normalize();
+        assert_eq!(restored.zoom_sensitivity, 1.75);
+        for (value, expected) in [
+            (-1.0, MIN_ZOOM_SENSITIVITY),
+            (100.0, MAX_ZOOM_SENSITIVITY),
+            (f32::NAN, DEFAULT_ZOOM_SENSITIVITY),
+            (f32::INFINITY, DEFAULT_ZOOM_SENSITIVITY),
+        ] {
+            restored.zoom_sensitivity = value;
+            restored.normalize();
+            assert_eq!(restored.zoom_sensitivity, expected);
+        }
     }
 
     #[test]

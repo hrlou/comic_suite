@@ -418,6 +418,57 @@ mod tests {
     }
 
     #[test]
+    fn thumbnail_return_shortcut_keeps_its_default_and_custom_binding() {
+        let context = egui::Context::default();
+        let mut controls = crate::controls::Controls::default();
+        let mut selected = 0;
+        for (key, expected) in [
+            (egui::Key::Space, ModeAction::ShowImage),
+            (egui::Key::G, ModeAction::None),
+        ] {
+            crate::controls::set_context_controls(&context, &controls);
+            context.begin_pass(egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            });
+            assert_eq!(
+                handle_thumbnail_grid_input(&context, &mut selected, 4, 3, false).1,
+                expected
+            );
+            context.end_pass().drop_without_applying_deltas();
+        }
+        controls
+            .assign(
+                crate::controls::ControlAction::ToggleGrid,
+                egui::Key::G,
+                egui::Modifiers::NONE,
+            )
+            .unwrap();
+        crate::controls::set_context_controls(&context, &controls);
+        context.begin_pass(egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: egui::Key::G,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        });
+        assert_eq!(
+            handle_thumbnail_grid_input(&context, &mut selected, 4, 3, false).1,
+            ModeAction::ShowImage
+        );
+        context.end_pass().drop_without_applying_deltas();
+    }
+
+    #[test]
     fn stitched_thumbnail_shows_at_most_one_loading_spinner() {
         let spread = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 100.0));
         let page_rects = [

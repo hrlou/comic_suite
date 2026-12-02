@@ -52,6 +52,14 @@ impl ImageViewMode {
         self.has_initialised_zoom = true;
     }
 
+    pub(crate) fn reset_view(&mut self) {
+        self.zoom = 1.0;
+        self.pan_offset = Vec2::ZERO;
+        self.original_pan_offset = Vec2::ZERO;
+        self.drag_start = None;
+        self.has_initialised_zoom = false;
+    }
+
     pub(crate) fn on_page_changed(&mut self) {
         self.has_initialised_zoom = false;
         self.texture_cache.clear();
@@ -95,6 +103,7 @@ impl ImageViewMode {
         current_page: usize,
         total_pages: usize,
         arrow_keys_follow_reading_direction: bool,
+        zoom_sensitivity: f32,
     ) -> ModeAction {
         let ctx = root_ui.ctx().clone();
         let ctx = &ctx;
@@ -102,7 +111,20 @@ impl ImageViewMode {
             return ModeAction::None;
         }
 
-        self.display_central_image_area(root_ui, image_lru, current_page, total_pages);
+        if !ctx.egui_wants_keyboard_input()
+            && !ctx.any_popup_open()
+            && crate::controls::pressed(ctx, crate::controls::ControlAction::ResetZoom)
+        {
+            self.reset_view();
+        }
+
+        self.display_central_image_area(
+            root_ui,
+            image_lru,
+            current_page,
+            total_pages,
+            zoom_sensitivity,
+        );
 
         let right_to_left = self.right_to_left;
         {
@@ -119,7 +141,7 @@ impl ImageViewMode {
                 arrow_keys_follow_reading_direction,
             ) {
                 action
-            } else if pressed(ctx, ControlAction::ToggleGrid) || pressed(ctx, ControlAction::Back) {
+            } else if pressed(ctx, ControlAction::Back) {
                 ModeAction::ShowThumbnails
             } else {
                 ModeAction::None
@@ -133,6 +155,7 @@ impl ImageViewMode {
         image_lru: SharedImageCache,
         current_page: usize,
         total_pages: usize,
+        zoom_sensitivity: f32,
     ) {
         let ctx = root_ui.ctx().clone();
         egui::CentralPanel::default().show(root_ui, |ui| {
@@ -141,12 +164,11 @@ impl ImageViewMode {
             let response = ui.allocate_rect(image_area, egui::Sense::click_and_drag());
 
             let second_page = self.paired_page(current_page, total_pages);
-            let (loaded1, loaded2, single_loaded) = {
+            let (loaded1, loaded2) = {
                 let mut image_lru = image_lru.lock().unwrap();
                 (
                     image_lru.get(&current_page).cloned(),
                     second_page.and_then(|page| image_lru.get(&page).cloned()),
-                    image_lru.get(&current_page).cloned(),
                 )
             };
 
@@ -165,7 +187,7 @@ impl ImageViewMode {
                 } else {
                     (0, 0)
                 }
-            } else if let Some(ref l) = single_loaded {
+            } else if let Some(ref l) = loaded1 {
                 l.image.dimensions()
             } else {
                 (0, 0)
@@ -187,9 +209,9 @@ impl ImageViewMode {
                     cursor_pos,
                     image_area,
                     ctx.input(|input| input.smooth_scroll_delta.y),
+                    zoom_sensitivity,
                     0.05,
                     10.0,
-                    &mut self.texture_cache,
                     &mut self.has_initialised_zoom,
                 );
             }
@@ -240,7 +262,7 @@ impl ImageViewMode {
                 } else {
                     draw_spinner(ui, image_area);
                 }
-            } else if let Some(ref loaded) = single_loaded {
+            } else if let Some(ref loaded) = loaded1 {
                 draw_single_page(
                     ui,
                     loaded,
@@ -289,6 +311,214 @@ mod tests {
     use image::{DynamicImage, RgbaImage};
 
     #[test]
+    fn reset_shortcut_refits_image_and_respects_remapping_and_focus() {
+        let ctx = egui::Context::default();
+        let cache = crate::cache::image_cache::new_image_cache(4);
+        cache.lock().unwrap().put(
+            0,
+            LoadedPage {
+                index: 0,
+                filename: "page.png".into(),
+                image: PageImage::Static(std::sync::Arc::new(DynamicImage::new_rgba8(800, 400))),
+            },
+        );
+        let mut controls = crate::controls::Controls::default();
+        let mut mode = ImageViewMode::new();
+        let frame =
+            |mode: &mut ImageViewMode, controls: &crate::controls::Controls, key, focused| {
+                crate::controls::set_context_controls(&ctx, controls);
+                let mut action = ModeAction::None;
+                ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(400.0, 400.0),
+                        )),
+                        events: vec![egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        if focused {
+                            ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("text")));
+                        } else {
+                            ctx.memory_mut(|memory| {
+                                if let Some(id) = memory.focused() {
+                                    memory.surrender_focus(id);
+                                }
+                            });
+                        }
+                        action = mode.show(ui, cache.clone(), 0, 1, true, 1.0);
+                    },
+                )
+                .drop_without_applying_deltas();
+                action
+            };
+        mode.zoom = 2.0;
+        mode.pan_offset = egui::vec2(25.0, 30.0);
+        mode.has_initialised_zoom = true;
+        assert_eq!(
+            frame(&mut mode, &controls, egui::Key::Space, false),
+            ModeAction::None
+        );
+        assert!(mode.zoom > 0.4 && mode.zoom < 0.51);
+        assert_eq!(mode.pan_offset, egui::Vec2::ZERO);
+        controls
+            .assign(
+                crate::controls::ControlAction::ResetZoom,
+                egui::Key::R,
+                egui::Modifiers::NONE,
+            )
+            .unwrap();
+        mode.zoom = 2.0;
+        mode.pan_offset = egui::vec2(25.0, 30.0);
+        assert_eq!(
+            frame(&mut mode, &controls, egui::Key::Space, false),
+            ModeAction::None
+        );
+        assert_eq!(mode.zoom, 2.0);
+        assert_eq!(
+            frame(&mut mode, &controls, egui::Key::R, true),
+            ModeAction::None
+        );
+        assert_eq!(mode.zoom, 2.0);
+        assert_eq!(
+            frame(&mut mode, &controls, egui::Key::R, false),
+            ModeAction::None
+        );
+        assert!(mode.zoom > 0.4 && mode.zoom < 0.51);
+        assert_eq!(mode.pan_offset, egui::Vec2::ZERO);
+    }
+
+    #[test]
+    fn reset_shortcut_refits_and_centers_a_stitched_inspection() {
+        let ctx = egui::Context::default();
+        let cache = crate::cache::image_cache::new_image_cache(4);
+        for index in 0..2 {
+            cache.lock().unwrap().put(
+                index,
+                LoadedPage {
+                    index,
+                    filename: format!("{index}.png"),
+                    image: PageImage::Static(std::sync::Arc::new(DynamicImage::new_rgba8(
+                        800, 400,
+                    ))),
+                },
+            );
+        }
+        let mut mode = ImageViewMode::new();
+        mode.inspection_pair = Some((0, 1));
+        mode.zoom = 2.0;
+        mode.pan_offset = egui::vec2(50.0, 20.0);
+        mode.original_pan_offset = mode.pan_offset;
+        mode.drag_start = Some(egui::pos2(10.0, 10.0));
+        mode.has_initialised_zoom = true;
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 400.0),
+                )),
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Space,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ui| {
+                assert_eq!(
+                    mode.show(ui, cache.clone(), 0, 2, true, 1.0),
+                    ModeAction::None
+                )
+            },
+        )
+        .drop_without_applying_deltas();
+        assert!(mode.zoom > 0.2 && mode.zoom < 0.25);
+        assert_eq!(mode.pan_offset, egui::Vec2::ZERO);
+        assert_eq!(mode.original_pan_offset, egui::Vec2::ZERO);
+        assert_eq!(mode.drag_start, None);
+    }
+
+    #[test]
+    fn zoom_reuses_both_page_textures_across_frames() {
+        let ctx = egui::Context::default();
+        let cache = crate::cache::image_cache::new_image_cache(4);
+        for index in 0..2 {
+            cache.lock().unwrap().put(
+                index,
+                LoadedPage {
+                    index,
+                    filename: format!("{index}.png"),
+                    image: PageImage::Static(std::sync::Arc::new(DynamicImage::new_rgba8(20, 20))),
+                },
+            );
+        }
+        let mut mode = ImageViewMode::new();
+        mode.inspection_pair = Some((0, 1));
+        let render = |mode: &mut ImageViewMode| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 400.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    mode.show(ui, cache.clone(), 0, 2, true, 1.0);
+                },
+            )
+        };
+        let mut first = render(&mut mode);
+        let page_textures = first
+            .textures_delta
+            .set
+            .iter()
+            .filter(|(_, deltas)| {
+                deltas
+                    .iter()
+                    .any(|delta| delta.image.resolution() == [20, 20])
+            })
+            .count();
+        first.textures_delta.clear();
+        assert_eq!(page_textures, 2);
+        let previous_zoom = mode.zoom;
+        assert!(crate::ui::handle_zoom(
+            &mut mode.zoom,
+            &mut mode.pan_offset,
+            egui::pos2(200.0, 200.0),
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0)),
+            1.0,
+            1.0,
+            0.05,
+            10.0,
+            &mut mode.has_initialised_zoom,
+        ));
+        assert!(mode.zoom > previous_zoom);
+        let mut second = render(&mut mode);
+        let page_uploads = second
+            .textures_delta
+            .set
+            .iter()
+            .filter(|(_, deltas)| {
+                deltas
+                    .iter()
+                    .any(|delta| delta.image.resolution() == [20, 20])
+            })
+            .count();
+        second.textures_delta.clear();
+        assert_eq!(page_uploads, 0);
+    }
+
+    #[test]
     fn inspection_renders_both_pages_in_rtl_order_with_their_own_sizes() {
         let ctx = egui::Context::default();
         let cache = crate::cache::image_cache::new_image_cache(4);
@@ -300,7 +530,9 @@ mod tests {
                     LoadedPage {
                         index,
                         filename: format!("{index}.png"),
-                        image: PageImage::Static(DynamicImage::new_rgba8(width, height)),
+                        image: PageImage::Static(std::sync::Arc::new(DynamicImage::new_rgba8(
+                            width, height,
+                        ))),
                     },
                 );
             }
@@ -318,7 +550,7 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                mode.show(ui, cache.clone(), 2, 3, true);
+                mode.show(ui, cache.clone(), 2, 3, true, 1.0);
             },
         );
         let texture = |size| {
@@ -432,7 +664,9 @@ mod tests {
 
     fn test_page(index: usize, width: u32, height: u32) -> LoadedPage {
         LoadedPage {
-            image: PageImage::Static(DynamicImage::ImageRgba8(RgbaImage::new(width, height))),
+            image: PageImage::Static(std::sync::Arc::new(DynamicImage::ImageRgba8(
+                RgbaImage::new(width, height),
+            ))),
             index,
             filename: format!("{index}.png"),
         }

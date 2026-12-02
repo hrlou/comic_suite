@@ -30,10 +30,7 @@ pub fn ui_zoom_slider(app: &mut CBZViewerApp, ui: &mut Ui) {
     let image_view = &mut app.image_view_mode;
     ui.add(egui::Slider::new(&mut image_view.zoom, 0.05..=10.0));
     if ui.button("Reset Zoom").clicked() {
-        image_view.zoom = 1.0;
-        image_view.pan_offset = Vec2::ZERO;
-        image_view.has_initialised_zoom = false;
-        image_view.texture_cache.clear();
+        image_view.reset_view();
     }
 }
 

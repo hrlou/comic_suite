@@ -505,8 +505,8 @@ mod tests {
 
     fn test_page(index: usize, width: u32, height: u32) -> LoadedPage {
         LoadedPage {
-            image: crate::cache::image_cache::PageImage::Static(DynamicImage::ImageRgba8(
-                RgbaImage::new(width, height),
+            image: crate::cache::image_cache::PageImage::Static(std::sync::Arc::new(
+                DynamicImage::ImageRgba8(RgbaImage::new(width, height)),
             )),
             index,
             filename: format!("{index}.png"),

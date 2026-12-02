@@ -28,17 +28,10 @@ impl CBZViewerApp {
         let mut archive_reading = None;
         let mut saved_filenames = None;
         egui::CentralPanel::default().show(ui, |ui| {
-            if !self.loading_pages.lock().unwrap().is_empty() {
-                ui.centered_and_justified(|ui| {
-                    ui.label("Waiting for current page loads to finish before editing.");
-                });
-                return;
-            }
             let Some(archive_mutex) = self.archive.clone() else {
                 ui.centered_and_justified(|ui| ui.label("Open a comic to edit its metadata."));
                 return;
             };
-            let preview_archive = archive_mutex.clone();
             let mut archive = match archive_mutex.try_lock() {
                 Ok(archive) => archive,
                 Err(std::sync::TryLockError::WouldBlock) => {
@@ -59,7 +52,6 @@ impl CBZViewerApp {
 
             let mut editor = ManifestEditor::new(
                 &mut archive,
-                preview_archive,
                 default_reading,
                 self.image_view_mode.right_to_left,
                 self.config.delete_source_after_conversion,
@@ -289,6 +281,24 @@ mod tests {
         drop(guard);
         thread.join().unwrap();
         assert!(result.is_ok(), "editor waited for a busy archive");
+    }
+
+    #[tokio::test]
+    async fn editor_renders_while_reader_pages_are_still_loading() {
+        let directory = tempfile::tempdir().unwrap();
+        let archive = crate::prelude::ImageArchive::process_with_web_cache(directory.path(), false)
+            .await
+            .unwrap();
+        let mut app = CBZViewerApp::default();
+        app.mode = ReaderMode::ComicEditor;
+        app.archive = Some(std::sync::Arc::new(std::sync::Mutex::new(archive)));
+        app.loading_pages.lock().unwrap().insert(0);
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.display_manifest_editor(ui);
+        })
+        .drop_without_applying_deltas();
+        assert!(app.manifest_editor_state.has_draft());
     }
 
     #[test]

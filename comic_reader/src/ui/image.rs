@@ -2,6 +2,29 @@
 
 use crate::prelude::*;
 
+fn static_page_texture(
+    ctx: &Context,
+    image: &DynamicImage,
+    page_index: usize,
+    cache: &mut TextureCache,
+) -> TextureHandle {
+    if let Some(texture) = cache.get_single(page_index) {
+        return texture.clone();
+    }
+    let rgba = image.to_rgba8();
+    let color = egui::ColorImage::from_rgba_unmultiplied(
+        [rgba.width() as usize, rgba.height() as usize],
+        rgba.as_raw(),
+    );
+    let texture = ctx.load_texture(
+        format!("page_{page_index}"),
+        color,
+        egui::TextureOptions::default(),
+    );
+    cache.set_single(page_index, texture.clone());
+    texture
+}
+
 /// Draw a centered spinner in the given area.
 pub fn draw_spinner(ui: &mut Ui, area: Rect) {
     let spinner_size = 48.0;
@@ -17,31 +40,13 @@ pub fn draw_spinner(ui: &mut Ui, area: Rect) {
 /// Reduces boilerplate for both single and dual page drawing.
 macro_rules! draw_static {
     ($ui:expr, $loaded:expr, $area:expr, $zoom:expr, $pan:expr, $cache:expr, $disp_size:ident, $handle:ident) => {{
-        let (w, h) = match &$loaded.image {
-            PageImage::Static(img) => img.dimensions(),
+        let image = match &$loaded.image {
+            PageImage::Static(img) => img,
             _ => return,
         };
+        let (w, h) = image.dimensions();
         let $disp_size = Vec2::new(w as f32 * $zoom, h as f32 * $zoom);
-
-        let ctx = $ui.ctx().clone();
-        let $handle = if let Some(handle) = $cache.get_single($loaded.index, $zoom) {
-            handle.clone()
-        } else {
-            let color_img = match &$loaded.image {
-                PageImage::Static(img) => egui::ColorImage::from_rgba_unmultiplied(
-                    [w as usize, h as usize],
-                    &img.to_rgba8(),
-                ),
-                _ => return,
-            };
-            let handle = ctx.load_texture(
-                format!("tex{}_{}", $loaded.index, $zoom),
-                color_img,
-                egui::TextureOptions::default(),
-            );
-            $cache.set_single($loaded.index, $zoom, handle.clone());
-            handle
-        };
+        let $handle = static_page_texture($ui.ctx(), image, $loaded.index, $cache);
 
         let rect = Rect::from_center_size($area.center() + $pan, $disp_size);
         let builder = egui::UiBuilder::default().max_rect(rect);
@@ -163,22 +168,7 @@ pub fn draw_dual_page(
             PageImage::Static(img) => {
                 let (w, h) = img.dimensions();
                 let disp_size = Vec2::new(w as f32 * zoom, h as f32 * zoom);
-                let handle = if let Some(h) = cache.get_single(page.index, zoom) {
-                    Some(h.clone())
-                } else {
-                    let rgba_bytes = img.to_rgba8();
-                    let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                        [w as usize, h as usize],
-                        rgba_bytes.as_flat_samples().as_slice(),
-                    );
-                    let h = ctx.load_texture(
-                        format!("tex{}_{}", page.index, zoom),
-                        color_img,
-                        egui::TextureOptions::default(),
-                    );
-                    cache.set_single(page.index, zoom, h.clone());
-                    Some(h)
-                };
+                let handle = Some(static_page_texture(ctx, img, page.index, cache));
                 Some((disp_size, handle))
             }
             PageImage::AnimatedGif { frames, .. } if !frames.is_empty() => {
@@ -440,9 +430,9 @@ pub fn handle_zoom(
     cursor_pos: egui::Pos2,
     area_rect: egui::Rect,
     scroll_delta_y: f32,
+    sensitivity: f32,
     min_zoom: f32,
     max_zoom: f32,
-    texture_cache: &mut TextureCache,
     has_initialised_zoom: &mut bool,
 ) -> bool {
     if scroll_delta_y.abs() < f32::EPSILON {
@@ -450,10 +440,9 @@ pub fn handle_zoom(
     }
 
     let old_zoom = *zoom;
-    let zoom_sensitivity = 0.1;
-
-    // Continuous zooming using scroll delta
-    let zoom_factor = (1.0 + zoom_sensitivity * scroll_delta_y).clamp(0.5, 2.0);
+    let zoom_factor = (0.0025 * sensitivity * scroll_delta_y)
+        .clamp(-20.0, 20.0)
+        .exp();
     *zoom = (*zoom * zoom_factor).clamp(min_zoom, max_zoom);
 
     if (*zoom - old_zoom).abs() > f32::EPSILON {
@@ -466,7 +455,6 @@ pub fn handle_zoom(
 
         *pan_offset = (*pan_offset - cursor_rel) * effective_factor + cursor_rel;
         *has_initialised_zoom = true;
-        texture_cache.clear();
         return true;
     }
 
@@ -478,14 +466,13 @@ mod tests {
     use super::{clamp_pan, handle_zoom};
     use crate::{
         modes::ImageViewMode,
-        prelude::{Rect, TextureCache, Vec2},
+        prelude::{Rect, Vec2},
     };
 
     #[test]
     fn zoom_keeps_the_cursor_point_stationary() {
         let mut zoom = 1.0;
         let mut pan = Vec2::ZERO;
-        let mut texture_cache = TextureCache::new();
         let mut initialized = false;
         let area = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(100.0, 100.0));
 
@@ -495,14 +482,14 @@ mod tests {
             egui::pos2(100.0, 50.0),
             area,
             1.0,
+            1.0,
             0.05,
             3.0,
-            &mut texture_cache,
             &mut initialized,
         ));
 
-        assert!((zoom - 1.1).abs() < 0.001);
-        assert!((pan.x + 5.0).abs() < 0.001);
+        assert!((zoom - 0.0025_f32.exp()).abs() < 0.00001);
+        assert!((pan.x - 50.0 * (1.0 - zoom)).abs() < 0.0001);
         assert!(initialized);
     }
 
@@ -510,7 +497,6 @@ mod tests {
     fn zoom_does_not_change_without_scroll_and_respects_limits() {
         let mut zoom = 3.0;
         let mut pan = Vec2::ZERO;
-        let mut texture_cache = TextureCache::new();
         let mut initialized = false;
         let area = Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(100.0));
         let cursor = area.center();
@@ -521,9 +507,9 @@ mod tests {
             cursor,
             area,
             0.0,
+            1.0,
             0.05,
             3.0,
-            &mut texture_cache,
             &mut initialized,
         ));
         assert!(!handle_zoom(
@@ -532,12 +518,48 @@ mod tests {
             cursor,
             area,
             10.0,
+            1.0,
             0.05,
             3.0,
-            &mut texture_cache,
             &mut initialized,
         ));
         assert_eq!(zoom, 3.0);
+    }
+
+    #[test]
+    fn wheel_zoom_is_gentle_adjustable_reversible_and_frame_independent() {
+        let area = Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(100.0));
+        let apply = |zoom: &mut f32, delta: f32, sensitivity: f32| {
+            let mut pan = Vec2::ZERO;
+            let mut initialized = false;
+            handle_zoom(
+                zoom,
+                &mut pan,
+                area.center(),
+                area,
+                delta,
+                sensitivity,
+                0.05,
+                10.0,
+                &mut initialized,
+            );
+        };
+
+        let mut default_zoom = 1.0;
+        apply(&mut default_zoom, 40.0, 1.0);
+        assert!((default_zoom - 1.105_171).abs() < 0.00001);
+        let mut slow_zoom = 1.0;
+        apply(&mut slow_zoom, 40.0, 0.25);
+        let mut fast_zoom = 1.0;
+        apply(&mut fast_zoom, 40.0, 3.0);
+        assert!(1.0 < slow_zoom && slow_zoom < default_zoom && default_zoom < fast_zoom);
+        let mut split_zoom = 1.0;
+        for _ in 0..4 {
+            apply(&mut split_zoom, 10.0, 1.0);
+        }
+        assert!((split_zoom - default_zoom).abs() < 0.00001);
+        apply(&mut default_zoom, -40.0, 1.0);
+        assert!((default_zoom - 1.0).abs() < 0.00001);
     }
 
     #[test]
