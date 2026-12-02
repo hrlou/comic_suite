@@ -22,7 +22,7 @@ pub fn ui_file(app: &mut CBZViewerApp, ui: &mut Ui) {
         if app.mode == ReaderMode::ComicEditor
             && ui
                 .add_enabled(
-                    has_comic && !app.manifest_editor_state.has_open_dialog(),
+                    app.can_save_editor_changes(),
                     egui::Button::new("Save Changes").shortcut_text(
                         app.config
                             .controls
@@ -37,16 +37,16 @@ pub fn ui_file(app: &mut CBZViewerApp, ui: &mut Ui) {
         }
         if ui
             .add_enabled(
-                has_comic,
-                if app.mode == ReaderMode::ComicEditor {
-                    egui::Button::new("Save Current Page...")
-                } else {
+                app.can_save_current_page(),
+                if matches!(app.mode, ReaderMode::ImageView | ReaderMode::ThumbnailGrid) {
                     egui::Button::new("Save Current Page...").shortcut_text(
                         app.config
                             .controls
                             .binding(crate::controls::ControlAction::SavePage)
                             .label(ui.ctx()),
                     )
+                } else {
+                    egui::Button::new("Save Current Page...")
                 },
             )
             .clicked()

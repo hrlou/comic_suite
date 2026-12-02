@@ -2050,6 +2050,20 @@ mod tests {
     use std::cell::Cell;
 
     #[tokio::test]
+    async fn editor_save_is_unavailable_while_a_dialog_is_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let archive = ImageArchive::process_with_web_cache(directory.path(), false)
+            .await
+            .unwrap();
+        let mut app = CBZViewerApp::default();
+        app.archive = Some(Arc::new(Mutex::new(archive)));
+        app.mode = crate::modes::ReaderMode::ComicEditor;
+        assert!(app.can_save_editor_changes());
+        app.manifest_editor_state.exit_confirmation = true;
+        assert!(!app.can_save_editor_changes());
+    }
+
+    #[tokio::test]
     async fn save_request_persists_editor_draft_and_clean_save_is_noop() {
         let directory = tempfile::tempdir().unwrap();
         let mut archive = ImageArchive::process_with_web_cache(directory.path(), false)

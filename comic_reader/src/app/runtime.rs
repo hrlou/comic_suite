@@ -42,7 +42,7 @@ impl eframe::App for CBZViewerApp {
             }
         }
 
-        self.handle_save_shortcut(ctx, editor_dialog_open);
+        self.handle_save_shortcut(ctx);
 
         ctx.input(|input| {
             if self.mode == ReaderMode::ComicEditor {
@@ -156,11 +156,9 @@ impl eframe::App for CBZViewerApp {
 }
 
 impl CBZViewerApp {
-    fn handle_save_shortcut(&mut self, ctx: &egui::Context, editor_dialog_open: bool) {
+    fn handle_save_shortcut(&mut self, ctx: &egui::Context) {
         use crate::controls::ControlAction;
-        if self.mode != ReaderMode::Settings
-            && !editor_dialog_open
-            && self.archive_path.is_some()
+        if (self.can_save_editor_changes() || self.can_save_current_page())
             && (!ctx.egui_wants_keyboard_input()
                 || self
                     .config
@@ -274,11 +272,18 @@ mod tests {
     use super::*;
     use crate::controls::ControlAction;
 
-    #[test]
-    fn save_shortcut_routes_by_mode_and_respects_focus_and_dialogs() {
+    #[tokio::test]
+    async fn save_shortcut_routes_by_mode_and_respects_focus_and_dialogs() {
         let mut app = CBZViewerApp::default();
-        app.archive_path = Some("comic.cbz".into());
-        let press = |app: &mut CBZViewerApp, key, modifiers, focused, dialog| {
+        let directory = tempfile::tempdir().unwrap();
+        let archive = ImageArchive::process_with_web_cache(directory.path(), false)
+            .await
+            .unwrap();
+        app.archive_path = Some(directory.path().to_path_buf());
+        app.archive = Some(Arc::new(Mutex::new(archive)));
+        app.filenames = Some(Arc::new(vec!["page.png".into()]));
+        app.total_pages = 1;
+        let press = |app: &mut CBZViewerApp, key, modifiers, focused| {
             let ctx = egui::Context::default();
             ctx.begin_pass(egui::RawInput {
                 events: vec![egui::Event::Key {
@@ -293,13 +298,11 @@ mod tests {
             if focused {
                 ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("text")));
             }
-            app.handle_save_shortcut(&ctx, dialog);
+            app.handle_save_shortcut(&ctx);
             ctx.end_pass().drop_without_applying_deltas();
         };
         app.mode = ReaderMode::ComicEditor;
-        press(&mut app, egui::Key::S, egui::Modifiers::CTRL, true, true);
-        assert!(!app.manifest_editor_state.has_save_request());
-        press(&mut app, egui::Key::S, egui::Modifiers::CTRL, true, false);
+        press(&mut app, egui::Key::S, egui::Modifiers::CTRL, true);
         assert!(app.manifest_editor_state.has_save_request());
         assert!(!app.on_save_image);
         app.manifest_editor_state.discard();
@@ -307,15 +310,40 @@ mod tests {
             .controls
             .assign(ControlAction::SavePage, egui::Key::P, egui::Modifiers::ALT)
             .unwrap();
-        press(&mut app, egui::Key::S, egui::Modifiers::CTRL, false, false);
+        press(&mut app, egui::Key::S, egui::Modifiers::CTRL, false);
         assert!(!app.manifest_editor_state.has_save_request());
-        press(&mut app, egui::Key::P, egui::Modifiers::ALT, true, false);
+        press(&mut app, egui::Key::P, egui::Modifiers::ALT, true);
         assert!(app.manifest_editor_state.has_save_request());
         app.mode = ReaderMode::ImageView;
         app.manifest_editor_state.discard();
-        press(&mut app, egui::Key::P, egui::Modifiers::ALT, false, false);
+        press(&mut app, egui::Key::P, egui::Modifiers::ALT, false);
         assert!(app.on_save_image);
         assert!(!app.manifest_editor_state.has_save_request());
+        for mode in [
+            ReaderMode::Home,
+            ReaderMode::FolderBrowser,
+            ReaderMode::Settings,
+        ] {
+            app.mode = mode;
+            app.on_save_image = false;
+            press(&mut app, egui::Key::P, egui::Modifiers::ALT, false);
+            assert!(!app.on_save_image, "{mode:?}");
+            assert!(!app.manifest_editor_state.has_save_request(), "{mode:?}");
+            assert!(!app.can_save_current_page(), "{mode:?}");
+        }
+        app.mode = ReaderMode::ThumbnailGrid;
+        press(&mut app, egui::Key::P, egui::Modifiers::ALT, false);
+        assert!(app.on_save_image);
+        app.on_save_image = false;
+        app.current_page = 1;
+        press(&mut app, egui::Key::P, egui::Modifiers::ALT, false);
+        assert!(!app.on_save_image);
+        assert!(!app.can_save_current_page());
+        app.archive = None;
+        app.mode = ReaderMode::ComicEditor;
+        press(&mut app, egui::Key::P, egui::Modifiers::ALT, false);
+        assert!(!app.manifest_editor_state.has_save_request());
+        assert!(!app.can_save_editor_changes());
     }
 
     #[tokio::test]

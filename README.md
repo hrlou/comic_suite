@@ -201,7 +201,8 @@ To use H/J/K/L for navigation, reassign the directional shortcuts; first
 reassign any conflicting shortcuts. The defaults are H for Home, F for folder
 browsing, J for image view, D for the comic editor, K for the thumbnail grid,
 and semicolon for dual-page layout. Ctrl+S saves editor changes in the editor
-and opens the current-page export dialog elsewhere. Existing saved bindings
+and opens the current-page export dialog in image view or the thumbnail grid.
+It does nothing in Home, folder browsing, or Settings. Existing saved bindings
 are preserved; use **Reset Controls** in Settings to adopt the new defaults.
 
 For example, scripts can create a CBZ and set metadata with:

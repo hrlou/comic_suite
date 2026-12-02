@@ -137,6 +137,21 @@ impl Default for CBZViewerApp {
 }
 
 impl CBZViewerApp {
+    pub(crate) fn can_save_current_page(&self) -> bool {
+        matches!(self.mode, ReaderMode::ImageView | ReaderMode::ThumbnailGrid)
+            && self.archive.is_some()
+            && self
+                .filenames
+                .as_ref()
+                .is_some_and(|filenames| filenames.get(self.current_page).is_some())
+    }
+
+    pub(crate) fn can_save_editor_changes(&self) -> bool {
+        self.mode == ReaderMode::ComicEditor
+            && self.archive.is_some()
+            && !self.manifest_editor_state.has_open_dialog()
+    }
+
     pub(crate) fn archive_loading(&self) -> bool {
         self.pending_archive_load.is_some()
     }
