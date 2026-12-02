@@ -194,6 +194,33 @@ pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
 
 pub fn ui_tools(app: &mut CBZViewerApp, ui: &mut Ui) {
     ui.menu_button("Tools", |ui| {
+        let bookmarked = app.archive_path.as_ref().is_some_and(|path| {
+            app.config
+                .bookmarks
+                .iter()
+                .any(|bookmark| bookmark == path.to_string_lossy().as_ref())
+        });
+        if ui
+            .add_enabled(
+                app.archive_path.is_some(),
+                egui::Button::new(if bookmarked {
+                    "Remove Bookmark"
+                } else {
+                    "Bookmark Comic"
+                }),
+            )
+            .clicked()
+        {
+            if let Some(path) = app.archive_path.as_ref() {
+                crate::modes::home_mode::toggle_bookmark(
+                    &mut app.config,
+                    path,
+                    app.ui_logger.clone(),
+                );
+            }
+            ui.close();
+        }
+        ui.separator();
         if ui
             .add_enabled(
                 app.archive_path.is_some(),
