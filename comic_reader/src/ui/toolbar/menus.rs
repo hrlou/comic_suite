@@ -203,11 +203,7 @@ pub fn ui_tools(app: &mut CBZViewerApp, ui: &mut Ui) {
         if ui
             .add_enabled(
                 app.archive_path.is_some(),
-                egui::Button::new(if bookmarked {
-                    "Remove Bookmark"
-                } else {
-                    "Bookmark Comic"
-                }),
+                egui::Button::new(bookmark_menu_label(bookmarked, ui.visuals().dark_mode)),
             )
             .clicked()
         {
@@ -244,6 +240,18 @@ pub fn ui_tools(app: &mut CBZViewerApp, ui: &mut Ui) {
     });
 }
 
+fn bookmark_menu_label(bookmarked: bool, dark_mode: bool) -> egui::RichText {
+    if bookmarked {
+        egui::RichText::new("★ Remove Bookmark").color(if dark_mode {
+            egui::Color32::LIGHT_BLUE
+        } else {
+            egui::Color32::from_rgb(0, 100, 200)
+        })
+    } else {
+        egui::RichText::new("☆ Bookmark Comic")
+    }
+}
+
 pub fn ui_help(app: &mut CBZViewerApp, ui: &mut Ui) {
     ui.menu_button("Help", |ui| {
         if ui.button("About Comic Reader").clicked() {
@@ -251,4 +259,28 @@ pub fn ui_help(app: &mut CBZViewerApp, ui: &mut Ui) {
             ui.close();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::bookmark_menu_label;
+    use egui::{Color32, RichText};
+
+    #[test]
+    fn bookmark_menu_label_shows_state_and_theme_appropriate_color() {
+        for dark_mode in [false, true] {
+            assert_eq!(
+                bookmark_menu_label(false, dark_mode),
+                RichText::new("☆ Bookmark Comic")
+            );
+        }
+        assert_eq!(
+            bookmark_menu_label(true, true),
+            RichText::new("★ Remove Bookmark").color(Color32::LIGHT_BLUE)
+        );
+        assert_eq!(
+            bookmark_menu_label(true, false),
+            RichText::new("★ Remove Bookmark").color(Color32::from_rgb(0, 100, 200))
+        );
+    }
 }
