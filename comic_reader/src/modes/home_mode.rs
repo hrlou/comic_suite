@@ -15,7 +15,7 @@ use std::{
 #[derive(Clone)]
 pub(crate) enum RecentCover {
     Loading,
-    Ready { size: [usize; 2], rgba: Vec<u8> },
+    Ready { size: [usize; 2], rgba: Arc<[u8]> },
     Failed(String),
 }
 
@@ -356,7 +356,7 @@ impl HomeMode {
                     Ok::<_, String>((
                         RecentCover::Ready {
                             size: [image.width() as usize, image.height() as usize],
-                            rgba: image.into_raw(),
+                            rgba: image.into_raw().into(),
                         },
                         cached.warning,
                     ))

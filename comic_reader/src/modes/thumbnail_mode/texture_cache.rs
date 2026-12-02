@@ -2,7 +2,7 @@
 
 use crate::prelude::*;
 
-const GRID_LOADING_ID: &str = "thumbnail_grid_loading";
+pub(super) const GRID_LOADING_ID: &str = "thumbnail_grid_loading";
 const GRID_TEXTURE_CACHE_ID: &str = "thumbnail_grid_textures";
 
 #[derive(Default)]
@@ -20,12 +20,12 @@ pub(super) struct CachedThumbnailTexture {
 
 pub(super) struct ThumbnailLoadingGuard {
     ctx: egui::Context,
-    page_idx: usize,
+    key: (usize, usize),
 }
 
 impl ThumbnailLoadingGuard {
-    pub(super) fn new(ctx: egui::Context, page_idx: usize) -> Self {
-        Self { ctx, page_idx }
+    pub(super) fn new(ctx: egui::Context, key: (usize, usize)) -> Self {
+        Self { ctx, key }
     }
 }
 
@@ -34,9 +34,9 @@ impl Drop for ThumbnailLoadingGuard {
         let loading_id = egui::Id::unique(GRID_LOADING_ID);
         self.ctx.data_mut(|data| {
             let mut loading = data
-                .get_temp::<HashSet<usize>>(loading_id)
+                .get_temp::<HashSet<(usize, usize)>>(loading_id)
                 .unwrap_or_default();
-            loading.remove(&self.page_idx);
+            loading.remove(&self.key);
             data.insert_temp(loading_id, loading);
         });
     }
@@ -120,16 +120,33 @@ pub(super) fn get_thumbnail_texture(
     Some(texture)
 }
 
-pub(super) fn mark_thumbnail_loading(ctx: &egui::Context, page_idx: usize) -> bool {
+pub(super) fn mark_thumbnail_loading(ctx: &egui::Context, key: (usize, usize)) -> bool {
     let loading_id = egui::Id::unique(GRID_LOADING_ID);
     ctx.data_mut(|data| {
         let mut loading = data
-            .get_temp::<HashSet<usize>>(loading_id)
+            .get_temp::<HashSet<(usize, usize)>>(loading_id)
             .unwrap_or_default();
-        if !loading.insert(page_idx) {
+        if !loading.insert(key) {
             return false;
         }
+
         data.insert_temp(loading_id, loading);
         true
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loading_markers_are_scoped_to_the_thumbnail_cache() {
+        let ctx = egui::Context::default();
+        assert!(mark_thumbnail_loading(&ctx, (1, 0)));
+        assert!(!mark_thumbnail_loading(&ctx, (1, 0)));
+        assert!(mark_thumbnail_loading(&ctx, (2, 0)));
+        drop(ThumbnailLoadingGuard::new(ctx.clone(), (1, 0)));
+        assert!(!mark_thumbnail_loading(&ctx, (2, 0)));
+        assert!(mark_thumbnail_loading(&ctx, (1, 0)));
+    }
 }

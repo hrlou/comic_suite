@@ -90,7 +90,7 @@ impl CBZViewerApp {
                         .and_then(|filename| filenames.iter().position(|name| name == filename))
                         .unwrap_or(self.current_page.min(filenames.len().saturating_sub(1)));
                     self.total_pages = filenames.len();
-                    self.filenames = Some(filenames);
+                    self.filenames = Some(Arc::new(filenames));
                     self.image_lru = new_image_cache(CACHE_SIZE);
                     self.image_view_mode.on_page_changed();
                     if self.image_view_mode.double_page_mode
@@ -98,7 +98,7 @@ impl CBZViewerApp {
                     {
                         self.current_page = self.image_view_mode.spread_start(self.current_page);
                     }
-                    self.thumbnail_mode.thumbnail_cache.lock().unwrap().clear();
+                    self.thumbnail_mode.clear_cache();
                     crate::modes::thumbnail_mode::clear_grid_texture_cache(ctx);
                 }
                 if matches!(
@@ -151,9 +151,10 @@ impl CBZViewerApp {
     }
 
     fn inspect_editor_source(&mut self, ctx: &egui::Context, source: &str, second: Option<&str>) {
-        let first = inspection_page_index(self.filenames.as_deref(), source);
+        let filenames = self.filenames.as_deref().map(Vec::as_slice);
+        let first = inspection_page_index(filenames, source);
         let pair = match second {
-            Some(source) => inspection_page_index(self.filenames.as_deref(), source).map(Some),
+            Some(source) => inspection_page_index(filenames, source).map(Some),
             None => Some(None),
         };
         if let (Some(page), Some(pair)) = (first, pair) {
@@ -255,6 +256,7 @@ mod tests {
     use super::{CBZViewerApp, inspection_page_index};
     use crate::modes::ReaderMode;
     use crate::ui::log::UiLogLevel;
+    use std::sync::Arc;
 
     #[tokio::test]
     async fn editor_frame_does_not_wait_for_busy_archive() {
@@ -316,7 +318,7 @@ mod tests {
     fn inspection_of_unsaved_page_shows_standard_warning() {
         let mut app = CBZViewerApp::default();
         app.mode = ReaderMode::ComicEditor;
-        app.filenames = Some(vec!["saved.png".to_owned()]);
+        app.filenames = Some(Arc::new(vec!["saved.png".to_owned()]));
         app.inspect_editor_source(&egui::Context::default(), "new.png", None);
 
         assert_eq!(app.mode, ReaderMode::ComicEditor);
@@ -333,11 +335,11 @@ mod tests {
     fn inspection_resolves_both_stitched_sources_and_rejects_unsaved_partner() {
         let mut app = CBZViewerApp::default();
         app.mode = ReaderMode::ComicEditor;
-        app.filenames = Some(vec![
+        app.filenames = Some(Arc::new(vec![
             "first.png".into(),
             "second.png".into(),
             "third.png".into(),
-        ]);
+        ]));
         app.total_pages = 3;
         let ctx = egui::Context::default();
         app.inspect_editor_source(&ctx, "third.png", Some("first.png"));

@@ -138,7 +138,7 @@ impl CBZViewerApp {
                 &filenames,
                 new_self.image_view_mode.spread_alignment,
             );
-            new_self.filenames = Some(filenames);
+            new_self.filenames = Some(Arc::new(filenames));
         }
         new_self.archive_path = Some(path.clone());
         new_self.total_pages = new_self.filenames.as_ref().map_or(0, |f| f.len());
@@ -221,7 +221,9 @@ impl CBZViewerApp {
         ctx: &egui::Context,
         archive: Arc<Mutex<ImageArchive>>,
     ) {
-        let filenames = Arc::new(self.filenames.clone().unwrap_or_default());
+        let Some(filenames) = self.filenames.clone() else {
+            return;
+        };
 
         // Preload images for current view and next pages
         let mut pages_to_preload = vec![self.current_page];
@@ -249,6 +251,9 @@ impl CBZViewerApp {
             }
         }
         for &page in &pages_to_preload {
+            if !self.needs_page_load(page, Instant::now()) {
+                continue;
+            }
             let filenames = Arc::clone(&filenames);
             let archive = archive.clone();
             let image_lru = self.image_lru.clone();
@@ -268,6 +273,17 @@ impl CBZViewerApp {
                 .await;
             });
         }
+    }
+
+    fn needs_page_load(&self, page: usize, now: Instant) -> bool {
+        self.image_lru.lock().unwrap().peek(&page).is_none()
+            && !self.loading_pages.lock().unwrap().contains(&page)
+            && !self
+                .failed_pages
+                .lock()
+                .unwrap()
+                .get(&page)
+                .is_some_and(|retry_after| now < *retry_after)
     }
 }
 
@@ -353,6 +369,34 @@ mod tests {
         prelude::{LoadedPage, ReadingSettings, SpreadAlignment, SpreadMode},
     };
     use image::{DynamicImage, RgbaImage};
+    use std::sync::Arc;
+
+    #[test]
+    fn preload_skips_cached_loading_and_backed_off_pages() {
+        use std::time::{Duration, Instant};
+        let app = CBZViewerApp::default();
+        let now = Instant::now();
+        app.image_lru.lock().unwrap().put(
+            0,
+            LoadedPage {
+                index: 0,
+                filename: "page.png".to_owned(),
+                image: crate::cache::image_cache::PageImage::Static(Arc::new(
+                    DynamicImage::new_rgba8(1, 1),
+                )),
+            },
+        );
+        app.loading_pages.lock().unwrap().insert(1);
+        app.failed_pages
+            .lock()
+            .unwrap()
+            .insert(2, now + Duration::from_secs(10));
+        assert!(!app.needs_page_load(0, now));
+        assert!(!app.needs_page_load(1, now));
+        assert!(!app.needs_page_load(2, now));
+        assert!(app.needs_page_load(2, now + Duration::from_secs(10)));
+        assert!(app.needs_page_load(3, now));
+    }
 
     #[test]
     fn archives_without_reading_preferences_open_in_single_page_mode() {
@@ -432,7 +476,7 @@ mod tests {
             .map(|page| format!("{page}.jpg"))
             .collect::<Vec<_>>();
         let mut app = CBZViewerApp::default();
-        app.filenames = Some(filenames.clone());
+        app.filenames = Some(Arc::new(filenames.clone()));
         app.total_pages = filenames.len();
         app.image_view_mode.double_page_mode = true;
         app.current_page = 2;
@@ -471,7 +515,7 @@ mod tests {
             .map(|page| format!("{page}.jpg"))
             .collect::<Vec<_>>();
         let mut app = CBZViewerApp::default();
-        app.filenames = Some(filenames.clone());
+        app.filenames = Some(Arc::new(filenames.clone()));
         app.total_pages = filenames.len();
         app.image_view_mode.double_page_mode = true;
         app.image_view_mode.spread_mode = SpreadMode::Custom;

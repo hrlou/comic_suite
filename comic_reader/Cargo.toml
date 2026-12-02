@@ -28,7 +28,6 @@ webp-animation = { version = "0.10.0", optional = true }
 sysinfo = "0.40.5"
 
 [build-dependencies]
-winres = "0.1.12"
 embed-resource = "3.0.12"
 which = "8"
 

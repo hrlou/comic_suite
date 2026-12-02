@@ -36,6 +36,7 @@ pub(crate) struct ThumbnailSource {
 pub(crate) struct ThumbnailMode {
     pub(crate) thumbnail_cache: Arc<Mutex<std::collections::HashMap<usize, image::DynamicImage>>>,
     pub(crate) thumb_semaphore: Arc<tokio::sync::Semaphore>,
+    thumbnail_failures: Arc<Mutex<std::collections::HashMap<usize, Instant>>>,
 }
 
 impl Default for ThumbnailMode {
@@ -49,7 +50,13 @@ impl ThumbnailMode {
         Self {
             thumbnail_cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
             thumb_semaphore: Arc::new(tokio::sync::Semaphore::new(8)),
+            thumbnail_failures: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
+    }
+
+    pub(crate) fn clear_cache(&mut self) {
+        self.thumbnail_cache = Arc::new(Mutex::new(std::collections::HashMap::new()));
+        self.thumbnail_failures = Arc::new(Mutex::new(std::collections::HashMap::new()));
     }
 }
 
@@ -201,6 +208,10 @@ impl ThumbnailMode {
                 .lock()
                 .unwrap()
                 .retain(|page, _| (first_page..last_page).contains(page));
+            self.thumbnail_failures
+                .lock()
+                .unwrap()
+                .retain(|page, _| (first_page..last_page).contains(page));
             textures
                 .lock()
                 .unwrap()
@@ -325,11 +336,29 @@ fn handle_thumbnail_grid_input(
 #[cfg(test)]
 mod tests {
     use super::{
-        handle_thumbnail_grid_input, map_thumbnail_action, pending_thumbnail_spinner_rect,
-        thumbnail_pages_for_item,
+        ThumbnailMode, handle_thumbnail_grid_input, map_thumbnail_action,
+        pending_thumbnail_spinner_rect, thumbnail_pages_for_item,
     };
     use crate::modes::{CustomSpreadLayout, ModeAction, grid::grid_item_order};
     use crate::prelude::SpreadAlignment;
+
+    #[test]
+    fn clearing_thumbnails_isolates_in_flight_workers() {
+        let mut mode = ThumbnailMode::new();
+        let old_cache = mode.thumbnail_cache.clone();
+        let old_failures = mode.thumbnail_failures.clone();
+        mode.clear_cache();
+        old_cache
+            .lock()
+            .unwrap()
+            .insert(0, image::DynamicImage::new_rgba8(1, 1));
+        old_failures
+            .lock()
+            .unwrap()
+            .insert(0, std::time::Instant::now());
+        assert!(mode.thumbnail_cache.lock().unwrap().is_empty());
+        assert!(mode.thumbnail_failures.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn thumbnail_spreads_follow_selected_spread_alignment() {
@@ -638,6 +667,7 @@ impl ThumbnailMode {
             loading::ensure_thumbnail_loaded(
                 self.thumbnail_cache.clone(),
                 self.thumb_semaphore.clone(),
+                self.thumbnail_failures.clone(),
                 page_idx,
                 thumbnail_size,
                 ui.ctx().clone(),
@@ -653,6 +683,20 @@ impl ThumbnailMode {
                 image_rect,
                 egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
+            );
+            true
+        } else if self
+            .thumbnail_failures
+            .lock()
+            .unwrap()
+            .contains_key(&page_idx)
+        {
+            ui.painter().with_clip_rect(rect).text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Preview unavailable",
+                egui::FontId::proportional(12.0),
+                ui.visuals().error_fg_color,
             );
             true
         } else {

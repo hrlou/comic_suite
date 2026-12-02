@@ -1,12 +1,26 @@
 use crate::prelude::SpreadAlignment;
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CustomSpreadLayout {
-    pair_starts: Vec<bool>,
+    pair_starts: Arc<[bool]>,
+    spread_pages: Arc<[usize]>,
 }
 
 impl CustomSpreadLayout {
+    fn new(pair_starts: Vec<bool>) -> Self {
+        let mut spread_pages = Vec::new();
+        let mut page = 0;
+        while page < pair_starts.len() {
+            spread_pages.push(page);
+            page += if pair_starts[page] { 2 } else { 1 };
+        }
+        Self {
+            pair_starts: pair_starts.into(),
+            spread_pages: spread_pages.into(),
+        }
+    }
+
     pub(crate) fn from_manifest(filenames: &[String], stitches: &[[usize; 2]]) -> Self {
         let requested_pair_starts = stitches
             .iter()
@@ -29,7 +43,7 @@ impl CustomSpreadLayout {
             }
         }
 
-        Self { pair_starts }
+        Self::new(pair_starts)
     }
 
     pub(crate) fn from_alignment(filenames: &[String], alignment: SpreadAlignment) -> Self {
@@ -43,7 +57,7 @@ impl CustomSpreadLayout {
             }
         }
 
-        Self { pair_starts }
+        Self::new(pair_starts)
     }
 
     pub(crate) fn has_pair_start(&self, page: usize) -> bool {
@@ -63,35 +77,20 @@ impl CustomSpreadLayout {
     }
 
     pub(crate) fn spread_count(&self) -> usize {
-        let mut count = 0;
-        let mut page = 0;
-        while page < self.pair_starts.len() {
-            page += if self.has_pair_start(page) { 2 } else { 1 };
-            count += 1;
-        }
-        count
+        self.spread_pages.len()
     }
 
     pub(crate) fn page_at_spread(&self, spread: usize) -> usize {
-        let mut page = 0;
-        for _ in 0..spread {
-            if page >= self.pair_starts.len() {
-                return self.pair_starts.len();
-            }
-            page += if self.has_pair_start(page) { 2 } else { 1 };
-        }
-        page
+        self.spread_pages
+            .get(spread)
+            .copied()
+            .unwrap_or(self.pair_starts.len())
     }
 
     pub(crate) fn spread_index(&self, page: usize) -> usize {
         let target = self.spread_start(page);
-        let mut spread = 0;
-        let mut current = 0;
-        while current < target {
-            current += if self.has_pair_start(current) { 2 } else { 1 };
-            spread += 1;
-        }
-        spread
+        self.spread_pages.partition_point(|start| *start < target)
+            + target.saturating_sub(self.pair_starts.len())
     }
 }
 
@@ -108,6 +107,49 @@ pub(crate) fn is_gif_filename(filename: &str) -> bool {
 mod tests {
     use super::{CustomSpreadLayout, is_gif_filename};
     use crate::prelude::SpreadAlignment;
+    use std::sync::Arc;
+
+    #[test]
+    fn indexed_spread_lookups_match_sequential_layouts() {
+        for len in 0usize..=8 {
+            let filenames = (0..len)
+                .map(|page| format!("{page}.jpg"))
+                .collect::<Vec<_>>();
+            for mask in 0..(1usize << len) {
+                let stitches = (0..len.saturating_sub(1))
+                    .filter(|page| mask & (1 << page) != 0)
+                    .map(|page| [page + 1, page + 2])
+                    .collect::<Vec<_>>();
+                let layout = CustomSpreadLayout::from_manifest(&filenames, &stitches);
+                let mut expected = Vec::new();
+                let mut page = 0;
+                while page < len {
+                    expected.push(page);
+                    page += if layout.has_pair_start(page) { 2 } else { 1 };
+                }
+                assert_eq!(layout.spread_count(), expected.len());
+                for spread in 0..=len + 2 {
+                    assert_eq!(
+                        layout.page_at_spread(spread),
+                        expected.get(spread).copied().unwrap_or(len)
+                    );
+                }
+                for page in 0..=len + 2 {
+                    let target = layout.spread_start(page);
+                    let mut current = 0;
+                    let mut spread = 0;
+                    while current < target {
+                        current += if layout.has_pair_start(current) { 2 } else { 1 };
+                        spread += 1;
+                    }
+                    assert_eq!(layout.spread_index(page), spread);
+                }
+                let cloned = layout.clone();
+                assert!(Arc::ptr_eq(&layout.pair_starts, &cloned.pair_starts));
+                assert!(Arc::ptr_eq(&layout.spread_pages, &cloned.spread_pages));
+            }
+        }
+    }
 
     #[test]
     fn custom_spreads_only_pair_marked_adjacent_pages() {

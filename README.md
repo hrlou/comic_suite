@@ -154,6 +154,8 @@ until **Save Changes** is clicked. Select a page and press Enter (or the
 configured **Open selected item** shortcut) to inspect it. Stitched pages are
 shown together; newly added pages must be saved before inspection.
 Page previews load in the background, with a spinner on each loading page.
+The thumbnail grid also loads previews in the background; a failed preview is
+marked unavailable and retried after a short delay.
 Press Enter to confirm page deletion or CBZ conversion; deleting a page remains
 staged until you save the editor's changes.
 

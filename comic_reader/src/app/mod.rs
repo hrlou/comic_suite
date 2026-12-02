@@ -50,7 +50,7 @@ pub struct CBZViewerApp {
     pub(crate) archive_path: Option<PathBuf>,
     pub(crate) archive: Option<Arc<Mutex<ImageArchive>>>,
     pub(crate) web_cache_monitor: Option<WebCacheMonitor>,
-    pub(crate) filenames: Option<Vec<String>>,
+    pub(crate) filenames: Option<Arc<Vec<String>>>,
     pub(crate) image_lru: SharedImageCache,
     pub(crate) current_page: usize,
     pub(crate) ui_logger: Arc<Mutex<UiLogger>>,
@@ -270,7 +270,7 @@ impl CBZViewerApp {
             ReaderMode::ThumbnailGrid => {
                 let source = crate::modes::thumbnail_mode::ThumbnailSource {
                     archive: self.archive.clone(),
-                    filenames: self.filenames.clone().map(Arc::new),
+                    filenames: self.filenames.clone(),
                     image_lru: self.image_lru.clone(),
                     loading_pages: self.loading_pages.clone(),
                     right_to_left: self.image_view_mode.right_to_left,
@@ -316,7 +316,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         app.folder_browser = FolderBrowserMode::new(Some(directory.path()));
         app.total_pages = 1;
-        app.filenames = Some(vec!["page.png".to_owned()]);
+        app.filenames = Some(Arc::new(vec!["page.png".to_owned()]));
         for mode in [
             ReaderMode::Home,
             ReaderMode::Settings,
