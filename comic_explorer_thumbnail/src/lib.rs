@@ -1,4 +1,4 @@
-//! Windows Explorer thumbnail provider for locally stored CBZ pages.
+//! Windows Explorer thumbnail provider for locally stored CBZ and CB7 pages.
 
 #[cfg(windows)]
 mod windows;

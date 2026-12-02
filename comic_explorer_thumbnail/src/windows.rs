@@ -1,10 +1,12 @@
+use std::collections::HashMap;
 use std::ffi::c_void;
-use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::ptr;
 use std::sync::Mutex;
 
-use comic_archive::{is_supported_format, model::Manifest};
-use image::{ImageReader, RgbaImage};
+use comic_archive::{decode_thumbnail_image, is_supported_format, model::Manifest};
+use image::RgbaImage;
+use sevenz_rust2::{ArchiveReader, EntryDecision, Password};
 use windows::Win32::Foundation::{
     CLASS_E_CLASSNOTAVAILABLE, CLASS_E_NOAGGREGATION, E_FAIL, E_INVALIDARG, E_POINTER, S_FALSE,
 };
@@ -26,6 +28,9 @@ const CLSID: GUID = GUID::from_u128(0x9b7a44d3_1271_4fa2_a644_a8e1cd8d7417);
 const MAX_PAGE_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_THUMBNAIL_SIZE: u32 = 4096;
+const MAX_7Z_MEMORY_KIB: usize = 256 * 1024;
+const MAX_7Z_DECODED_BYTES: u64 = 512 * 1024 * 1024;
+const SEVEN_ZIP_SIGNATURE: [u8; 6] = [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c];
 
 fn failure(message: impl std::fmt::Display) -> windows::core::Error {
     windows::core::Error::new(E_FAIL, message.to_string())
@@ -60,25 +65,55 @@ impl Seek for StreamReader {
     }
 }
 
-fn thumbnail(reader: impl Read + Seek, size: u32) -> windows::core::Result<RgbaImage> {
+fn thumbnail(mut reader: impl Read + Seek, size: u32) -> windows::core::Result<RgbaImage> {
     if size == 0 || size > MAX_THUMBNAIL_SIZE {
         return Err(E_INVALIDARG.into());
     }
+    let mut signature = [0; 6];
+    reader.read_exact(&mut signature).map_err(failure)?;
+    reader.seek(SeekFrom::Start(0)).map_err(failure)?;
+    let bytes = if signature == SEVEN_ZIP_SIGNATURE {
+        seven_zip_page(reader)?
+    } else {
+        zip_page(reader)?
+    };
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    let image = decode_thumbnail_image(&bytes, Some(limits)).map_err(failure)?;
+    Ok(image.thumbnail(size, size).to_rgba8())
+}
+
+fn order_pages(
+    mut pages: Vec<String>,
+    manifest: Option<&str>,
+) -> windows::core::Result<Vec<String>> {
+    pages.sort();
+    if let Some(text) = manifest {
+        let mut manifest = Manifest::upgrade_to_current(text).map_err(failure)?;
+        manifest.migrate_legacy_external_pages();
+        pages = manifest.order_filenames(pages);
+    }
+    Ok(pages)
+}
+
+fn is_page(name: &str) -> bool {
+    !name.split(['/', '\\']).any(|part| part.starts_with("._"))
+        && is_supported_format!(&name.to_lowercase())
+}
+
+fn zip_page(reader: impl Read + Seek) -> windows::core::Result<Vec<u8>> {
     let mut archive = zip::ZipArchive::new(reader).map_err(failure)?;
     let mut pages = Vec::new();
     for index in 0..archive.len() {
         let entry = archive.by_index(index).map_err(failure)?;
         let name = entry.name().map_err(failure)?;
-        if !entry.is_dir()
-            && !name.split(['/', '\\']).any(|part| part.starts_with("._"))
-            && is_supported_format!(name)
-        {
+        if !entry.is_dir() && is_page(&name) {
             pages.push(name.into_owned());
         }
     }
-    pages.sort();
-
-    match archive.by_name("manifest.toml") {
+    let manifest = match archive.by_name("manifest.toml") {
         Ok(entry) => {
             if entry.size() > MAX_MANIFEST_BYTES {
                 return Err(failure("Manifest exceeds the thumbnail size limit"));
@@ -91,13 +126,12 @@ fn thumbnail(reader: impl Read + Seek, size: u32) -> windows::core::Result<RgbaI
             if text.len() as u64 > MAX_MANIFEST_BYTES {
                 return Err(failure("Manifest exceeds the thumbnail size limit"));
             }
-            let mut manifest = Manifest::upgrade_to_current(&text).map_err(failure)?;
-            manifest.migrate_legacy_external_pages();
-            pages = manifest.order_filenames(pages);
+            Some(text)
         }
-        Err(zip::result::ZipError::FileNotFound) => {}
+        Err(zip::result::ZipError::FileNotFound) => None,
         Err(error) => return Err(failure(error)),
-    }
+    };
+    let pages = order_pages(pages, manifest.as_deref())?;
     let page = pages
         .first()
         .ok_or_else(|| failure("No image pages in archive"))?;
@@ -113,16 +147,118 @@ fn thumbnail(reader: impl Read + Seek, size: u32) -> windows::core::Result<RgbaI
     if bytes.len() as u64 > MAX_PAGE_BYTES {
         return Err(failure("Page exceeds the thumbnail size limit"));
     }
-    let mut decoder = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
+    Ok(bytes)
+}
+
+fn seven_zip_page(reader: impl Read + Seek) -> windows::core::Result<Vec<u8>> {
+    let mut archive =
+        ArchiveReader::new_with_memory_limit(reader, Password::empty(), MAX_7Z_MEMORY_KIB)
+            .map_err(failure)?;
+    archive.set_thread_count(1);
+    let files = &archive.archive().files;
+    let pages = files
+        .iter()
+        .filter(|entry| !entry.is_directory && !entry.is_anti_item && is_page(&entry.name))
+        .map(|entry| entry.name.clone())
+        .collect();
+    let has_manifest = files
+        .iter()
+        .any(|entry| !entry.is_directory && entry.name == "manifest.toml");
+    let manifest = if has_manifest {
+        let bytes = seven_zip_entry(&mut archive, "manifest.toml", MAX_MANIFEST_BYTES)?;
+        Some(String::from_utf8(bytes).map_err(failure)?)
+    } else {
+        None
+    };
+    let pages = order_pages(pages, manifest.as_deref())?;
+    let page = pages
+        .first()
+        .ok_or_else(|| failure("No image pages in archive"))?;
+    seven_zip_entry(&mut archive, page, MAX_PAGE_BYTES)
+}
+
+fn seven_zip_entry<R: Read + Seek>(
+    archive: &mut ArchiveReader<R>,
+    name: &str,
+    max_bytes: u64,
+) -> windows::core::Result<Vec<u8>> {
+    seven_zip_entry_with_limit(archive, name, max_bytes, MAX_7Z_DECODED_BYTES)
+}
+
+fn seven_zip_entry_with_limit<R: Read + Seek>(
+    archive: &mut ArchiveReader<R>,
+    name: &str,
+    max_bytes: u64,
+    max_decoded_bytes: u64,
+) -> windows::core::Result<Vec<u8>> {
+    let entry = archive
+        .archive()
+        .files
+        .iter()
+        .find(|entry| entry.name == name)
+        .ok_or_else(|| failure("Archive entry not found"))?;
+    if entry.size > max_bytes {
+        return Err(failure("Archive entry exceeds the thumbnail size limit"));
+    }
+    let target_index = archive
+        .archive()
+        .files
+        .iter()
+        .position(|entry| entry.name == name)
+        .ok_or_else(|| failure("Archive entry not found"))?;
+    let target_block = archive.archive().stream_map.file_block_index[target_index];
+    let mut blocks_by_name = HashMap::new();
+    for (entry, block) in archive
+        .archive()
+        .files
+        .iter()
+        .zip(&archive.archive().stream_map.file_block_index)
+    {
+        blocks_by_name
+            .entry(entry.name.clone())
+            .and_modify(|block| *block = None)
+            .or_insert(Some(*block));
+    }
+    let mut result = None;
+    let mut decoded = 0u64;
+    archive
+        .for_each_entries_with_decision(|entry, input| {
+            if result.is_some() {
+                return Ok(EntryDecision::Stop);
+            }
+            if let Some(Some(Some(block))) = blocks_by_name.get(&entry.name)
+                && target_block.is_some_and(|target| target != *block)
+            {
+                return Ok(EntryDecision::SkipBlock);
+            }
+            if entry.name == name {
+                let mut bytes = Vec::new();
+                input.take(max_bytes + 1).read_to_end(&mut bytes)?;
+                if bytes.len() as u64 > max_bytes {
+                    return Err(sevenz_rust2::Error::Other(
+                        "Archive entry exceeds the thumbnail size limit".into(),
+                    ));
+                }
+                result = Some(bytes);
+                return Ok(EntryDecision::Continue);
+            }
+            let remaining = max_decoded_bytes.saturating_sub(decoded);
+            if entry.size > remaining {
+                return Err(sevenz_rust2::Error::Other(
+                    "7z archive exceeds the thumbnail decode limit".into(),
+                ));
+            }
+            let count = io::copy(&mut input.take(remaining + 1), &mut io::sink())?;
+            decoded += count;
+            if decoded > max_decoded_bytes {
+                return Err(sevenz_rust2::Error::Other(
+                    "7z archive exceeds the thumbnail decode limit".into(),
+                ));
+            }
+            Ok(EntryDecision::Continue)
+        })
         .map_err(failure)?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(16384);
-    limits.max_image_height = Some(16384);
-    limits.max_alloc = Some(256 * 1024 * 1024);
-    decoder.limits(limits);
-    let image = decoder.decode().map_err(failure)?;
-    Ok(image.thumbnail(size, size).to_rgba8())
+    result.ok_or_else(|| failure("Archive entry not found"))
 }
 
 #[implement(IInitializeWithStream, IThumbnailProvider)]
@@ -255,7 +391,7 @@ pub extern "system" fn DllCanUnloadNow() -> HRESULT {
 mod tests {
     use super::*;
     use image::{DynamicImage, ImageFormat, Rgba};
-    use std::io::Write;
+    use std::io::{Cursor, Write};
     use windows::Win32::Graphics::Gdi::{BITMAP, DeleteObject, GetObjectW, HGDIOBJ};
     use windows::Win32::UI::Shell::SHCreateMemStream;
     use zip::write::SimpleFileOptions;
@@ -287,6 +423,31 @@ mod tests {
         zip.finish().unwrap().into_inner()
     }
 
+    fn comic_7z(manifest: Option<&str>) -> Vec<u8> {
+        let mut archive = sevenz_rust2::ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
+        for (name, color) in [
+            ("002.PNG", [0, 0, 255, 255]),
+            ("._ignored.png", [0, 255, 0, 255]),
+            ("001.png", [255, 0, 0, 255]),
+        ] {
+            archive
+                .push_archive_entry(
+                    sevenz_rust2::ArchiveEntry::new_file(name),
+                    Some(Cursor::new(png(color))),
+                )
+                .unwrap();
+        }
+        if let Some(manifest) = manifest {
+            archive
+                .push_archive_entry(
+                    sevenz_rust2::ArchiveEntry::new_file("manifest.toml"),
+                    Some(Cursor::new(manifest.as_bytes())),
+                )
+                .unwrap();
+        }
+        archive.finish().unwrap().into_inner()
+    }
+
     #[test]
     fn chooses_first_page_and_respects_manifest_order() {
         let image = thumbnail(Cursor::new(comic(None)), 8).unwrap();
@@ -308,7 +469,103 @@ mod tests {
     }
 
     #[test]
+    fn seven_zip_uses_page_order_and_rejects_invalid_manifest() {
+        let image = thumbnail(Cursor::new(comic_7z(None)), 8).unwrap();
+        assert_eq!(image.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        let manifest =
+            "version = 2\n[meta]\ntitle = 'Test'\nauthor = 'Test'\n[[pages]]\nsource = '002.PNG'\n";
+        let image = thumbnail(Cursor::new(comic_7z(Some(manifest))), 8).unwrap();
+        assert_eq!(image.get_pixel(0, 0).0, [0, 0, 255, 255]);
+        assert!(thumbnail(Cursor::new(comic_7z(Some("invalid manifest"))), 8).is_err());
+    }
+
+    #[test]
+    fn seven_zip_rejects_oversized_entries() {
+        let mut archive =
+            ArchiveReader::new(Cursor::new(comic_7z(None)), Password::empty()).unwrap();
+        assert!(seven_zip_entry(&mut archive, "001.png", 1).is_err());
+    }
+
+    #[test]
+    fn reads_solid_seven_zip_with_manifest_after_pages() {
+        let manifest = b"version = 2\n[meta]\ntitle = 'Test'\nauthor = 'Test'\n[[pages]]\nsource = '002.png'\n";
+        let entries = [
+            ("001.png", png([255, 0, 0, 255])),
+            ("002.png", png([0, 0, 255, 255])),
+            ("manifest.toml", manifest.to_vec()),
+        ];
+        let mut archive = sevenz_rust2::ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
+        archive
+            .push_archive_entries(
+                entries
+                    .iter()
+                    .map(|(name, _)| sevenz_rust2::ArchiveEntry::new_file(*name))
+                    .collect(),
+                entries
+                    .into_iter()
+                    .map(|(_, bytes)| Cursor::new(bytes).into())
+                    .collect(),
+            )
+            .unwrap();
+        let bytes = archive.finish().unwrap().into_inner();
+        let image = thumbnail(Cursor::new(bytes), 8).unwrap();
+        assert_eq!(image.get_pixel(0, 0).0, [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn skips_unrelated_blocks_and_limits_solid_decode() {
+        let entries = [
+            ("large.bin", vec![0; 128]),
+            ("001.png", png([255, 0, 0, 255])),
+        ];
+        let mut archive = sevenz_rust2::ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
+        for (name, bytes) in &entries {
+            archive
+                .push_archive_entry(
+                    sevenz_rust2::ArchiveEntry::new_file(*name),
+                    Some(Cursor::new(bytes)),
+                )
+                .unwrap();
+        }
+        let bytes = archive.finish().unwrap().into_inner();
+        let mut reader = ArchiveReader::new(Cursor::new(bytes), Password::empty()).unwrap();
+        assert!(seven_zip_entry_with_limit(&mut reader, "001.png", MAX_PAGE_BYTES, 1).is_ok());
+
+        let mut archive = sevenz_rust2::ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
+        archive
+            .push_archive_entries(
+                entries
+                    .iter()
+                    .map(|(name, _)| sevenz_rust2::ArchiveEntry::new_file(*name))
+                    .collect(),
+                entries
+                    .into_iter()
+                    .map(|(_, bytes)| Cursor::new(bytes).into())
+                    .collect(),
+            )
+            .unwrap();
+        let bytes = archive.finish().unwrap().into_inner();
+        let mut reader = ArchiveReader::new(Cursor::new(bytes), Password::empty()).unwrap();
+        assert!(seven_zip_entry_with_limit(&mut reader, "001.png", MAX_PAGE_BYTES, 1).is_err());
+    }
+
+    #[test]
+    #[ignore = "set COMIC_TEST_CB7 to a local CB7 archive to run this test"]
+    fn reads_local_cb7() {
+        let path = std::env::var_os("COMIC_TEST_CB7").expect("COMIC_TEST_CB7 must be set");
+        let file = std::fs::File::open(path).unwrap();
+        let image = thumbnail(file, 256).unwrap();
+        assert!(image.width() > 0 && image.height() > 0);
+    }
+
+    #[test]
     fn com_factory_initializes_stream_and_returns_a_bitmap() {
+        for bytes in [comic(None), comic_7z(None)] {
+            assert_com_thumbnail(&bytes);
+        }
+    }
+
+    fn assert_com_thumbnail(bytes: &[u8]) {
         let mut raw = ptr::null_mut();
         unsafe {
             DllGetClassObject(&CLSID, &IClassFactory::IID, &mut raw)
@@ -318,8 +575,7 @@ mod tests {
         let factory = unsafe { IClassFactory::from_raw(raw) };
         let provider: IThumbnailProvider = unsafe { factory.CreateInstance(None) }.unwrap();
         let initialize: IInitializeWithStream = provider.cast().unwrap();
-        let bytes = comic(None);
-        let stream = unsafe { SHCreateMemStream(Some(&bytes)) }.unwrap();
+        let stream = unsafe { SHCreateMemStream(Some(bytes)) }.unwrap();
         unsafe { initialize.Initialize(&stream, 0) }.unwrap();
         assert!(unsafe { initialize.Initialize(&stream, 0) }.is_err());
         let mut bitmap = HBITMAP::default();

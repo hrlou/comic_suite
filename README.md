@@ -21,7 +21,7 @@ Comic Suite is a modular, cross-platform comic archive toolkit and reader. It pr
 
 - **comic_reader**: The main GUI comic book reader application (eframe/egui-based).
 - **comic_thumbgen**: A CLI tool to generate JPEG thumbnails from comic archives.
-- **comic_explorer_thumbnail**: An experimental Windows Explorer CBZ thumbnail provider.
+- **comic_explorer_thumbnail**: An experimental Windows Explorer CBZ and CB7 thumbnail provider.
 - **comic_archive**: A Rust library crate providing archive reading, manifest, and thumbnail logic.
 - **comic_editor**: A script-friendly CLI for creating, inspecting, editing, and converting comics.
 
@@ -102,9 +102,9 @@ Cargo places the executables in `%USERPROFILE%\.cargo\bin`. Make sure this direc
    provider, then creates a setup executable in `target\installer`. On first
    use, cargo-packager downloads its NSIS toolchain. The current-user installer
    includes `README.md`, `LICENSE.md`, and `docs`, registers comic file
-   associations and CBZ thumbnails, and adds the install directory to PATH.
+   associations and CBZ/CB7 thumbnails, and adds the install directory to PATH.
    Uninstall removes its thumbnail registration and any PATH entry it added.
-   An existing directly registered CBZ thumbnail provider is not replaced;
+   An existing directly registered CBZ or CB7 thumbnail provider is not replaced;
    the installer reports a warning instead. The installer is unsigned unless
    signed separately.
 
@@ -115,10 +115,12 @@ Cargo places the executables in `%USERPROFILE%\.cargo\bin`. Make sure this direc
 
 ### Experimental Explorer thumbnails
 
-The separate Windows shell extension displays a CBZ's first local image in
+The separate Windows shell extension displays a CBZ or CB7's first local image in
 Explorer, using manifest page order when available. It does not currently
-support CBR, CB7, or URL-backed pages. The extension reads the archive through
-Explorer's stream interface and does not launch `comic_thumbgen`.
+support CBR or URL-backed pages. The extension reads the archive through
+Explorer's stream interface and does not launch `comic_thumbgen` or require
+7-Zip to be installed. Large solid CB7 archives may take longer to thumbnail;
+the provider limits the amount it decompresses to protect Explorer.
 
 Build it for the same architecture as Windows Explorer (normally x64):
 
@@ -134,7 +136,7 @@ To register the resulting DLL for the current user, run:
 
 The installer registers the provider automatically; `cargo install` does
 not. For manual registration, the script refuses to replace an existing
-directly registered CBZ thumbnail provider or a Comic Suite provider registered
+directly registered CBZ or CB7 thumbnail provider or a Comic Suite provider registered
 from another location.
 The DLL must remain at its registered path; use `-DllPath <absolute-path>` if
 you have placed it elsewhere. To unregister it:
@@ -145,7 +147,7 @@ you have placed it elsewhere. To unregister it:
 
 Explorer caches thumbnails, so previously cached results may remain until
 the cache is refreshed. These commands do not change the default program for
-opening CBZ files. The provider is experimental and unsigned; verify it with
+opening comic files. The provider is experimental and unsigned; verify it with
 your own archives before relying on it.
 
 ---

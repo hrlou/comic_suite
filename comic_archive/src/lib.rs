@@ -40,9 +40,28 @@ mod seven_zip_archive;
 pub use seven_zip_archive::SevenZipImageArchive;
 
 use image::codecs::jpeg::JpegEncoder;
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use crate::prelude::*;
+
+/// Decode an image for thumbnail generation with optional decoder limits.
+pub fn decode_thumbnail_image(
+    image_data: &[u8],
+    limits: Option<image::Limits>,
+) -> Result<image::DynamicImage, ArchiveError> {
+    let mut reader = image::ImageReader::new(Cursor::new(image_data))
+        .with_guessed_format()
+        .map_err(|error| {
+            ArchiveError::ImageProcessingError(format!("Failed to load image: {error}"))
+        })?;
+    if let Some(limits) = limits {
+        reader.limits(limits);
+    }
+    reader.decode().map_err(|error| {
+        ArchiveError::ImageProcessingError(format!("Failed to load image: {error}"))
+    })
+}
 
 #[macro_export]
 /// Test a filename suffix against the image formats accepted by the backends.
@@ -542,9 +561,7 @@ impl ImageArchive {
     }
 
     fn encode_thumbnail(image_data: &[u8]) -> Result<Vec<u8>, ArchiveError> {
-        let img = image::load_from_memory(image_data).map_err(|e| {
-            ArchiveError::ImageProcessingError(format!("Failed to load image: {}", e))
-        })?;
+        let img = decode_thumbnail_image(image_data, None)?;
         let thumbnail = img.resize(200, 200, image::imageops::FilterType::Lanczos3);
         let mut buffer = Vec::new();
         let mut encoder = JpegEncoder::new_with_quality(&mut buffer, 80);

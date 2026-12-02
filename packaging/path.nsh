@@ -29,10 +29,10 @@ Var ComicSuitePowerShell
   Pop $0
   Pop $1
   ${If} $0 != 0
-    DetailPrint "Could not register CBZ thumbnails: $1"
+    DetailPrint "Could not register CBZ and CB7 thumbnails: $1"
     SetErrorLevel 1
     IfSilent +2
-      MessageBox MB_ICONEXCLAMATION "Comic Suite was installed, but CBZ thumbnails could not be registered: $1"
+      MessageBox MB_ICONEXCLAMATION "Comic Suite was installed, but CBZ and CB7 thumbnails could not be registered: $1"
   ${EndIf}
 !macroend
 
@@ -42,10 +42,10 @@ Var ComicSuitePowerShell
   Pop $0
   Pop $1
   ${If} $0 != 0
-    DetailPrint "Could not unregister CBZ thumbnails: $1"
+    DetailPrint "Could not unregister CBZ and CB7 thumbnails: $1"
     SetErrorLevel 1
     IfSilent +2
-      MessageBox MB_ICONSTOP "Uninstallation stopped because CBZ thumbnail registration could not be removed: $1"
+      MessageBox MB_ICONSTOP "Uninstallation stopped because CBZ and CB7 thumbnail registration could not be removed: $1"
     Abort
   ${EndIf}
 

@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 $classId = '{9B7A44D3-1271-4FA2-A644-A8E1CD8D7417}'
 $handlerId = '{E357FCCD-A995-4576-B01F-234630154E96}'
 $classPath = "Software\Classes\CLSID\$classId"
-$handlerPath = "Software\Classes\.cbz\shellex\$handlerId"
+$extensions = @('.cbz', '.cb7')
 $user = [Microsoft.Win32.Registry]::CurrentUser
 
 if ($Unregister) {
@@ -28,14 +28,17 @@ if ($Unregister) {
         Write-Host 'The registered thumbnail provider belongs to another installation; it was not removed.'
         return
     }
-    $handler = $user.OpenSubKey($handlerPath)
-    if ($handler) {
-        $value = $handler.GetValue('')
-        $handler.Close()
-        if ($value -ne $classId) {
-            Write-Host 'The current-user CBZ handler belongs to another provider; it was not removed.'
-        } else {
-            $user.DeleteSubKey($handlerPath)
+    foreach ($extension in $extensions) {
+        $handlerPath = "Software\Classes\$extension\shellex\$handlerId"
+        $handler = $user.OpenSubKey($handlerPath)
+        if ($handler) {
+            $value = $handler.GetValue('')
+            $handler.Close()
+            if ($value -ne $classId) {
+                Write-Host "The current-user $extension handler belongs to another provider; it was not removed."
+            } else {
+                $user.DeleteSubKey($handlerPath)
+            }
         }
     }
     $user.DeleteSubKeyTree($classPath)
@@ -47,12 +50,14 @@ $resolvedDll = (Resolve-Path -LiteralPath $DllPath).Path
 if (-not [System.IO.File]::Exists($resolvedDll)) {
     throw "DLL not found: $resolvedDll"
 }
-$existing = [Microsoft.Win32.Registry]::ClassesRoot.OpenSubKey(".cbz\shellex\$handlerId")
-if ($existing) {
-    $value = $existing.GetValue('')
-    $existing.Close()
-    if ($value -and $value -ne $classId) {
-        throw "A CBZ thumbnail provider is already registered ($value); it was not replaced."
+foreach ($extension in $extensions) {
+    $existing = [Microsoft.Win32.Registry]::ClassesRoot.OpenSubKey("$extension\shellex\$handlerId")
+    if ($existing) {
+        $value = $existing.GetValue('')
+        $existing.Close()
+        if ($value -and $value -ne $classId) {
+            throw "A $extension thumbnail provider is already registered ($value); it was not replaced."
+        }
     }
 }
 $existingClass = $user.OpenSubKey($classPath)
@@ -76,8 +81,10 @@ $server = $user.CreateSubKey("$classPath\InprocServer32")
 $server.SetValue('', $resolvedDll)
 $server.SetValue('ThreadingModel', 'Apartment')
 $server.Close()
-$handler = $user.CreateSubKey($handlerPath)
-$handler.SetValue('', $classId)
-$handler.Close()
-Write-Host "Registered $resolvedDll for current-user CBZ thumbnails."
+foreach ($extension in $extensions) {
+    $handler = $user.CreateSubKey("Software\Classes\$extension\shellex\$handlerId")
+    $handler.SetValue('', $classId)
+    $handler.Close()
+}
+Write-Host "Registered $resolvedDll for current-user CBZ and CB7 thumbnails."
 Write-Host 'Explorer may continue showing cached thumbnails until they are refreshed.'

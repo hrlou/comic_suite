@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 [target.'cfg(windows)'.dependencies]
 comic_archive = { path = "../comic_archive" }
 image = "0.25.10"
+sevenz-rust2 = "0.27"
 zip = "9.9.0"
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
