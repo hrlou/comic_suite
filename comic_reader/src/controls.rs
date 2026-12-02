@@ -113,12 +113,12 @@ control_actions! {
     ParentFolder => parent_folder, "Parent folder", Backspace, Modifiers::NONE, FOLDER;
     DeletePage => delete_page, "Delete selected page", Delete, Modifiers::NONE, EDITOR;
     Home => home, "Go to Home", H, Modifiers::NONE, ALL;
-    Browse => browse, "Browse folders", T, Modifiers::NONE, ALL;
-    Reader => reader, "Open image view", Y, Modifiers::NONE, ALL;
+    Browse => browse, "Browse folders", F, Modifiers::NONE, ALL;
+    Reader => reader, "Open image view", J, Modifiers::NONE, ALL;
     Editor => editor, "Open comic editor", D, Modifiers::NONE, ALL;
     Thumbnails => thumbnails, "Open thumbnail grid", K, Modifiers::NONE, ALL;
-    DualPage => dual_page, "Toggle dual-page layout", F, Modifiers::NONE, ALL;
-    SavePage => save_page, "Save current page", S, Modifiers::CTRL, ALL;
+    DualPage => dual_page, "Toggle dual-page layout", Semicolon, Modifiers::NONE, ALL;
+    SavePage => save_page, "Save", S, Modifiers::CTRL, ALL;
     ZoomIn => zoom_in, "Zoom grid in", Equals, Modifiers::NONE, HOME | FOLDER | GRID;
     ZoomOut => zoom_out, "Zoom grid out", Minus, Modifiers::NONE, HOME | FOLDER | GRID;
 }
@@ -204,6 +204,23 @@ pub(crate) fn pressed(ctx: &Context, action: ControlAction) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requested_default_bindings_are_set() {
+        let controls = Controls::default();
+        for (action, key, modifiers) in [
+            (ControlAction::Home, Key::H, Modifiers::NONE),
+            (ControlAction::Browse, Key::F, Modifiers::NONE),
+            (ControlAction::Reader, Key::J, Modifiers::NONE),
+            (ControlAction::Editor, Key::D, Modifiers::NONE),
+            (ControlAction::Thumbnails, Key::K, Modifiers::NONE),
+            (ControlAction::DualPage, Key::Semicolon, Modifiers::NONE),
+            (ControlAction::SavePage, Key::S, Modifiers::CTRL),
+        ] {
+            assert_eq!(controls.binding(action), Binding::new(key, modifiers));
+            with_key(key, modifiers, |ctx| assert!(controls.pressed(ctx, action)));
+        }
+    }
 
     fn with_key(key: Key, modifiers: Modifiers, check: impl FnOnce(&Context)) {
         let ctx = Context::default();
@@ -326,6 +343,9 @@ mod tests {
         controls
             .assign(ControlAction::Thumbnails, Key::G, Modifiers::NONE)
             .unwrap();
+        controls
+            .assign(ControlAction::Reader, Key::Y, Modifiers::NONE)
+            .unwrap();
         for (key, action) in [
             (Key::H, ControlAction::Left),
             (Key::J, ControlAction::Down),
@@ -347,7 +367,7 @@ mod tests {
         let mut controls = Controls::default();
         assert!(
             controls
-                .assign(ControlAction::Left, Key::T, Modifiers::NONE)
+                .assign(ControlAction::Left, Key::F, Modifiers::NONE)
                 .is_err()
         );
         assert_eq!(controls.binding(ControlAction::Left).key, Key::ArrowLeft);

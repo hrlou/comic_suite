@@ -5,7 +5,9 @@ members = [
     "comic_editor",
     "comic_reader",
     "comic_thumbgen",
+    "packaging",
 ]
+default-members = ["comic_archive", "comic_editor", "comic_reader", "comic_thumbgen"]
 
 [profile.release]
 strip = true

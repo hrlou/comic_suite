@@ -42,18 +42,7 @@ impl eframe::App for CBZViewerApp {
             }
         }
 
-        if self.mode != ReaderMode::Settings
-            && !editor_dialog_open
-            && (!ctx.egui_wants_keyboard_input()
-                || self
-                    .config
-                    .controls
-                    .binding(ControlAction::SavePage)
-                    .has_command_modifier())
-            && self.config.controls.consume(ctx, ControlAction::SavePage)
-        {
-            self.on_save_image = true;
-        }
+        self.handle_save_shortcut(ctx, editor_dialog_open);
 
         ctx.input(|input| {
             if self.mode == ReaderMode::ComicEditor {
@@ -167,6 +156,27 @@ impl eframe::App for CBZViewerApp {
 }
 
 impl CBZViewerApp {
+    fn handle_save_shortcut(&mut self, ctx: &egui::Context, editor_dialog_open: bool) {
+        use crate::controls::ControlAction;
+        if self.mode != ReaderMode::Settings
+            && !editor_dialog_open
+            && self.archive_path.is_some()
+            && (!ctx.egui_wants_keyboard_input()
+                || self
+                    .config
+                    .controls
+                    .binding(ControlAction::SavePage)
+                    .has_command_modifier())
+            && self.config.controls.consume(ctx, ControlAction::SavePage)
+        {
+            if self.mode == ReaderMode::ComicEditor {
+                self.manifest_editor_state.request_save();
+            } else {
+                self.on_save_image = true;
+            }
+        }
+    }
+
     fn update_archive_loading(&mut self, ctx: &egui::Context) {
         if let Some(path) = self.new_page.take() {
             let (sender, receiver) = std::sync::mpsc::channel();
@@ -263,6 +273,50 @@ impl CBZViewerApp {
 mod tests {
     use super::*;
     use crate::controls::ControlAction;
+
+    #[test]
+    fn save_shortcut_routes_by_mode_and_respects_focus_and_dialogs() {
+        let mut app = CBZViewerApp::default();
+        app.archive_path = Some("comic.cbz".into());
+        let press = |app: &mut CBZViewerApp, key, modifiers, focused, dialog| {
+            let ctx = egui::Context::default();
+            ctx.begin_pass(egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            });
+            if focused {
+                ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("text")));
+            }
+            app.handle_save_shortcut(&ctx, dialog);
+            ctx.end_pass().drop_without_applying_deltas();
+        };
+        app.mode = ReaderMode::ComicEditor;
+        press(&mut app, egui::Key::S, egui::Modifiers::CTRL, true, true);
+        assert!(!app.manifest_editor_state.has_save_request());
+        press(&mut app, egui::Key::S, egui::Modifiers::CTRL, true, false);
+        assert!(app.manifest_editor_state.has_save_request());
+        assert!(!app.on_save_image);
+        app.manifest_editor_state.discard();
+        app.config
+            .controls
+            .assign(ControlAction::SavePage, egui::Key::P, egui::Modifiers::ALT)
+            .unwrap();
+        press(&mut app, egui::Key::S, egui::Modifiers::CTRL, false, false);
+        assert!(!app.manifest_editor_state.has_save_request());
+        press(&mut app, egui::Key::P, egui::Modifiers::ALT, true, false);
+        assert!(app.manifest_editor_state.has_save_request());
+        app.mode = ReaderMode::ImageView;
+        app.manifest_editor_state.discard();
+        press(&mut app, egui::Key::P, egui::Modifiers::ALT, false, false);
+        assert!(app.on_save_image);
+        assert!(!app.manifest_editor_state.has_save_request());
+    }
 
     #[tokio::test]
     async fn archive_loading_runs_in_background_and_reports_failure() {

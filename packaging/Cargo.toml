@@ -1,0 +1,9 @@
+[package]
+name = "comic_suite_packaging"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+cargo-packager = { version = "0.11.8", default-features = false, features = ["rustls-tls"] }
+toml = "1.2.3"

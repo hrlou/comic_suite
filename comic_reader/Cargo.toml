@@ -29,7 +29,6 @@ sysinfo = "0.40.5"
 
 [build-dependencies]
 embed-resource = "3.0.12"
-which = "8"
 
 [[bin]]
 name = "comic_reader"

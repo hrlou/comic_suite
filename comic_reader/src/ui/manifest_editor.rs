@@ -16,6 +16,7 @@ pub struct ManifestEditorState {
     conversion_confirmation: bool,
     delete_confirmation: Option<String>,
     dirty: bool,
+    save_requested: bool,
     exit_confirmation: bool,
     manifest_text_editor_open: bool,
     manifest_text: String,
@@ -48,6 +49,7 @@ impl Default for ManifestEditorState {
             conversion_confirmation: false,
             delete_confirmation: None,
             dirty: false,
+            save_requested: false,
             exit_confirmation: false,
             manifest_text_editor_open: false,
             manifest_text: String::new(),
@@ -122,6 +124,11 @@ impl ManifestEditorState {
         self.draft.is_some()
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_save_request(&self) -> bool {
+        self.save_requested
+    }
+
     pub(crate) fn has_open_dialog(&self) -> bool {
         self.exit_confirmation
             || self.delete_confirmation.is_some()
@@ -135,6 +142,10 @@ impl ManifestEditorState {
         files: impl IntoIterator<Item = egui::DroppedFileHandle>,
     ) {
         self.dropped_files.extend(files);
+    }
+
+    pub(crate) fn request_save(&mut self) {
+        self.save_requested = true;
     }
 
     pub fn discard(&mut self) {
@@ -157,6 +168,7 @@ impl ManifestEditorState {
         self.dropped_files.clear();
         self.drop_errors.clear();
         self.dirty = false;
+        self.save_requested = false;
         self.next_page_sync = Instant::now();
         self.previews = Arc::new(Mutex::new(LruCache::new(NonZeroUsize::new(256).unwrap())));
         self.loading_previews = Arc::new(Mutex::new(HashSet::new()));
@@ -238,7 +250,7 @@ impl<'a> ManifestEditor<'a> {
                 manifest.pages != original_pages || manifest.stitches != original_stitches;
             self.state.next_page_sync = Instant::now() + Duration::from_secs(2);
         }
-        let mut saved = false;
+        let mut saved = std::mem::take(&mut self.state.save_requested) && self.state.dirty;
         let mut discard = false;
         let mut exit = false;
         let mut exit_after_save = false;
@@ -2036,6 +2048,55 @@ mod tests {
     use super::*;
     use comic_archive::model::PageMetadata;
     use std::cell::Cell;
+
+    #[tokio::test]
+    async fn save_request_persists_editor_draft_and_clean_save_is_noop() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut archive = ImageArchive::process_with_web_cache(directory.path(), false)
+            .await
+            .unwrap();
+        let mut draft = archive.manifest.clone();
+        draft.meta.title = "Shortcut saved title".into();
+        let mut state = ManifestEditorState {
+            draft: Some(draft),
+            dirty: true,
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let render = |archive: &mut ImageArchive, state: &mut ManifestEditorState| {
+            let mut action = ManifestEditorAction::Continue;
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let mut editor = ManifestEditor::new(
+                        archive,
+                        ReadingSettings::default(),
+                        false,
+                        false,
+                        state,
+                    );
+                    action = futures::executor::block_on(editor.ui(ui)).unwrap();
+                });
+            })
+            .drop_without_applying_deltas();
+            action
+        };
+        state.request_save();
+        assert!(matches!(
+            render(&mut archive, &mut state),
+            ManifestEditorAction::Saved
+        ));
+        assert!(!state.dirty);
+        let reopened = ImageArchive::process_with_web_cache(directory.path(), false)
+            .await
+            .unwrap();
+        assert_eq!(reopened.manifest.meta.title, "Shortcut saved title");
+        state.request_save();
+        assert!(matches!(
+            render(&mut archive, &mut state),
+            ManifestEditorAction::Continue
+        ));
+        assert!(!state.has_save_request());
+    }
 
     #[tokio::test]
     async fn staged_page_renames_preserve_metadata_and_save_or_discard() {

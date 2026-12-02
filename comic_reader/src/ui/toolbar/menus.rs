@@ -19,15 +19,35 @@ pub fn ui_file(app: &mut CBZViewerApp, ui: &mut Ui) {
         }
         ui.separator();
         let has_comic = app.archive_path.is_some();
+        if app.mode == ReaderMode::ComicEditor
+            && ui
+                .add_enabled(
+                    has_comic && !app.manifest_editor_state.has_open_dialog(),
+                    egui::Button::new("Save Changes").shortcut_text(
+                        app.config
+                            .controls
+                            .binding(crate::controls::ControlAction::SavePage)
+                            .label(ui.ctx()),
+                    ),
+                )
+                .clicked()
+        {
+            app.manifest_editor_state.request_save();
+            ui.close();
+        }
         if ui
             .add_enabled(
                 has_comic,
-                egui::Button::new("Save Current Page...").shortcut_text(
-                    app.config
-                        .controls
-                        .binding(crate::controls::ControlAction::SavePage)
-                        .label(ui.ctx()),
-                ),
+                if app.mode == ReaderMode::ComicEditor {
+                    egui::Button::new("Save Current Page...")
+                } else {
+                    egui::Button::new("Save Current Page...").shortcut_text(
+                        app.config
+                            .controls
+                            .binding(crate::controls::ControlAction::SavePage)
+                            .label(ui.ctx()),
+                    )
+                },
             )
             .clicked()
         {

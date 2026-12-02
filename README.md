@@ -89,8 +89,23 @@ Cargo places the executables in `%USERPROFILE%\.cargo\bin`. Make sure this direc
    ```
 
 5. **(Optional) Build an installer:**
-   - Install [Inno Setup](https://jrsoftware.org/isinfo.php).
-   - Run the installer generator (see workspace documentation).
+   ```powershell
+   cargo run -p comic_suite_packaging
+   ```
+
+   This builds the reader, thumbnail generator, and editor, then creates a
+   setup executable in `target\installer`. On first use, cargo-packager
+   downloads its NSIS toolchain. The installer installs for the current user,
+   registers comic file associations, and adds its installation directory to
+   the user's PATH; uninstall removes the entry if the installer added it.
+   The generated installer is unsigned unless signed separately.
+
+   **Experimental:** Installation and uninstallation have not been tested
+   end to end. The current cargo-packager template updates PATH before its
+   install and uninstall checks, so a failed or cancelled operation can leave
+   PATH out of sync. Its generated file-association command also does not
+   quote the executable path and its uninstall template does not remove those
+   associations. Do not rely on this installer until these issues are fixed.
 
 ---
 
@@ -150,7 +165,8 @@ behavior, compatibility, and supported fields are documented in the
 Use **Tools → Edit Comic** in the reader to add local pages, download images
 from URLs, add URL-backed pages, manage local snapshots, and edit metadata,
 reading preferences, page notes and tags, and page order. Changes are staged
-until **Save Changes** is clicked. Select a page and press Enter (or the
+until **Save Changes** or the configured **Save** shortcut (Ctrl+S by default)
+is used. Select a page and press Enter (or the
 configured **Open selected item** shortcut) to inspect it. Stitched pages are
 shown together; newly added pages must be saved before inspection.
 Page previews load in the background, with a spinner on each loading page.
@@ -182,9 +198,11 @@ an available key instead.
 Use the star in the top toolbar to bookmark or unbookmark the open comic; it
 will appear under **Bookmarks** on the home screen.
 To use H/J/K/L for navigation, reassign the directional shortcuts; first
-reassign any conflicting shortcuts, including the default H for Home and K for
-the thumbnail grid. By default, D opens the comic editor and K opens the
-thumbnail grid.
+reassign any conflicting shortcuts. The defaults are H for Home, F for folder
+browsing, J for image view, D for the comic editor, K for the thumbnail grid,
+and semicolon for dual-page layout. Ctrl+S saves editor changes in the editor
+and opens the current-page export dialog elsewhere. Existing saved bindings
+are preserved; use **Reset Controls** in Settings to adopt the new defaults.
 
 For example, scripts can create a CBZ and set metadata with:
 

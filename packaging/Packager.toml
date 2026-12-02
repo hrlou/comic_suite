@@ -1,0 +1,24 @@
+productName = "Comic Suite"
+version = "0.0.0"
+identifier = "com.github.comic-suite"
+publisher = "Comic Suite"
+description = "Comic Suite reader and command-line tools"
+formats = ["nsis"]
+outDir = "target\\installer"
+
+[[binaries]]
+path = "comic_reader"
+main = true
+
+[[binaries]]
+path = "comic_thumbgen"
+
+[[binaries]]
+path = "comic_editor"
+
+[[fileAssociations]]
+extensions = ["cbz", "cbr", "cb7"]
+description = "Comic archive"
+
+[nsis]
+installMode = "currentUser"
