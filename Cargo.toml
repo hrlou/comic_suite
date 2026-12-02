@@ -5,6 +5,7 @@ members = [
     "comic_editor",
     "comic_reader",
     "comic_thumbgen",
+    "comic_explorer_thumbnail",
     "packaging",
 ]
 default-members = ["comic_archive", "comic_editor", "comic_reader", "comic_thumbgen"]

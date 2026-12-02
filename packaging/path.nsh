@@ -1,21 +1,61 @@
-Section "-Add Comic Suite to PATH"
-  InitPluginsDir
-  File "/oname=$PLUGINSDIR\comic-suite-path.ps1" "@PATH_SCRIPT@"
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\comic-suite-path.ps1" -Action Install -InstallDir "$INSTDIR"'
-  Pop $0
-  Pop $1
-  ${If} $0 != 0
-    MessageBox MB_ICONSTOP "Could not update the current user's PATH: $1"
-    Abort
-  ${EndIf}
-SectionEnd
+Var ComicSuitePowerShell
 
-Section "un.Remove Comic Suite from PATH"
-  nsExec::ExecToStack '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\comic-suite-path.ps1" -Action Uninstall -InstallDir "$INSTDIR"'
+!macro ComicSuiteSelectPowerShell
+  StrCpy $ComicSuitePowerShell "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+  !if "${ARCH}" == "x64"
+    ${If} ${RunningX64}
+      StrCpy $ComicSuitePowerShell "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    ${EndIf}
+  !else if "${ARCH}" == "arm64"
+    ${If} ${RunningX64}
+      StrCpy $ComicSuitePowerShell "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    ${EndIf}
+  !endif
+!macroend
+
+!macro ComicSuiteInstallIntegration
+  !insertmacro ComicSuiteSelectPowerShell
+  nsExec::ExecToStack '"$ComicSuitePowerShell" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\comic-suite-path.ps1" -Action Install -InstallDir "$INSTDIR"'
   Pop $0
   Pop $1
   ${If} $0 != 0
-    MessageBox MB_ICONSTOP "Could not update the current user's PATH: $1"
+    DetailPrint "Could not update the current user's PATH: $1"
+    SetErrorLevel 1
+    IfSilent +2
+      MessageBox MB_ICONEXCLAMATION "Comic Suite was installed, but PATH could not be updated: $1"
+  ${EndIf}
+
+  nsExec::ExecToStack '"$ComicSuitePowerShell" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\comic-suite-thumbnail.ps1" -DllPath "$INSTDIR\comic_explorer_thumbnail.dll"'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    DetailPrint "Could not register CBZ thumbnails: $1"
+    SetErrorLevel 1
+    IfSilent +2
+      MessageBox MB_ICONEXCLAMATION "Comic Suite was installed, but CBZ thumbnails could not be registered: $1"
+  ${EndIf}
+!macroend
+
+!macro ComicSuiteUninstallIntegration
+  !insertmacro ComicSuiteSelectPowerShell
+  nsExec::ExecToStack '"$ComicSuitePowerShell" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\comic-suite-thumbnail.ps1" -Unregister -DllPath "$INSTDIR\comic_explorer_thumbnail.dll"'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    DetailPrint "Could not unregister CBZ thumbnails: $1"
+    SetErrorLevel 1
+    IfSilent +2
+      MessageBox MB_ICONSTOP "Uninstallation stopped because CBZ thumbnail registration could not be removed: $1"
     Abort
   ${EndIf}
-SectionEnd
+
+  nsExec::ExecToStack '"$ComicSuitePowerShell" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$INSTDIR\comic-suite-path.ps1" -Action Uninstall -InstallDir "$INSTDIR"'
+  Pop $0
+  Pop $1
+  ${If} $0 != 0
+    DetailPrint "Could not update the current user's PATH: $1"
+    SetErrorLevel 1
+    IfSilent +2
+      MessageBox MB_ICONEXCLAMATION "The Comic Suite PATH entry could not be removed: $1"
+  ${EndIf}
+!macroend

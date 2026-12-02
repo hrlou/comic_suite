@@ -21,6 +21,7 @@ Comic Suite is a modular, cross-platform comic archive toolkit and reader. It pr
 
 - **comic_reader**: The main GUI comic book reader application (eframe/egui-based).
 - **comic_thumbgen**: A CLI tool to generate JPEG thumbnails from comic archives.
+- **comic_explorer_thumbnail**: An experimental Windows Explorer CBZ thumbnail provider.
 - **comic_archive**: A Rust library crate providing archive reading, manifest, and thumbnail logic.
 - **comic_editor**: A script-friendly CLI for creating, inspecting, editing, and converting comics.
 
@@ -93,19 +94,55 @@ Cargo places the executables in `%USERPROFILE%\.cargo\bin`. Make sure this direc
    cargo run -p comic_suite_packaging
    ```
 
-   This builds the reader, thumbnail generator, and editor, then creates a
-   setup executable in `target\installer`. On first use, cargo-packager
-   downloads its NSIS toolchain. The installer installs for the current user,
-   registers comic file associations, and adds its installation directory to
-   the user's PATH; uninstall removes the entry if the installer added it.
-   The generated installer is unsigned unless signed separately.
+   This builds the reader, thumbnail generator, editor, and Explorer thumbnail
+   provider, then creates a setup executable in `target\installer`. On first
+   use, cargo-packager downloads its NSIS toolchain. The current-user installer
+   includes `README.md`, `LICENSE.md`, and `docs`, registers comic file
+   associations and CBZ thumbnails, and adds the install directory to PATH.
+   Uninstall removes its thumbnail registration and any PATH entry it added.
+   An existing directly registered CBZ thumbnail provider is not replaced;
+   the installer reports a warning instead. The installer is unsigned unless
+   signed separately.
 
    **Experimental:** Installation and uninstallation have not been tested
-   end to end. The current cargo-packager template updates PATH before its
-   install and uninstall checks, so a failed or cancelled operation can leave
-   PATH out of sync. Its generated file-association command also does not
+   end to end. The cargo-packager file-association command does not
    quote the executable path and its uninstall template does not remove those
    associations. Do not rely on this installer until these issues are fixed.
+
+### Experimental Explorer thumbnails
+
+The separate Windows shell extension displays a CBZ's first local image in
+Explorer, using manifest page order when available. It does not currently
+support CBR, CB7, or URL-backed pages. The extension reads the archive through
+Explorer's stream interface and does not launch `comic_thumbgen`.
+
+Build it for the same architecture as Windows Explorer (normally x64):
+
+```powershell
+cargo build --release -p comic_explorer_thumbnail
+```
+
+To register the resulting DLL for the current user, run:
+
+```powershell
+.\comic_explorer_thumbnail\register.ps1
+```
+
+The installer registers the provider automatically; `cargo install` does
+not. For manual registration, the script refuses to replace an existing
+directly registered CBZ thumbnail provider or a Comic Suite provider registered
+from another location.
+The DLL must remain at its registered path; use `-DllPath <absolute-path>` if
+you have placed it elsewhere. To unregister it:
+
+```powershell
+.\comic_explorer_thumbnail\register.ps1 -Unregister
+```
+
+Explorer caches thumbnails, so previously cached results may remain until
+the cache is refreshed. These commands do not change the default program for
+opening CBZ files. The provider is experimental and unsigned; verify it with
+your own archives before relying on it.
 
 ---
 

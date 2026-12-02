@@ -1070,8 +1070,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "comic_explorer_thumbnail"
+version = "0.1.0"
+dependencies = [
+ "comic_archive",
+ "image",
+ "windows",
+ "windows-core",
+ "zip 9.9.0",
+]
+
+[[package]]
 name = "comic_reader"
-version = "0.2.1-beta.1"
+version = "0.2.1"
 dependencies = [
  "comic_archive",
  "directories",

@@ -21,6 +21,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             "comic_thumbgen",
             "-p",
             "comic_editor",
+            "-p",
+            "comic_explorer_thumbnail",
             "--target-dir",
         ])
         .arg(&target_dir)
@@ -47,16 +49,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             .into_owned(),
     ]);
     config.license_file = Some(root.join("LICENSE.md"));
-    let path_script = root.join("packaging").join("path.ps1");
-    config.resources = Some(vec![cargo_packager::config::Resource::Mapped {
-        src: path_script.to_string_lossy().into_owned(),
-        target: PathBuf::from("comic-suite-path.ps1"),
-    }]);
+    config.resources = Some(installer_resources(&root, &target_dir));
     let nsis = config.nsis.as_mut().ok_or("NSIS configuration missing")?;
-    nsis.preinstall_section = Some(include_str!("../path.nsh").replace(
-        "@PATH_SCRIPT@",
-        &path_script.to_string_lossy().replace('$', "$$"),
-    ));
+    nsis.template = Some(root.join("packaging").join("installer.nsi"));
+    nsis.preinstall_section = Some(include_str!("../path.nsh").to_owned());
     std::fs::create_dir_all(&config.out_dir)?;
     let packages = cargo_packager::package(&config)?;
     if packages.is_empty() {
@@ -70,8 +66,41 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn installer_resources(
+    root: &std::path::Path,
+    target_dir: &std::path::Path,
+) -> Vec<cargo_packager::config::Resource> {
+    [
+        (
+            root.join("packaging").join("path.ps1"),
+            "comic-suite-path.ps1",
+        ),
+        (
+            root.join("comic_explorer_thumbnail").join("register.ps1"),
+            "comic-suite-thumbnail.ps1",
+        ),
+        (
+            target_dir
+                .join("release")
+                .join("comic_explorer_thumbnail.dll"),
+            "comic_explorer_thumbnail.dll",
+        ),
+        (root.join("README.md"), "README.md"),
+        (root.join("LICENSE.md"), "LICENSE.md"),
+        (root.join("docs"), "docs"),
+    ]
+    .into_iter()
+    .map(|(src, target)| cargo_packager::config::Resource::Mapped {
+        src: src.to_string_lossy().into_owned(),
+        target: PathBuf::from(target),
+    })
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn installer_configuration_contains_all_tools_and_associations() {
         let config: cargo_packager::Config =
@@ -96,5 +125,51 @@ mod tests {
             config.formats.unwrap(),
             vec![cargo_packager::PackageFormat::Nsis]
         );
+    }
+
+    #[test]
+    fn installer_bundles_documentation_and_thumbnail_provider() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        let resources = installer_resources(&root, &root.join("target"));
+        let targets = resources
+            .iter()
+            .map(|resource| match resource {
+                cargo_packager::config::Resource::Mapped { target, .. } => target.as_path(),
+                _ => panic!("expected mapped resource"),
+            })
+            .collect::<Vec<_>>();
+        for expected in [
+            "README.md",
+            "LICENSE.md",
+            "docs",
+            "comic_explorer_thumbnail.dll",
+            "comic-suite-thumbnail.ps1",
+            "comic-suite-path.ps1",
+        ] {
+            assert!(targets.contains(&std::path::Path::new(expected)));
+        }
+    }
+
+    #[test]
+    fn integration_hooks_follow_file_copy_and_uninstall_check() {
+        let template = include_str!("../installer.nsi");
+        let install = template.find("Section Install\n").unwrap();
+        let copy = template[install..].find("; Copy resources").unwrap();
+        let hook = template[install..]
+            .find("!insertmacro ComicSuiteInstallIntegration")
+            .unwrap();
+        assert!(copy < hook);
+        let uninstall = template.find("Section Uninstall\n").unwrap();
+        let check = template[uninstall..]
+            .find("!insertmacro CheckIfAppIsRunning")
+            .unwrap();
+        let hook = template[uninstall..]
+            .find("!insertmacro ComicSuiteUninstallIntegration")
+            .unwrap();
+        let delete = template[uninstall..].find("; Delete resources").unwrap();
+        assert!(check < hook && hook < delete);
     }
 }
