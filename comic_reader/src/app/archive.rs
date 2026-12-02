@@ -32,6 +32,11 @@ impl CBZViewerApp {
     }
 
     pub(crate) fn goto_next_page(&mut self) {
+        let new_page = self.next_page_index();
+        self.goto_page(new_page);
+    }
+
+    pub(crate) fn next_page_index(&self) -> usize {
         let step = if self.image_view_mode.double_page_mode {
             match self.image_view_mode.spread_mode {
                 SpreadMode::Aligned
@@ -64,8 +69,7 @@ impl CBZViewerApp {
         } else {
             1
         };
-        let new_page = self.current_page + step;
-        self.goto_page(new_page);
+        self.current_page.saturating_add(step)
     }
 
     pub(crate) fn goto_page(&mut self, page: usize) -> bool {
@@ -213,6 +217,8 @@ impl CBZViewerApp {
                 }
             }
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(NAME.to_owned()));
         }
     }
 

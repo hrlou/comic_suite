@@ -257,6 +257,16 @@ impl CBZViewerApp {
                 );
 
                 ui.add_space(16.0);
+                ui.collapsing("Advanced", |ui| {
+                    ui.checkbox(
+                        &mut self.config.unload_comic_on_navigation,
+                        "Unload comic when opening Home or folder browser",
+                    )
+                    .on_hover_text(
+                        "Release the current comic and its in-memory images when leaving the reader.",
+                    );
+                });
+                ui.add_space(16.0);
                 ui.collapsing("Controls", |ui| {
                     use crate::controls::ControlAction;
                     ui.label("Select a shortcut, then press a key combination to reassign it.");

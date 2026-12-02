@@ -44,6 +44,9 @@ impl eframe::App for CBZViewerApp {
 
         self.handle_save_shortcut(ctx);
 
+        self.display_top_bar(ui);
+        self.handle_unload_navigation(ctx);
+
         ctx.input(|input| {
             if self.mode == ReaderMode::ComicEditor {
                 self.manifest_editor_state
@@ -60,11 +63,10 @@ impl eframe::App for CBZViewerApp {
 
         self.update_archive_loading(ctx);
 
-        self.update_window_title(ctx);
         if self.mode == ReaderMode::FolderBrowser {
             self.persist_folder_browser_directory();
         }
-        self.display_top_bar(ui);
+        self.update_window_title(ctx);
         self.display_bottom_bar(ui);
 
         if self.mode != ReaderMode::Settings {
@@ -156,6 +158,59 @@ impl eframe::App for CBZViewerApp {
 }
 
 impl CBZViewerApp {
+    fn handle_unload_navigation(&mut self, ctx: &egui::Context) {
+        if !self.config.unload_comic_on_navigation
+            || self.mode == self.last_displayed_mode
+            || !matches!(self.mode, ReaderMode::Home | ReaderMode::FolderBrowser)
+        {
+            return;
+        }
+        if self.manifest_editor_state.has_open_dialog() {
+            self.mode = ReaderMode::ComicEditor;
+            if let Ok(mut logger) = self.ui_logger.lock() {
+                logger.warn("Close the editor dialog before navigating away.", None);
+            }
+            return;
+        }
+        if self.manifest_editor_state.has_unsaved_changes() {
+            self.pending_archive_load = None;
+            self.new_page = None;
+            self.open_editor_on_load = false;
+            self.pending_editor_navigation = Some(self.mode);
+            self.mode = ReaderMode::ComicEditor;
+            self.manifest_editor_state.confirm_navigation();
+            return;
+        }
+        self.unload_comic(ctx);
+    }
+
+    fn unload_comic(&mut self, ctx: &egui::Context) {
+        self.pending_archive_load = None;
+        self.new_page = None;
+        self.open_editor_on_load = false;
+        self.archive_path = None;
+        self.archive = None;
+        self.web_cache_monitor = None;
+        self.filenames = None;
+        self.current_page = 0;
+        self.total_pages = 0;
+        self.has_remote_pages = false;
+        self.image_lru = new_image_cache(CACHE_SIZE);
+        self.loading_pages = Arc::new(Mutex::new(HashSet::new()));
+        self.failed_pages = Arc::new(Mutex::new(std::collections::HashMap::new()));
+        self.image_view_mode = crate::modes::ImageViewMode::new();
+        self.thumbnail_mode = crate::modes::ThumbnailMode::new();
+        self.manifest_editor_state.discard();
+        self.pending_editor_navigation = None;
+        self.inspection_return = None;
+        self.slideshow_mode = false;
+        self.on_goto_page = false;
+        self.on_save_image = false;
+        self.on_save_comic = false;
+        self.page_goto_box = "1".into();
+        crate::modes::thumbnail_mode::clear_grid_texture_cache(ctx);
+    }
+
     fn handle_save_shortcut(&mut self, ctx: &egui::Context) {
         use crate::controls::ControlAction;
         if (self.can_save_editor_changes() || self.can_save_current_page())
@@ -271,6 +326,96 @@ impl CBZViewerApp {
 mod tests {
     use super::*;
     use crate::controls::ControlAction;
+
+    #[tokio::test]
+    async fn home_and_folder_navigation_unload_only_when_enabled() {
+        for target in [ReaderMode::Home, ReaderMode::FolderBrowser] {
+            for enabled in [false, true] {
+                let directory = tempfile::tempdir().unwrap();
+                let archive = ImageArchive::process_with_web_cache(directory.path(), false)
+                    .await
+                    .unwrap();
+                let mut app = CBZViewerApp::default();
+                app.archive_path = Some(directory.path().to_path_buf());
+                app.archive = Some(Arc::new(Mutex::new(archive)));
+                app.filenames = Some(Arc::new(vec!["page.png".into()]));
+                app.total_pages = 1;
+                app.slideshow_mode = true;
+                app.last_displayed_mode = ReaderMode::ImageView;
+                app.mode = target;
+                app.config.unload_comic_on_navigation = enabled;
+                let old_cache = app.image_lru.clone();
+                app.handle_unload_navigation(&egui::Context::default());
+                assert_eq!(app.mode, target);
+                assert_eq!(app.archive.is_none(), enabled);
+                assert_eq!(app.archive_path.is_none(), enabled);
+                assert_eq!(app.filenames.is_none(), enabled);
+                assert_eq!(app.total_pages, if enabled { 0 } else { 1 });
+                assert_eq!(app.slideshow_mode, !enabled);
+                assert_eq!(Arc::ptr_eq(&old_cache, &app.image_lru), !enabled);
+            }
+        }
+    }
+
+    #[test]
+    fn navigating_away_with_unsaved_editor_changes_requests_confirmation() {
+        let mut app = CBZViewerApp::default();
+        app.archive_path = Some("comic.cbz".into());
+        app.manifest_editor_state.mark_dirty_for_test();
+        app.last_displayed_mode = ReaderMode::ComicEditor;
+        app.mode = ReaderMode::FolderBrowser;
+        app.handle_unload_navigation(&egui::Context::default());
+        assert_eq!(app.mode, ReaderMode::ComicEditor);
+        assert_eq!(
+            app.pending_editor_navigation,
+            Some(ReaderMode::FolderBrowser)
+        );
+        assert!(app.manifest_editor_state.has_open_dialog());
+        assert!(app.manifest_editor_state.has_unsaved_changes());
+        assert!(app.archive_path.is_some());
+    }
+
+    #[test]
+    fn leaving_reader_cancels_pending_archive_load() {
+        let mut app = CBZViewerApp::default();
+        let (_sender, receiver) = std::sync::mpsc::channel();
+        app.pending_archive_load = Some(super::super::PendingArchiveLoad {
+            path: "pending.cbz".into(),
+            open_editor: false,
+            receiver,
+        });
+        app.last_displayed_mode = ReaderMode::ImageView;
+        app.mode = ReaderMode::Home;
+        app.handle_unload_navigation(&egui::Context::default());
+        assert!(!app.archive_loading());
+    }
+
+    #[test]
+    fn loading_from_home_is_not_cancelled_without_navigation() {
+        let mut app = CBZViewerApp::default();
+        let (_sender, receiver) = std::sync::mpsc::channel();
+        app.pending_archive_load = Some(super::super::PendingArchiveLoad {
+            path: "pending.cbz".into(),
+            open_editor: false,
+            receiver,
+        });
+        app.handle_unload_navigation(&egui::Context::default());
+        assert!(app.archive_loading());
+    }
+
+    #[test]
+    fn unloaded_comic_restores_default_window_title() {
+        let ctx = egui::Context::default();
+        let app = CBZViewerApp::default();
+        let output = ctx.run_ui(egui::RawInput::default(), |_| {
+            app.update_window_title(&ctx);
+        });
+        let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+        assert!(commands.iter().any(|command| {
+            matches!(command, egui::ViewportCommand::Title(title) if title == NAME)
+        }));
+        output.drop_without_applying_deltas();
+    }
 
     #[tokio::test]
     async fn save_shortcut_routes_by_mode_and_respects_focus_and_dialogs() {

@@ -105,19 +105,29 @@ impl CBZViewerApp {
                     action,
                     crate::ui::manifest_editor::ManifestEditorAction::SavedAndExit
                 ) {
-                    self.mode = crate::modes::ReaderMode::ImageView;
+                    self.mode = self
+                        .pending_editor_navigation
+                        .take()
+                        .unwrap_or(crate::modes::ReaderMode::ImageView);
                 }
             }
             crate::ui::manifest_editor::ManifestEditorAction::Convert => {
                 self.start_cbz_conversion(ctx);
             }
             crate::ui::manifest_editor::ManifestEditorAction::Exit => {
-                self.mode = crate::modes::ReaderMode::ImageView;
+                self.mode = self
+                    .pending_editor_navigation
+                    .take()
+                    .unwrap_or(crate::modes::ReaderMode::ImageView);
             }
             crate::ui::manifest_editor::ManifestEditorAction::Inspect(first, second) => {
                 inspect_page = Some((first, second));
             }
             crate::ui::manifest_editor::ManifestEditorAction::Continue => {}
+        }
+
+        if !self.manifest_editor_state.has_open_dialog() {
+            self.pending_editor_navigation = None;
         }
 
         if let Some(reading) = archive_reading {
@@ -170,19 +180,54 @@ impl CBZViewerApp {
     /// Draw the top bar (navigation, mode toggles, file info).
     pub fn display_top_bar(&mut self, ui: &mut Ui) {
         egui::Panel::top("top_bar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                egui::MenuBar::new().ui(ui, |ui| {
-                    toolbar::ui_file(self, ui);
-                    toolbar::ui_view(self, ui);
-                    toolbar::ui_tools(self, ui);
-                    toolbar::ui_help(self, ui);
+            if ui.available_width() < 600.0 || self.archive_loading() {
+                self.display_top_menus(ui);
+                self.display_top_controls(ui);
+            } else {
+                ui.horizontal(|ui| {
+                    self.display_top_menus(ui);
+                    self.display_top_controls(ui);
                 });
-                if self.archive_loading() {
-                    ui.spinner();
-                    ui.label("Opening comic...");
-                }
-                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
+            }
+        });
+    }
+
+    fn display_top_menus(&mut self, ui: &mut Ui) {
+        let font_id = egui::TextStyle::Button.resolve(ui.style());
+        let menu_width: f32 = ["File", "View", "Tools", "Help"]
+            .iter()
+            .map(|label| {
+                ui.painter()
+                    .layout_no_wrap((*label).to_owned(), font_id.clone(), Color32::WHITE)
+                    .size()
+                    .x
+                    + 2.0 * ui.spacing().button_padding.x
+                    + ui.spacing().item_spacing.x
+            })
+            .sum();
+        ui.scope(|ui| {
+            ui.set_max_width(menu_width);
+            egui::MenuBar::new().ui(ui, |ui| {
+                toolbar::ui_file(self, ui);
+                toolbar::ui_view(self, ui);
+                toolbar::ui_tools(self, ui);
+                toolbar::ui_help(self, ui);
+            });
+        });
+        if self.archive_loading() {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Opening comic...");
+            });
+        }
+    }
+
+    fn display_top_controls(&mut self, ui: &mut Ui) -> egui::Rect {
+        ui.horizontal(|ui| {
+            ui.with_layout(
+                egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
+                |ui| {
+                    let settings = ui
                         .add(
                             egui::Button::new(
                                 egui::RichText::new("\u{f013}")
@@ -190,19 +235,21 @@ impl CBZViewerApp {
                             )
                             .selected(self.mode == crate::modes::ReaderMode::Settings),
                         )
-                        .on_hover_text("Settings")
-                        .clicked()
-                    {
+                        .on_hover_text("Settings");
+                    if settings.clicked() {
                         self.toggle_settings();
                     }
                     ui.separator();
                     toolbar::ui_navigation(self, ui);
-                });
-            });
-        });
+                    settings.rect
+                },
+            )
+            .inner
+        })
+        .inner
     }
 
-    pub fn display_notification_bar(&mut self, ctx: &Context) {
+    fn display_notification_bar(&mut self, ctx: &Context, bottom_bar_height: f32) {
         let ref ui_logger = self.ui_logger.lock();
         let (msg, kind) = if let Ok(logger) = ui_logger {
             if let Some((msg, kind)) = &logger.message {
@@ -214,7 +261,7 @@ impl CBZViewerApp {
             return; // Failed to lock logger
         };
         egui::Area::new(egui::Id::unique("notification_area"))
-            .anchor(egui::Align2::LEFT_BOTTOM, [2.0, -24.0])
+            .anchor(egui::Align2::LEFT_BOTTOM, [2.0, -bottom_bar_height - 4.0])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 toolbar::ui_log_msg(ui, &msg, kind);
@@ -224,26 +271,43 @@ impl CBZViewerApp {
     /// Draw the bottom bar (zoom, navigation, page info).
     pub fn display_bottom_bar(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        egui::Panel::bottom("bottom_bar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                if self.archive_path.is_some()
-                    && matches!(
-                        self.mode,
-                        crate::modes::ReaderMode::ImageView
-                            | crate::modes::ReaderMode::ThumbnailGrid
-                    )
-                {
-                    toolbar::ui_zoom_slider(self, ui);
-                    ui.separator();
-                    toolbar::ui_goto_page(self, ui);
-                    ui.separator();
-                    ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+        let bottom_bar_height = if self.archive_path.is_some()
+            && matches!(
+                self.mode,
+                crate::modes::ReaderMode::ImageView | crate::modes::ReaderMode::ThumbnailGrid
+            ) {
+            egui::Panel::bottom("bottom_bar")
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
                         toolbar::ui_page_nav(self, ui, self.total_pages);
+                        ui.separator();
+                        toolbar::ui_goto_page(self, ui);
+                        if self.mode == crate::modes::ReaderMode::ImageView {
+                            ui.separator();
+                            toolbar::ui_zoom_slider(self, ui);
+                        } else {
+                            ui.separator();
+                            let zoom_out = self
+                                .config
+                                .controls
+                                .binding(crate::controls::ControlAction::ZoomOut)
+                                .label(ui.ctx());
+                            let zoom_in = self
+                                .config
+                                .controls
+                                .binding(crate::controls::ControlAction::ZoomIn)
+                                .label(ui.ctx());
+                            ui.label(format!("Grid zoom: {zoom_out} / {zoom_in}"));
+                        }
                     });
-                }
-            });
-        });
-        self.display_notification_bar(&ctx);
+                })
+                .response
+                .rect
+                .height()
+        } else {
+            0.0
+        };
+        self.display_notification_bar(&ctx, bottom_bar_height);
     }
 }
 
@@ -257,6 +321,36 @@ mod tests {
     use crate::modes::ReaderMode;
     use crate::ui::log::UiLogLevel;
     use std::sync::Arc;
+
+    #[test]
+    fn top_controls_are_aligned_to_right_edge() {
+        for width in [320.0, 800.0] {
+            let ctx = egui::Context::default();
+            let mut app = CBZViewerApp::default();
+            app.archive_path = Some("comic.cbz".into());
+            let mut settings = egui::Rect::NOTHING;
+            let mut right_edge = 0.0;
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    right_edge = ui.max_rect().right();
+                    settings = app.display_top_controls(ui);
+                },
+            )
+            .drop_without_applying_deltas();
+            assert!((right_edge - settings.right()).abs() < 1.0);
+            assert!(
+                settings.top() < 100.0,
+                "controls are vertically misplaced: {settings:?}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn editor_frame_does_not_wait_for_busy_archive() {

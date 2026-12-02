@@ -79,14 +79,34 @@ pub fn ui_file(app: &mut CBZViewerApp, ui: &mut Ui) {
 }
 
 pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
+    use crate::controls::ControlAction;
     ui.menu_button("View", |ui| {
-        if ui.button("Home").clicked() {
+        if ui
+            .add(
+                egui::Button::new("Home")
+                    .shortcut_text(
+                        app.config
+                            .controls
+                            .binding(ControlAction::Home)
+                            .label(ui.ctx()),
+                    )
+                    .selected(app.mode == ReaderMode::Home),
+            )
+            .clicked()
+        {
             app.mode = ReaderMode::Home;
             ui.close();
         }
         if ui
             .add(
-                egui::Button::new("Browse Folders").selected(app.mode == ReaderMode::FolderBrowser),
+                egui::Button::new("Browse Folders")
+                    .shortcut_text(
+                        app.config
+                            .controls
+                            .binding(ControlAction::Browse)
+                            .label(ui.ctx()),
+                    )
+                    .selected(app.mode == ReaderMode::FolderBrowser),
             )
             .clicked()
         {
@@ -98,7 +118,14 @@ pub fn ui_view(app: &mut CBZViewerApp, ui: &mut Ui) {
         if ui
             .add_enabled(
                 has_comic,
-                egui::Button::new("Image View").selected(app.mode == ReaderMode::ImageView),
+                egui::Button::new("Image View")
+                    .shortcut_text(
+                        app.config
+                            .controls
+                            .binding(ControlAction::Reader)
+                            .label(ui.ctx()),
+                    )
+                    .selected(app.mode == ReaderMode::ImageView),
             )
             .clicked()
         {

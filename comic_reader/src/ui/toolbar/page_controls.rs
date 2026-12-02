@@ -3,6 +3,7 @@
 use crate::{modes::ReaderMode, prelude::*};
 
 pub fn ui_goto_page(app: &mut CBZViewerApp, ui: &mut Ui) {
+    ui.label("Go to");
     let char_width = ui.fonts_mut(|f| {
         let font_id = FontId::monospace(ui.style().text_styles[&TextStyle::Monospace].size);
         f.glyph_width(&font_id, '0')
@@ -28,22 +29,31 @@ pub fn ui_goto_page(app: &mut CBZViewerApp, ui: &mut Ui) {
 
 pub fn ui_zoom_slider(app: &mut CBZViewerApp, ui: &mut Ui) {
     let image_view = &mut app.image_view_mode;
+    ui.label("Zoom");
     if ui
-        .add(egui::Slider::new(&mut image_view.zoom, 0.05..=10.0))
+        .add_sized(
+            [120.0, ui.spacing().interact_size.y],
+            egui::Slider::new(&mut image_view.zoom, 0.05..=10.0).suffix("x"),
+        )
         .changed()
     {
         image_view.on_manual_zoom();
     }
-    if ui.button("Reset Zoom").clicked() {
+    if ui
+        .button("Reset")
+        .on_hover_text("Fit and center image")
+        .clicked()
+    {
         image_view.reset_view();
     }
 }
 
 pub fn ui_page_nav(app: &mut CBZViewerApp, ui: &mut Ui, total_pages: usize) {
-    if ui.button("\u{f061}").clicked() {
-        app.goto_next_page();
-    }
-    if ui.button("\u{f060}").clicked() {
+    if ui
+        .add_enabled(app.current_page > 0, egui::Button::new("\u{f060}"))
+        .on_hover_text("Previous page")
+        .clicked()
+    {
         app.goto_prev_page();
     }
     ui.label(page_number_label(
@@ -52,6 +62,16 @@ pub fn ui_page_nav(app: &mut CBZViewerApp, ui: &mut Ui, total_pages: usize) {
         app.image_view_mode
             .paired_page(app.current_page, total_pages),
     ));
+    if ui
+        .add_enabled(
+            app.next_page_index() < total_pages,
+            egui::Button::new("\u{f061}"),
+        )
+        .on_hover_text("Next page")
+        .clicked()
+    {
+        app.goto_next_page();
+    }
 }
 
 fn page_number_label(

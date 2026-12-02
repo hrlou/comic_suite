@@ -204,6 +204,13 @@ and semicolon for dual-page layout. Ctrl+S saves editor changes in the editor
 and opens the current-page export dialog in image view or the thumbnail grid.
 It does nothing in Home, folder browsing, or Settings. Existing saved bindings
 are preserved; use **Reset Controls** in Settings to adopt the new defaults.
+In image view, the bottom bar groups page navigation, page jump, and zoom
+controls. The thumbnail grid uses its own zoom shortcuts instead.
+The top toolbar has a single image/grid toggle and an adjacent comic editor
+button. The toggle is highlighted in grid mode.
+By default, opening Home or the folder browser unloads the current comic.
+Disable this under **Settings > Advanced** to keep it loaded. Unsaved editor
+changes must be saved or discarded before unloading.
 
 For example, scripts can create a CBZ and set metadata with:
 

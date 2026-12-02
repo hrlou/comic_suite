@@ -64,6 +64,7 @@ pub struct CBZViewerApp {
     pub(crate) failed_pages: Arc<Mutex<std::collections::HashMap<usize, Instant>>>,
     pub(crate) page_goto_box: String,
     pub(crate) manifest_editor_state: ManifestEditorState,
+    pub(crate) pending_editor_navigation: Option<ReaderMode>,
     pub(crate) open_editor_on_load: bool,
     pub(crate) settings_return_mode: ReaderMode,
     pub(crate) rebinding_control: Option<crate::controls::ControlAction>,
@@ -109,6 +110,7 @@ impl Default for CBZViewerApp {
             failed_pages: Arc::new(Mutex::new(std::collections::HashMap::new())),
             page_goto_box: "1".to_string(),
             manifest_editor_state: ManifestEditorState::default(),
+            pending_editor_navigation: None,
             open_editor_on_load: false,
             settings_return_mode: ReaderMode::Home,
             rebinding_control: None,
@@ -323,6 +325,60 @@ impl CBZViewerApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reader_bars_wrap_and_do_not_reserve_an_empty_bottom_bar() {
+        fn available(mode: ReaderMode, width: f32, has_comic: bool) -> egui::Rect {
+            let ctx = egui::Context::default();
+            let mut app = CBZViewerApp::default();
+            if has_comic {
+                app.archive_path = Some("comic.cbz".into());
+            }
+            app.mode = mode;
+            app.total_pages = 2;
+            app.filenames = Some(Arc::new(vec!["1.png".into(), "2.png".into()]));
+            let mut remaining = egui::Rect::NOTHING;
+            for _ in 0..2 {
+                ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 600.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        app.display_top_bar(ui);
+                        app.display_bottom_bar(ui);
+                        remaining = ui.available_rect_before_wrap();
+                    },
+                )
+                .drop_without_applying_deltas();
+            }
+            remaining
+        }
+
+        let home = available(ReaderMode::Home, 800.0, true);
+        let reader = available(ReaderMode::ImageView, 800.0, true);
+        let narrow = available(ReaderMode::ImageView, 320.0, true);
+        assert!(reader.max.y < home.max.y);
+        assert!(reader.min.y < 40.0, "wide toolbar should fit on one row");
+        assert!(narrow.min.y > reader.min.y);
+        assert!(
+            narrow.max.y < reader.max.y,
+            "narrow={narrow:?} reader={reader:?}"
+        );
+        assert!(narrow.height() > 0.0);
+        for width in [240.0, 320.0, 500.0, 599.0, 600.0, 800.0] {
+            for has_comic in [false, true] {
+                let area = available(ReaderMode::Home, width, has_comic);
+                assert!(
+                    area.min.y < 150.0,
+                    "toolbar occupies the window: {width} {has_comic} {area:?}"
+                );
+            }
+        }
+    }
 
     #[tokio::test]
     async fn root_panels_render_in_home_settings_and_folder_modes() {

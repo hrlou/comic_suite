@@ -137,6 +137,19 @@ impl ManifestEditorState {
             || self.manifest_text_editor_open
     }
 
+    pub(crate) fn has_unsaved_changes(&self) -> bool {
+        self.dirty
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_dirty_for_test(&mut self) {
+        self.dirty = true;
+    }
+
+    pub(crate) fn confirm_navigation(&mut self) {
+        self.exit_confirmation = true;
+    }
+
     pub(crate) fn queue_dropped_files(
         &mut self,
         files: impl IntoIterator<Item = egui::DroppedFileHandle>,
@@ -936,7 +949,7 @@ impl<'a> ManifestEditor<'a> {
                 egui::vec2(460.0, 190.0),
                 |ui| {
                     ui.heading("Unsaved changes");
-                    ui.label("Save or discard your edits before returning to the reader.");
+                    ui.label("Save or discard your edits before leaving the editor.");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.button("Keep editing").clicked() {
                             keep_editing = true;
@@ -2061,6 +2074,44 @@ mod tests {
         assert!(app.can_save_editor_changes());
         app.manifest_editor_state.exit_confirmation = true;
         assert!(!app.can_save_editor_changes());
+    }
+
+    #[tokio::test]
+    async fn cancelling_navigation_confirmation_keeps_the_editor_draft() {
+        let directory = tempfile::tempdir().unwrap();
+        let archive = ImageArchive::process_with_web_cache(directory.path(), false)
+            .await
+            .unwrap();
+        let mut draft = archive.manifest.clone();
+        draft.meta.title = "Unsaved title".into();
+        let mut app = CBZViewerApp::default();
+        app.archive = Some(Arc::new(Mutex::new(archive)));
+        app.mode = crate::modes::ReaderMode::ComicEditor;
+        app.pending_editor_navigation = Some(crate::modes::ReaderMode::Home);
+        app.manifest_editor_state.draft = Some(draft);
+        app.manifest_editor_state.dirty = true;
+        app.manifest_editor_state.exit_confirmation = true;
+        let ctx = egui::Context::default();
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 800.0),
+                )),
+                events: vec![key_event(egui::Key::Escape)],
+                ..Default::default()
+            },
+            |ui| app.display_manifest_editor(ui),
+        )
+        .drop_without_applying_deltas();
+        assert_eq!(app.mode, crate::modes::ReaderMode::ComicEditor);
+        assert_eq!(app.pending_editor_navigation, None);
+        assert!(!app.manifest_editor_state.has_open_dialog());
+        assert!(app.manifest_editor_state.dirty);
+        assert_eq!(
+            app.manifest_editor_state.draft.as_ref().unwrap().meta.title,
+            "Unsaved title"
+        );
     }
 
     #[tokio::test]

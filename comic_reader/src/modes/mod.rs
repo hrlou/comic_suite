@@ -31,19 +31,6 @@ pub(crate) enum ReaderMode {
     Settings,
 }
 
-impl ReaderMode {
-    pub(crate) fn toggle_thumbnail_grid(self) -> Self {
-        match self {
-            Self::ImageView => Self::ThumbnailGrid,
-            Self::ThumbnailGrid => Self::ImageView,
-            Self::FolderBrowser => Self::ThumbnailGrid,
-            Self::ComicEditor => Self::ThumbnailGrid,
-            Self::Home => Self::Home,
-            Self::Settings => Self::ThumbnailGrid,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 /// An intent emitted by a mode for the app to apply.
 pub(crate) enum ModeAction {
@@ -64,26 +51,5 @@ mod tests {
     #[test]
     fn application_defaults_to_home() {
         assert_eq!(ReaderMode::default(), ReaderMode::Home);
-    }
-
-    #[test]
-    fn thumbnail_mode_toggle_switches_between_reader_modes() {
-        assert_eq!(
-            ReaderMode::ImageView.toggle_thumbnail_grid(),
-            ReaderMode::ThumbnailGrid
-        );
-        assert_eq!(
-            ReaderMode::ThumbnailGrid.toggle_thumbnail_grid(),
-            ReaderMode::ImageView
-        );
-        assert_eq!(
-            ReaderMode::FolderBrowser.toggle_thumbnail_grid(),
-            ReaderMode::ThumbnailGrid
-        );
-        assert_eq!(ReaderMode::Home.toggle_thumbnail_grid(), ReaderMode::Home);
-        assert_eq!(
-            ReaderMode::ComicEditor.toggle_thumbnail_grid(),
-            ReaderMode::ThumbnailGrid
-        );
     }
 }

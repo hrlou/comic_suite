@@ -84,6 +84,8 @@ pub struct AppConfig {
     pub delete_source_after_conversion: bool,
     /// Show the recent-comics section on the Home screen.
     pub show_recent_comics: bool,
+    /// Unload the current comic when navigating to Home or the folder browser.
+    pub unload_comic_on_navigation: bool,
     /// Configurable keyboard shortcuts.
     pub controls: crate::controls::Controls,
 }
@@ -103,6 +105,7 @@ impl Default for AppConfig {
             bookmarks: Vec::new(),
             delete_source_after_conversion: false,
             show_recent_comics: true,
+            unload_comic_on_navigation: true,
             controls: crate::controls::Controls::default(),
         }
     }
@@ -257,12 +260,23 @@ mod tests {
         assert!(config.recent_comics.is_empty());
         assert!(config.bookmarks.is_empty());
         assert!(config.show_recent_comics);
+        assert!(config.unload_comic_on_navigation);
         assert_eq!(config.controls, crate::controls::Controls::default());
         assert!(
             !toml::to_string(&config)
                 .expect("settings serialize")
                 .contains("double_page_mode")
         );
+    }
+
+    #[test]
+    fn unload_navigation_setting_round_trips() {
+        let config = AppConfig {
+            unload_comic_on_navigation: false,
+            ..Default::default()
+        };
+        let restored: AppConfig = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert!(!restored.unload_comic_on_navigation);
     }
 
     #[test]
