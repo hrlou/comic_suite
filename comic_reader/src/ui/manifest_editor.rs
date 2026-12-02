@@ -6,6 +6,9 @@ use std::collections::{HashMap, HashSet};
 pub struct ManifestEditorState {
     draft: Option<Manifest>,
     selected_page: Option<String>,
+    rename_source: Option<String>,
+    rename_input: String,
+    rename_error: Option<String>,
     page_filter: String,
     url_dialog: Option<PageUrlAction>,
     url_input: String,
@@ -35,6 +38,9 @@ impl Default for ManifestEditorState {
         Self {
             draft: None,
             selected_page: None,
+            rename_source: None,
+            rename_input: String::new(),
+            rename_error: None,
             page_filter: String::new(),
             url_dialog: None,
             url_input: String::new(),
@@ -134,6 +140,9 @@ impl ManifestEditorState {
     pub fn discard(&mut self) {
         self.draft = None;
         self.selected_page = None;
+        self.rename_source = None;
+        self.rename_input.clear();
+        self.rename_error = None;
         self.url_dialog = None;
         self.url_error = None;
         self.conversion_confirmation = false;
@@ -242,6 +251,7 @@ impl<'a> ManifestEditor<'a> {
         let mut actions_changed = false;
         let mut conversion_requested = false;
         let mut inspect_page = None;
+        let mut rename_page = None;
 
         ui.horizontal(|ui| {
             ui.heading("Edit Comic");
@@ -772,6 +782,28 @@ impl<'a> ManifestEditor<'a> {
                                 "The next page is already paired with another page."
                             });
                         }
+                        let filename = &manifest.pages[page_index].filename;
+                        if !crate::prelude::is_remote_source(filename) {
+                            if self.state.rename_source.as_deref() != Some(filename) {
+                                self.state.rename_source = Some(filename.clone());
+                                self.state.rename_input = std::path::Path::new(filename)
+                                    .file_name()
+                                    .and_then(|name| name.to_str())
+                                    .unwrap_or(filename)
+                                    .to_owned();
+                                self.state.rename_error = None;
+                            }
+                            ui.horizontal(|ui| {
+                                ui.label("Filename");
+                                ui.text_edit_singleline(&mut self.state.rename_input);
+                                if ui.button("Rename").clicked() {
+                                    rename_page = Some((filename.clone(), self.state.rename_input.clone()));
+                                }
+                            });
+                            if let Some(error) = &self.state.rename_error {
+                                ui.colored_label(ui.visuals().error_fg_color, error);
+                            }
+                        }
                         let page = &mut manifest.pages[page_index];
                         if crate::prelude::is_remote_source(&page.filename) {
                             let source = page.filename.clone();
@@ -984,7 +1016,10 @@ impl<'a> ManifestEditor<'a> {
                         } else {
                             self.state.pending_removed_assets.push(source.clone());
                         }
-                        self.state.selected_page = None;
+                        self.state.selected_page = manifest
+                            .pages
+                            .get(index.saturating_sub(1))
+                            .map(|page| page.filename.clone());
                         self.state.preview_textures.remove(&source);
                         self.state
                             .previews
@@ -1193,6 +1228,37 @@ impl<'a> ManifestEditor<'a> {
             }
         }
 
+        if let Some((source, name)) = rename_page {
+            match stage_page_rename(
+                self.archive,
+                manifest,
+                &source,
+                &name,
+                &mut self.state.staged_assets,
+                &mut self.state.pending_deleted_pages,
+                &mut self.state.pending_removed_assets,
+            )
+            .await
+            {
+                Ok(target) => {
+                    self.state.selected_page = Some(target);
+                    self.state.rename_source = None;
+                    self.state.rename_error = None;
+                    self.state.dirty = true;
+                    self.state.preview_textures.remove(&source);
+                    self.state
+                        .previews
+                        .lock()
+                        .map_err(|_| {
+                            AppError::Other("Page preview cache was poisoned".to_string())
+                        })?
+                        .pop(&source);
+                    ui.ctx().request_repaint();
+                }
+                Err(error) => self.state.rename_error = Some(error.to_string()),
+            }
+        }
+
         if discard {
             for asset in self.state.staged_assets.clone() {
                 self.archive.remove_archive_asset(&asset).await?;
@@ -1349,22 +1415,13 @@ impl<'a> ManifestEditor<'a> {
         if saved {
             editor.save().await?;
             drop(editor);
-            let mut assets_to_remove = self.state.staged_assets.clone();
-            assets_to_remove.extend(self.state.pending_removed_assets.iter().cloned());
-            for asset in assets_to_remove {
-                let retained = manifest.pages.iter().any(|page| page.filename == asset)
-                    || manifest.pages.iter().any(|page| {
-                        crate::prelude::is_remote_source(&page.filename)
-                            && ((page.store_locally
-                                && crate::prelude::remote_page_snapshot_path(&page.filename)
-                                    == *asset)
-                                || crate::prelude::remote_page_thumbnail_path(&page.filename)
-                                    == *asset)
-                    });
-                if !retained {
-                    self.archive.remove_archive_asset(&asset).await?;
-                }
-            }
+            cleanup_staged_assets(
+                self.archive,
+                manifest,
+                &self.state.staged_assets,
+                &self.state.pending_removed_assets,
+            )
+            .await?;
             self.state.staged_assets.clear();
             self.state.pending_deleted_pages.clear();
             self.state.pending_removed_assets.clear();
@@ -1380,22 +1437,13 @@ impl<'a> ManifestEditor<'a> {
             if self.state.dirty {
                 editor.save().await?;
                 drop(editor);
-                let mut assets_to_remove = self.state.staged_assets.clone();
-                assets_to_remove.extend(self.state.pending_removed_assets.iter().cloned());
-                for asset in assets_to_remove {
-                    let retained = manifest.pages.iter().any(|page| page.filename == asset)
-                        || manifest.pages.iter().any(|page| {
-                            crate::prelude::is_remote_source(&page.filename)
-                                && ((page.store_locally
-                                    && crate::prelude::remote_page_snapshot_path(&page.filename)
-                                        == asset)
-                                    || crate::prelude::remote_page_thumbnail_path(&page.filename)
-                                        == asset)
-                        });
-                    if !retained {
-                        self.archive.remove_archive_asset(&asset).await?;
-                    }
-                }
+                cleanup_staged_assets(
+                    self.archive,
+                    manifest,
+                    &self.state.staged_assets,
+                    &self.state.pending_removed_assets,
+                )
+                .await?;
                 self.state.staged_assets.clear();
                 self.state.pending_deleted_pages.clear();
                 self.state.pending_removed_assets.clear();
@@ -1415,6 +1463,105 @@ impl<'a> ManifestEditor<'a> {
             Ok(ManifestEditorAction::Continue)
         }
     }
+}
+
+async fn cleanup_staged_assets(
+    archive: &mut ImageArchive,
+    manifest: &Manifest,
+    staged_assets: &[String],
+    pending_removed_assets: &[String],
+) -> Result<(), AppError> {
+    for asset in staged_assets.iter().chain(pending_removed_assets) {
+        let retained = manifest.pages.iter().any(|page| page.filename == *asset)
+            || manifest.pages.iter().any(|page| {
+                crate::prelude::is_remote_source(&page.filename)
+                    && ((page.store_locally
+                        && crate::prelude::remote_page_snapshot_path(&page.filename) == *asset)
+                        || crate::prelude::remote_page_thumbnail_path(&page.filename) == *asset)
+            });
+        if !retained {
+            archive.remove_archive_asset(asset).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn stage_page_rename(
+    archive: &mut ImageArchive,
+    manifest: &mut Manifest,
+    source: &str,
+    name: &str,
+    staged_assets: &mut Vec<String>,
+    pending_deleted_pages: &mut Vec<String>,
+    pending_removed_assets: &mut Vec<String>,
+) -> Result<String, AppError> {
+    if crate::prelude::is_remote_source(source) {
+        return Err(AppError::Other(
+            "URL-backed pages cannot be renamed as files.".into(),
+        ));
+    }
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains(['/', '\\'])
+        || name.trim() != name
+    {
+        return Err(AppError::Other(
+            "Enter a valid filename without a directory path.".into(),
+        ));
+    }
+    let old_name = source.rsplit('/').next().unwrap_or(source);
+    let old_extension = std::path::Path::new(old_name)
+        .extension()
+        .and_then(|ext| ext.to_str());
+    let new_extension = std::path::Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str());
+    if !matches!((old_extension, new_extension), (Some(old), Some(new)) if old.eq_ignore_ascii_case(new))
+    {
+        return Err(AppError::Other(
+            "Keep the original image file extension.".into(),
+        ));
+    }
+    let target = source
+        .rsplit_once('/')
+        .map_or_else(|| name.to_owned(), |(parent, _)| format!("{parent}/{name}"));
+    if target.eq_ignore_ascii_case(source) {
+        return Err(AppError::Other("Choose a different filename.".into()));
+    }
+    let index = manifest
+        .pages
+        .iter()
+        .position(|page| page.filename == source)
+        .ok_or_else(|| AppError::Other("The page is no longer in the comic.".into()))?;
+    if manifest
+        .pages
+        .iter()
+        .any(|page| page.filename.eq_ignore_ascii_case(&target))
+        || archive
+            .backend
+            .list_images()
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&target))
+        || archive.read_archive_asset_sync(&target)?.is_some()
+    {
+        return Err(AppError::Other(
+            "A file with that name already exists.".into(),
+        ));
+    }
+    let bytes = archive
+        .read_archive_asset_sync(source)?
+        .ok_or_else(|| AppError::Other(format!("Could not find page file {source}.")))?;
+    archive.write_archive_asset(&target, &bytes).await?;
+    manifest.pages[index].filename = target.clone();
+    staged_assets.push(target.clone());
+    if !pending_deleted_pages.iter().any(|item| item == source) {
+        pending_deleted_pages.push(source.to_owned());
+    }
+    if !pending_removed_assets.iter().any(|item| item == source) {
+        pending_removed_assets.push(source.to_owned());
+    }
+    Ok(target)
 }
 
 async fn import_dropped_pages(
@@ -1889,6 +2036,200 @@ mod tests {
     use super::*;
     use comic_archive::model::PageMetadata;
     use std::cell::Cell;
+
+    #[tokio::test]
+    async fn staged_page_renames_preserve_metadata_and_save_or_discard() {
+        for zip in [false, true] {
+            for save in [false, true] {
+                let directory = tempfile::tempdir().unwrap();
+                let path = if zip {
+                    let path = directory.path().join("comic.cbz");
+                    ZipImageArchive::create_from_path(&path).unwrap();
+                    path
+                } else {
+                    directory.path().to_path_buf()
+                };
+                let mut archive = ImageArchive::process_with_web_cache(&path, false)
+                    .await
+                    .unwrap();
+                let mut bytes = std::io::Cursor::new(Vec::new());
+                DynamicImage::new_rgba8(2, 2)
+                    .write_to(&mut bytes, image::ImageFormat::Png)
+                    .unwrap();
+                archive
+                    .write_archive_asset("first.png", bytes.get_ref())
+                    .await
+                    .unwrap();
+                archive
+                    .write_archive_asset("second.png", bytes.get_ref())
+                    .await
+                    .unwrap();
+                let mut draft = Manifest::default();
+                draft.pages = vec![
+                    PageMetadata {
+                        filename: "first.png".into(),
+                        title: "Cover".into(),
+                        ..Default::default()
+                    },
+                    PageMetadata {
+                        filename: "second.png".into(),
+                        ..Default::default()
+                    },
+                ];
+                draft.set_stitch(0, true).unwrap();
+                archive.write_manifest(&draft).await.unwrap();
+                let mut staged = Vec::new();
+                let mut deleted = Vec::new();
+                let mut removed = Vec::new();
+                for bad_name in [
+                    "../bad.png",
+                    "second.png",
+                    "new.jpg",
+                    "first.png",
+                    "bad\\file.png",
+                ] {
+                    assert!(
+                        stage_page_rename(
+                            &mut archive,
+                            &mut draft,
+                            "first.png",
+                            bad_name,
+                            &mut staged,
+                            &mut deleted,
+                            &mut removed
+                        )
+                        .await
+                        .is_err()
+                    );
+                }
+                assert!(staged.is_empty());
+                assert!(
+                    stage_page_rename(
+                        &mut archive,
+                        &mut draft,
+                        "https://example.com/image.png",
+                        "other.png",
+                        &mut staged,
+                        &mut deleted,
+                        &mut removed,
+                    )
+                    .await
+                    .is_err()
+                );
+                assert_eq!(
+                    stage_page_rename(
+                        &mut archive,
+                        &mut draft,
+                        "first.png",
+                        "cover.png",
+                        &mut staged,
+                        &mut deleted,
+                        &mut removed
+                    )
+                    .await
+                    .unwrap(),
+                    "cover.png"
+                );
+                assert_eq!(draft.pages[0].title, "Cover");
+                assert_eq!(draft.stitches, vec![[1, 2]]);
+                assert!(
+                    archive
+                        .read_archive_asset_sync("first.png")
+                        .unwrap()
+                        .is_some()
+                );
+                assert_eq!(
+                    archive
+                        .read_archive_asset_sync("cover.png")
+                        .unwrap()
+                        .unwrap(),
+                    bytes.get_ref().as_slice()
+                );
+                assert_eq!(
+                    stage_page_rename(
+                        &mut archive,
+                        &mut draft,
+                        "cover.png",
+                        "final.png",
+                        &mut staged,
+                        &mut deleted,
+                        &mut removed,
+                    )
+                    .await
+                    .unwrap(),
+                    "final.png"
+                );
+                if save {
+                    let mut editor = ComicEditor::new(&mut archive, &mut draft);
+                    for source in &deleted {
+                        if let Some(index) = editor
+                            .manifest_mut()
+                            .pages
+                            .iter()
+                            .position(|page| page.filename == *source)
+                        {
+                            editor.manifest_mut().remove_page(index);
+                        }
+                    }
+                    editor.save().await.unwrap();
+                    drop(editor);
+                    cleanup_staged_assets(&mut archive, &draft, &staged, &removed)
+                        .await
+                        .unwrap();
+                    let reopened = ImageArchive::process_with_web_cache(&path, false)
+                        .await
+                        .unwrap();
+                    assert_eq!(reopened.manifest.pages[0].filename, "final.png");
+                    assert_eq!(reopened.manifest.pages[0].title, "Cover");
+                    assert_eq!(reopened.manifest.stitches, vec![[1, 2]]);
+                    assert!(
+                        reopened
+                            .read_archive_asset_sync("first.png")
+                            .unwrap()
+                            .is_none()
+                    );
+                    assert!(
+                        reopened
+                            .read_archive_asset_sync("cover.png")
+                            .unwrap()
+                            .is_none()
+                    );
+                    assert!(
+                        reopened
+                            .read_archive_asset_sync("final.png")
+                            .unwrap()
+                            .is_some()
+                    );
+                } else {
+                    for asset in &staged {
+                        archive.remove_archive_asset(asset).await.unwrap();
+                    }
+                    let reopened = ImageArchive::process_with_web_cache(&path, false)
+                        .await
+                        .unwrap();
+                    assert_eq!(reopened.manifest.pages[0].filename, "first.png");
+                    assert!(
+                        reopened
+                            .read_archive_asset_sync("cover.png")
+                            .unwrap()
+                            .is_none()
+                    );
+                    assert!(
+                        reopened
+                            .read_archive_asset_sync("final.png")
+                            .unwrap()
+                            .is_none()
+                    );
+                    assert!(
+                        reopened
+                            .read_archive_asset_sync("first.png")
+                            .unwrap()
+                            .is_some()
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn discarding_editor_state_isolates_inflight_preview_results() {
@@ -2410,6 +2751,88 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn deleting_pages_selects_previous_or_first_remaining_page() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(2, 2)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        for name in ["first.png", "second.png", "third.png"] {
+            tokio::fs::write(directory.path().join(name), bytes.get_ref())
+                .await
+                .unwrap();
+        }
+        let archive = Arc::new(Mutex::new(
+            ImageArchive::process_with_web_cache(directory.path(), false)
+                .await
+                .unwrap(),
+        ));
+        let ctx = egui::Context::default();
+        let mut state = ManifestEditorState::default();
+        let frame = |state: &mut ManifestEditorState, events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1800.0, 1800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let mut guard = archive.lock().unwrap();
+                        let mut editor = ManifestEditor::new(
+                            &mut guard,
+                            ReadingSettings::default(),
+                            false,
+                            false,
+                            state,
+                        );
+                        futures::executor::block_on(editor.ui(ui)).unwrap();
+                    });
+                },
+            )
+            .drop_without_applying_deltas();
+        };
+        frame(&mut state, vec![]);
+        state.selected_page = Some("second.png".into());
+        state.delete_confirmation = Some("second.png".into());
+        frame(&mut state, vec![key_event(egui::Key::Enter)]);
+        assert_eq!(state.selected_page.as_deref(), Some("first.png"));
+        assert_eq!(state.draft.as_ref().unwrap().pages.len(), 2);
+
+        state.delete_confirmation = Some("first.png".into());
+        let mut release = key_event(egui::Key::Enter);
+        if let egui::Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        frame(&mut state, vec![release]);
+        frame(&mut state, vec![key_event(egui::Key::Enter)]);
+        assert_eq!(state.selected_page.as_deref(), Some("third.png"));
+        assert_eq!(state.draft.as_ref().unwrap().pages.len(), 1);
+
+        state.delete_confirmation = Some("third.png".into());
+        frame(&mut state, vec![key_event(egui::Key::Escape)]);
+        assert_eq!(state.selected_page.as_deref(), Some("third.png"));
+        assert_eq!(state.draft.as_ref().unwrap().pages.len(), 1);
+        state.delete_confirmation = Some("third.png".into());
+        let mut release = key_event(egui::Key::Enter);
+        if let egui::Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        frame(&mut state, vec![release]);
+        frame(&mut state, vec![key_event(egui::Key::Enter)]);
+        assert_eq!(state.selected_page, None);
+        assert!(state.draft.as_ref().unwrap().pages.is_empty());
+        assert_eq!(
+            state.pending_deleted_pages,
+            vec!["second.png", "first.png", "third.png"]
+        );
+        assert!(directory.path().join("first.png").exists());
+    }
+
+    #[tokio::test]
     async fn enter_confirms_deletion_only_after_the_dialog_is_open() {
         let directory = tempfile::tempdir().unwrap();
         let mut bytes = std::io::Cursor::new(Vec::new());
@@ -2638,8 +3061,8 @@ mod tests {
         assert_eq!(errors.len(), 2);
         assert!(errors[0].contains("broken.png"));
         assert!(errors[1].contains("missing"));
-        assert_eq!(staged, vec!["page-0001.png", "page-0002.png"]);
-        assert_eq!(selected.as_deref(), Some("page-0002.png"));
+        assert_eq!(staged, vec!["page_0001.png", "page_0002.png"]);
+        assert_eq!(selected.as_deref(), Some("page_0002.png"));
         assert!(dirty);
         editor.save().await.unwrap();
         let reopened = ImageArchive::process_with_web_cache(&archive_path, false)

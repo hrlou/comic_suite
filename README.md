@@ -157,7 +157,13 @@ Page previews load in the background, with a spinner on each loading page.
 The thumbnail grid also loads previews in the background; a failed preview is
 marked unavailable and retried after a short delay.
 Press Enter to confirm page deletion or CBZ conversion; deleting a page remains
-staged until you save the editor's changes.
+staged until you save the editor's changes. After deleting a page, the editor
+selects the previous page when available, or the next page if the first was
+deleted.
+New local pages share one numbering sequence across image formats, using names
+such as `page_0001.jpg` and `page_0002.gif`. Select a local page to rename its
+filename; renames are staged until saved and keep the original extension.
+URL-backed pages retain their URLs.
 
 RAR and 7z editing is limited to comic details and reading preferences. The
 editor offers conversion to CBZ for page-level controls; the converted CBZ
@@ -173,6 +179,8 @@ also be reassigned under **Controls**. Space in the thumbnail grid still returns
 to image view by default. Existing custom shortcuts are preserved; if Space is
 already assigned to another image-view action, the reset shortcut is assigned
 an available key instead.
+Use the star in the top toolbar to bookmark or unbookmark the open comic; it
+will appear under **Bookmarks** on the home screen.
 To use H/J/K/L for navigation, reassign the directional shortcuts; first
 reassign any conflicting shortcuts, including the default H for Home and K for
 the thumbnail grid. By default, D opens the comic editor and K opens the

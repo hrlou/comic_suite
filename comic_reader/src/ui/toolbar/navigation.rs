@@ -20,6 +20,28 @@ pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
     }
 
     ui.add_enabled_ui(app.archive_path.is_some(), |ui| {
+        if let Some(path) = app.archive_path.as_ref() {
+            let bookmarked = app
+                .config
+                .bookmarks
+                .iter()
+                .any(|bookmark| bookmark == path.to_string_lossy().as_ref());
+            if ui
+                .selectable_label(bookmarked, "\u{f005}")
+                .on_hover_text(if bookmarked {
+                    "Remove comic bookmark"
+                } else {
+                    "Bookmark this comic"
+                })
+                .clicked()
+            {
+                crate::modes::home_mode::toggle_bookmark(
+                    &mut app.config,
+                    path,
+                    app.ui_logger.clone(),
+                );
+            }
+        }
         let direction_label = if app.image_view_mode.right_to_left {
             "\u{f191}"
         } else {

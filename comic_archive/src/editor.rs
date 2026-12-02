@@ -32,6 +32,9 @@ impl<'a> ComicEditor<'a> {
     }
 
     /// Add image bytes to the archive and append their page record to the draft.
+    ///
+    /// Local filenames use a shared page-number sequence across image formats,
+    /// without overwriting existing files.
     pub async fn add_local_page(&mut self, bytes: &[u8]) -> Result<String, ArchiveError> {
         let extension = image_extension(bytes)?;
         let source =
@@ -276,11 +279,34 @@ fn validate_remote_source(source: &str) -> Result<(), ArchiveError> {
 }
 
 fn next_local_page_source(manifest: &Manifest, archive_sources: &[String], ext: &str) -> String {
-    let mut index = 1;
+    let sources = archive_sources
+        .iter()
+        .map(String::as_str)
+        .chain(manifest.pages.iter().map(|page| page.filename.as_str()))
+        .map(|source| {
+            if is_remote_source(source) {
+                source.to_owned()
+            } else {
+                source.to_ascii_lowercase()
+            }
+        })
+        .collect::<std::collections::HashSet<_>>();
+    let occupied_numbers = sources
+        .iter()
+        .filter(|source| !is_remote_source(source))
+        .filter_map(|source| {
+            let stem = Path::new(source).file_stem()?.to_str()?;
+            if Path::new(source).parent()?.as_os_str().is_empty() {
+                stem.strip_prefix("page_")?.parse::<usize>().ok()
+            } else {
+                None
+            }
+        })
+        .collect::<std::collections::HashSet<_>>();
+    let mut index = sources.len() + 1;
     loop {
-        let candidate = format!("page-{index:04}.{ext}");
-        if !archive_sources.contains(&candidate)
-            && !manifest.pages.iter().any(|page| page.filename == candidate)
+        let candidate = format!("page_{index:04}.{ext}");
+        if !occupied_numbers.contains(&index) && !sources.contains(&candidate.to_ascii_lowercase())
         {
             return candidate;
         }
@@ -294,12 +320,90 @@ mod tests {
     use image::{DynamicImage, ImageFormat};
     use std::io::Cursor;
 
+    #[test]
+    fn page_numbering_counts_all_pages_and_avoids_number_collisions() {
+        let manifest = Manifest {
+            pages: vec![
+                PageMetadata {
+                    filename: "page_0001.jpg".into(),
+                    ..Default::default()
+                },
+                PageMetadata {
+                    filename: "page_0005.JPG".into(),
+                    ..Default::default()
+                },
+                PageMetadata {
+                    filename: "https://example.com/image.jpg".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let archive = vec![
+            "page_0001.jpg".into(),
+            "page_0005.JPG".into(),
+            "page_0002.gif".into(),
+        ];
+        assert_eq!(
+            next_local_page_source(&manifest, &archive, "jpg"),
+            "page_0006.jpg"
+        );
+        assert_eq!(
+            next_local_page_source(&manifest, &archive, "gif"),
+            "page_0006.gif"
+        );
+        assert_eq!(
+            next_local_page_source(&manifest, &archive, "png"),
+            "page_0006.png"
+        );
+    }
+
     fn png_image() -> Vec<u8> {
         let mut bytes = Cursor::new(Vec::new());
         DynamicImage::new_rgba8(2, 2)
             .write_to(&mut bytes, ImageFormat::Png)
             .unwrap();
         bytes.into_inner()
+    }
+
+    #[tokio::test]
+    async fn local_page_imports_use_shared_sequence_across_formats() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_path = directory.path().join("comic.cbz");
+        create_cbz(&source_path).unwrap();
+        let mut archive = ImageArchive::process_with_web_cache(&source_path, false)
+            .await
+            .unwrap();
+        let mut draft = archive.manifest.clone();
+        let image = DynamicImage::new_rgb8(2, 2);
+        let encode = |format| {
+            let mut bytes = Cursor::new(Vec::new());
+            image.write_to(&mut bytes, format).unwrap();
+            bytes.into_inner()
+        };
+        let jpeg = encode(ImageFormat::Jpeg);
+        let gif = encode(ImageFormat::Gif);
+        let png = encode(ImageFormat::Png);
+        let mut editor = ComicEditor::new(&mut archive, &mut draft);
+        assert_eq!(editor.add_local_page(&png).await.unwrap(), "page_0001.png");
+        assert_eq!(editor.add_local_page(&png).await.unwrap(), "page_0002.png");
+        assert_eq!(editor.add_local_page(&jpeg).await.unwrap(), "page_0003.jpg");
+        assert_eq!(editor.add_local_page(&png).await.unwrap(), "page_0004.png");
+        assert_eq!(editor.add_local_page(&gif).await.unwrap(), "page_0005.gif");
+        editor.save().await.unwrap();
+        let reopened = ImageArchive::process_with_web_cache(&source_path, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened.list_images(),
+            vec![
+                "page_0001.png",
+                "page_0002.png",
+                "page_0003.jpg",
+                "page_0004.png",
+                "page_0005.gif"
+            ]
+        );
     }
 
     #[tokio::test]
@@ -316,7 +420,7 @@ mod tests {
             let mut editor = ComicEditor::new(&mut archive, &mut draft);
             assert_eq!(
                 editor.add_local_page(&png_image()).await.unwrap(),
-                "page-0001.png"
+                "page_0001.png"
             );
             editor.manifest_mut().pages[0].title = "Cover".to_owned();
             editor.save().await.unwrap();
