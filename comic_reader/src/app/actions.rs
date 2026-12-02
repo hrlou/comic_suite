@@ -124,7 +124,11 @@ impl CBZViewerApp {
             let current_page = self.current_page;
             let total_pages = self.total_pages;
             let paired_page = self.image_view_mode.paired_page(current_page, total_pages);
-            let force_pair = self.image_view_mode.spread_mode == SpreadMode::Custom;
+            let force_pair = self.image_view_mode.spread_mode == SpreadMode::Custom
+                || self
+                    .image_view_mode
+                    .inspection_pair
+                    .is_some_and(|(first, _)| first == current_page);
             let first_on_left = !self.image_view_mode.right_to_left;
             // Spawn a background task to avoid blocking the UI
             tokio::spawn(async move {

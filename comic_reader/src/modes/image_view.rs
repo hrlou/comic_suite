@@ -18,6 +18,7 @@ pub(crate) struct ImageViewMode {
     pub(crate) spread_alignment: SpreadAlignment,
     pub(crate) aligned_spreads: CustomSpreadLayout,
     pub(crate) custom_spreads: CustomSpreadLayout,
+    pub(crate) inspection_pair: Option<(usize, usize)>,
     pub(crate) right_to_left: bool,
     pub(crate) has_initialised_zoom: bool,
 }
@@ -35,6 +36,7 @@ impl ImageViewMode {
             spread_alignment: SpreadAlignment::default(),
             aligned_spreads: CustomSpreadLayout::default(),
             custom_spreads: CustomSpreadLayout::default(),
+            inspection_pair: None,
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
             has_initialised_zoom: false,
         }
@@ -64,6 +66,11 @@ impl ImageViewMode {
     }
 
     pub(crate) fn paired_page(&self, page: usize, total_pages: usize) -> Option<usize> {
+        if let Some((first, second)) = self.inspection_pair
+            && page == first
+        {
+            return (second < total_pages).then_some(second);
+        }
         if !self.double_page_mode {
             return None;
         }
@@ -188,16 +195,27 @@ impl ImageViewMode {
             }
 
             if !self.has_initialised_zoom
+                && !(self.inspection_pair.is_some() && second_page.is_some() && loaded2.is_none())
                 && let Some(loaded) = &loaded1
             {
-                self.reset_zoom(image_area, loaded);
+                if self.inspection_pair.is_some() && should_pair {
+                    let avail = image_area.size();
+                    self.zoom = ((avail.x - PAGE_MARGIN_SIZE as f32).max(0.0)
+                        / total_size.0 as f32)
+                        .min(avail.y / total_size.1 as f32)
+                        .min(1.0);
+                    self.pan_offset = Vec2::ZERO;
+                    self.has_initialised_zoom = true;
+                } else {
+                    self.reset_zoom(image_area, loaded);
+                }
             }
 
             if total_size.0 > 0 && total_size.1 > 0 {
                 clamp_pan(self, total_size, image_area);
             }
 
-            if self.double_page_mode {
+            if self.double_page_mode || second_page.is_some() {
                 if should_pair && let (Some(l1), Some(l2)) = (&loaded1, &loaded2) {
                     draw_dual_page(
                         ui,
@@ -266,9 +284,97 @@ fn horizontal_page_action(
 
 #[cfg(test)]
 mod tests {
-    use super::{can_render_pair, horizontal_page_action};
+    use super::{ImageViewMode, can_render_pair, horizontal_page_action};
     use crate::{cache::image_cache::PageImage, modes::ModeAction, prelude::LoadedPage};
     use image::{DynamicImage, RgbaImage};
+
+    #[test]
+    fn inspection_renders_both_pages_in_rtl_order_with_their_own_sizes() {
+        let ctx = egui::Context::default();
+        let cache = crate::cache::image_cache::new_image_cache(4);
+        {
+            let mut images = cache.lock().unwrap();
+            for (index, width, height) in [(2, 200, 100), (0, 100, 200)] {
+                images.put(
+                    index,
+                    LoadedPage {
+                        index,
+                        filename: format!("{index}.png"),
+                        image: PageImage::Static(DynamicImage::new_rgba8(width, height)),
+                    },
+                );
+            }
+        }
+        let mut mode = ImageViewMode::new();
+        mode.double_page_mode = false;
+        mode.inspection_pair = Some((2, 0));
+        mode.right_to_left = true;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                mode.show(ui, cache.clone(), 2, 3, true);
+            },
+        );
+        let texture = |size| {
+            output
+                .textures_delta
+                .set
+                .iter()
+                .find(|(_, deltas)| deltas.iter().any(|delta| delta.image.resolution() == size))
+                .map(|(id, _)| *id)
+                .unwrap()
+        };
+        let first = texture([200, 100]);
+        let second = texture([100, 200]);
+        output.textures_delta.clear();
+        let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+        let bounds = |texture_id| {
+            let mesh = primitives
+                .iter()
+                .find_map(|primitive| match &primitive.primitive {
+                    egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture_id => {
+                        Some(mesh)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            egui::Rect::from_min_max(
+                egui::pos2(
+                    mesh.vertices
+                        .iter()
+                        .map(|vertex| vertex.pos.x)
+                        .fold(f32::INFINITY, f32::min),
+                    mesh.vertices
+                        .iter()
+                        .map(|vertex| vertex.pos.y)
+                        .fold(f32::INFINITY, f32::min),
+                ),
+                egui::pos2(
+                    mesh.vertices
+                        .iter()
+                        .map(|vertex| vertex.pos.x)
+                        .fold(f32::NEG_INFINITY, f32::max),
+                    mesh.vertices
+                        .iter()
+                        .map(|vertex| vertex.pos.y)
+                        .fold(f32::NEG_INFINITY, f32::max),
+                ),
+            )
+        };
+        let first_rect = bounds(first);
+        let second_rect = bounds(second);
+        assert!(second_rect.right() <= first_rect.left() + 1.1);
+        assert!((first_rect.width() - 200.0).abs() <= 1.1);
+        assert!((first_rect.height() - 100.0).abs() <= 1.1);
+        assert!((second_rect.width() - 100.0).abs() <= 1.1);
+        assert!((second_rect.height() - 200.0).abs() <= 1.1);
+    }
 
     #[test]
     fn horizontal_page_keys_follow_reading_direction() {

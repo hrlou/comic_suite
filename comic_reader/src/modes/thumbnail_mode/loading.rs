@@ -91,11 +91,13 @@ pub(super) fn ensure_thumbnail_loaded(
         };
         let lru_filename = filename.clone();
         let result = tokio::task::spawn_blocking(move || {
-            let mut guard = archive.lock().unwrap();
-            let image_data = if remote_page {
-                guard.generate_thumbnail_sync(&filename).ok()?
-            } else {
-                guard.backend.read_image_by_name_sync(&filename).ok()?
+            let image_data = {
+                let mut guard = archive.lock().unwrap();
+                if remote_page {
+                    guard.generate_thumbnail_sync(&filename).ok()?
+                } else {
+                    guard.backend.read_image_by_name_sync(&filename).ok()?
+                }
             };
             let image = decode_thumbnail_image(&image_data)?;
             let thumbnail = if remote_page {

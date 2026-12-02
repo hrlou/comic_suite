@@ -150,7 +150,11 @@ behavior, compatibility, and supported fields are documented in the
 Use **Tools → Edit Comic** in the reader to add local pages, download images
 from URLs, add URL-backed pages, manage local snapshots, and edit metadata,
 reading preferences, page notes and tags, and page order. Changes are staged
-until **Save Changes** is clicked.
+until **Save Changes** is clicked. Select a page and press Enter (or the
+configured **Open selected item** shortcut) to inspect it. Stitched pages are
+shown together; newly added pages must be saved before inspection.
+Press Enter to confirm page deletion or CBZ conversion; deleting a page remains
+staged until you save the editor's changes.
 
 RAR and 7z editing is limited to comic details and reading preferences. The
 editor offers conversion to CBZ for page-level controls; the converted CBZ

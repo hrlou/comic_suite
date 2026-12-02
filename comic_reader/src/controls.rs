@@ -79,7 +79,7 @@ control_actions! {
     Right => right, "Navigate right", ArrowRight, Modifiers::NONE, ALL;
     Up => up, "Navigate up", ArrowUp, Modifiers::NONE, HOME | FOLDER | GRID | EDITOR;
     Down => down, "Navigate down", ArrowDown, Modifiers::NONE, HOME | FOLDER | GRID | EDITOR;
-    Select => select, "Open selected item", Enter, Modifiers::NONE, HOME | FOLDER | GRID;
+    Select => select, "Open selected item", Enter, Modifiers::NONE, HOME | FOLDER | GRID | EDITOR;
     Back => back, "Back / close inspection", Escape, Modifiers::NONE, FOLDER | IMAGE | GRID;
     ToggleGrid => toggle_grid, "Toggle thumbnail grid", Space, Modifiers::NONE, IMAGE | GRID;
     ParentFolder => parent_folder, "Parent folder", Backspace, Modifiers::NONE, FOLDER;
@@ -275,8 +275,13 @@ mod tests {
                 .is_err()
         );
         assert_eq!(controls.binding(ControlAction::Left).key, Key::ArrowLeft);
+        assert!(
+            controls
+                .assign(ControlAction::DeletePage, Key::Enter, Modifiers::NONE)
+                .is_err()
+        );
         controls
-            .assign(ControlAction::DeletePage, Key::Enter, Modifiers::NONE)
+            .assign(ControlAction::DeletePage, Key::Escape, Modifiers::NONE)
             .unwrap();
         let windows_ctrl = Modifiers {
             ctrl: true,

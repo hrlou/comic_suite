@@ -215,17 +215,22 @@ pub fn draw_dual_page(
     if let (Some(disp_size2), Some(handle2)) = (disp_size2, handle2) {
         let total_width = disp_size1.x + disp_size2.x + margin;
         let left_start = center.x - total_width * 0.5;
+        let (left_size, right_size) = if left_first {
+            (disp_size1, disp_size2)
+        } else {
+            (disp_size2, disp_size1)
+        };
 
         let rect_left = egui::Rect::from_min_size(
-            egui::pos2(left_start, center.y - disp_size1.y * 0.5),
-            disp_size1,
+            egui::pos2(left_start, center.y - left_size.y * 0.5),
+            left_size,
         );
         let rect_right = egui::Rect::from_min_size(
             egui::pos2(
-                left_start + disp_size1.x + margin,
-                center.y - disp_size2.y * 0.5,
+                left_start + left_size.x + margin,
+                center.y - right_size.y * 0.5,
             ),
-            disp_size2,
+            right_size,
         );
 
         if left_first {

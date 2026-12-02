@@ -25,6 +25,8 @@ impl CBZViewerApp {
             .cloned();
         let mut editor_action = crate::ui::manifest_editor::ManifestEditorAction::Continue;
         let mut inspect_page = None;
+        let mut archive_reading = None;
+        let mut saved_filenames = None;
         egui::CentralPanel::default().show(ui, |ui| {
             if !self.loading_pages.lock().unwrap().is_empty() {
                 ui.centered_and_justified(|ui| {
@@ -37,9 +39,22 @@ impl CBZViewerApp {
                 return;
             };
             let preview_archive = archive_mutex.clone();
-            let Ok(mut archive) = archive_mutex.try_lock() else {
-                ui.centered_and_justified(|ui| ui.label("Comic is busy. Please try again."));
-                return;
+            let mut archive = match archive_mutex.try_lock() {
+                Ok(archive) => archive,
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    ui.centered_and_justified(|ui| {
+                        ui.spinner();
+                        ui.label("Waiting for comic data...");
+                    });
+                    ctx.request_repaint_after(std::time::Duration::from_millis(50));
+                    return;
+                }
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    ui.centered_and_justified(|ui| {
+                        ui.colored_label(ui.visuals().error_fg_color, "Comic archive lock failed.");
+                    });
+                    return;
+                }
             };
 
             let mut editor = ManifestEditor::new(
@@ -58,20 +73,26 @@ impl CBZViewerApp {
                     }
                 }
             }
+            if matches!(
+                editor_action,
+                crate::ui::manifest_editor::ManifestEditorAction::Saved
+                    | crate::ui::manifest_editor::ManifestEditorAction::SavedAndExit
+            ) {
+                let filenames = archive.list_images();
+                let spreads = crate::modes::CustomSpreadLayout::from_manifest(
+                    &filenames,
+                    &archive.manifest.stitches,
+                );
+                saved_filenames = Some((filenames, spreads));
+            }
+            archive_reading = archive.manifest.reading;
         });
 
         match editor_action {
             action @ (crate::ui::manifest_editor::ManifestEditorAction::Saved
             | crate::ui::manifest_editor::ManifestEditorAction::SavedAndExit) => {
-                if let Some(archive) = &self.archive
-                    && let Ok(archive) = archive.lock()
-                {
-                    let filenames = archive.list_images();
-                    self.image_view_mode.custom_spreads =
-                        crate::modes::CustomSpreadLayout::from_manifest(
-                            &filenames,
-                            &archive.manifest.stitches,
-                        );
+                if let Some((filenames, spreads)) = saved_filenames {
+                    self.image_view_mode.custom_spreads = spreads;
                     self.current_page = current_filename
                         .as_ref()
                         .and_then(|filename| filenames.iter().position(|name| name == filename))
@@ -101,18 +122,13 @@ impl CBZViewerApp {
             crate::ui::manifest_editor::ManifestEditorAction::Exit => {
                 self.mode = crate::modes::ReaderMode::ImageView;
             }
-            crate::ui::manifest_editor::ManifestEditorAction::Inspect(source) => {
-                inspect_page = Some(source);
+            crate::ui::manifest_editor::ManifestEditorAction::Inspect(first, second) => {
+                inspect_page = Some((first, second));
             }
             crate::ui::manifest_editor::ManifestEditorAction::Continue => {}
         }
 
-        if let Some(reading) = self.archive.as_ref().and_then(|archive| {
-            archive
-                .lock()
-                .ok()
-                .and_then(|archive| archive.manifest.reading)
-        }) {
+        if let Some(reading) = archive_reading {
             let layout_changed = self.image_view_mode.double_page_mode != reading.dual_page_mode
                 || self.image_view_mode.spread_mode != reading.spread_mode
                 || self.image_view_mode.spread_alignment != reading.spread_alignment;
@@ -137,14 +153,19 @@ impl CBZViewerApp {
             }
         }
 
-        if let Some(source) = inspect_page {
-            self.inspect_editor_source(ctx, &source);
+        if let Some((first, second)) = inspect_page {
+            self.inspect_editor_source(ctx, &first, second.as_deref());
         }
     }
 
-    fn inspect_editor_source(&mut self, ctx: &egui::Context, source: &str) {
-        if let Some(page) = inspection_page_index(self.filenames.as_deref(), source) {
-            self.inspect_editor_page(page);
+    fn inspect_editor_source(&mut self, ctx: &egui::Context, source: &str, second: Option<&str>) {
+        let first = inspection_page_index(self.filenames.as_deref(), source);
+        let pair = match second {
+            Some(source) => inspection_page_index(self.filenames.as_deref(), source).map(Some),
+            None => Some(None),
+        };
+        if let (Some(page), Some(pair)) = (first, pair) {
+            self.inspect_editor_page(page, pair);
         } else {
             if let Ok(mut logger) = self.ui_logger.lock() {
                 logger.warn("Save Changes before inspecting this page.", None);
@@ -163,6 +184,10 @@ impl CBZViewerApp {
                     toolbar::ui_tools(self, ui);
                     toolbar::ui_help(self, ui);
                 });
+                if self.archive_loading() {
+                    ui.spinner();
+                    ui.label("Opening comic...");
+                }
                 ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .add(
@@ -239,6 +264,33 @@ mod tests {
     use crate::modes::ReaderMode;
     use crate::ui::log::UiLogLevel;
 
+    #[tokio::test]
+    async fn editor_frame_does_not_wait_for_busy_archive() {
+        let directory = tempfile::tempdir().unwrap();
+        let archive = std::sync::Arc::new(std::sync::Mutex::new(
+            crate::prelude::ImageArchive::process_with_web_cache(directory.path(), false)
+                .await
+                .unwrap(),
+        ));
+        let guard = archive.lock().unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let mut app = CBZViewerApp::default();
+        app.mode = ReaderMode::ComicEditor;
+        app.archive = Some(archive.clone());
+        let thread = std::thread::spawn(move || {
+            let ctx = egui::Context::default();
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                app.display_manifest_editor(ui);
+            })
+            .drop_without_applying_deltas();
+            sender.send(()).unwrap();
+        });
+        let result = receiver.recv_timeout(std::time::Duration::from_secs(2));
+        drop(guard);
+        thread.join().unwrap();
+        assert!(result.is_ok(), "editor waited for a busy archive");
+    }
+
     #[test]
     fn inspection_resolves_saved_source_even_when_draft_order_changes() {
         let filenames = vec!["first.png".to_owned(), "second.png".to_owned()];
@@ -255,7 +307,7 @@ mod tests {
         let mut app = CBZViewerApp::default();
         app.mode = ReaderMode::ComicEditor;
         app.filenames = Some(vec!["saved.png".to_owned()]);
-        app.inspect_editor_source(&egui::Context::default(), "new.png");
+        app.inspect_editor_source(&egui::Context::default(), "new.png", None);
 
         assert_eq!(app.mode, ReaderMode::ComicEditor);
         let logger = app.ui_logger.lock().unwrap();
@@ -265,5 +317,30 @@ mod tests {
                 if message == "Save Changes before inspecting this page."
         ));
         assert_eq!(logger.timeout_override, None);
+    }
+
+    #[test]
+    fn inspection_resolves_both_stitched_sources_and_rejects_unsaved_partner() {
+        let mut app = CBZViewerApp::default();
+        app.mode = ReaderMode::ComicEditor;
+        app.filenames = Some(vec![
+            "first.png".into(),
+            "second.png".into(),
+            "third.png".into(),
+        ]);
+        app.total_pages = 3;
+        let ctx = egui::Context::default();
+        app.inspect_editor_source(&ctx, "third.png", Some("first.png"));
+        assert_eq!(app.mode, ReaderMode::ImageView);
+        assert_eq!(app.current_page, 2);
+        assert_eq!(app.image_view_mode.paired_page(2, 3), Some(0));
+        app.mode = ReaderMode::ComicEditor;
+        app.inspect_editor_source(&ctx, "first.png", Some("new.png"));
+        assert_eq!(app.mode, ReaderMode::ComicEditor);
+        assert!(matches!(
+            &app.ui_logger.lock().unwrap().message,
+            Some((message, UiLogLevel::Warning))
+                if message == "Save Changes before inspecting this page."
+        ));
     }
 }

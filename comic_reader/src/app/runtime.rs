@@ -10,7 +10,12 @@ impl eframe::App for CBZViewerApp {
         let ctx = &ctx;
         use crate::controls::ControlAction;
         crate::controls::set_context_controls(ctx, &self.config.controls);
-        if self.mode != ReaderMode::Settings && !ctx.egui_wants_keyboard_input() {
+        let editor_dialog_open =
+            self.mode == ReaderMode::ComicEditor && self.manifest_editor_state.has_open_dialog();
+        if self.mode != ReaderMode::Settings
+            && !editor_dialog_open
+            && !ctx.egui_wants_keyboard_input()
+        {
             if self.config.controls.consume(ctx, ControlAction::Home) {
                 self.mode = ReaderMode::Home;
             } else if self.config.controls.consume(ctx, ControlAction::Browse) {
@@ -25,6 +30,7 @@ impl eframe::App for CBZViewerApp {
         }
 
         if self.mode != ReaderMode::Settings
+            && !editor_dialog_open
             && self.archive_path.is_some()
             && !ctx.egui_wants_keyboard_input()
         {
@@ -37,6 +43,7 @@ impl eframe::App for CBZViewerApp {
         }
 
         if self.mode != ReaderMode::Settings
+            && !editor_dialog_open
             && (!ctx.egui_wants_keyboard_input()
                 || self
                     .config
@@ -62,13 +69,7 @@ impl eframe::App for CBZViewerApp {
             }
         });
 
-        if let Some(path) = self.new_page.take() {
-            if let Err(error) = futures::executor::block_on(self.load_new_file(path)) {
-                if let Ok(mut logger) = self.ui_logger.lock() {
-                    logger.error(format!("Failed to load file: {error}"), None);
-                }
-            }
-        }
+        self.update_archive_loading(ctx);
 
         self.update_window_title(ctx);
         if self.mode == ReaderMode::FolderBrowser {
@@ -83,6 +84,7 @@ impl eframe::App for CBZViewerApp {
         }
         if self.mode != ReaderMode::ImageView && self.mode != ReaderMode::Settings {
             self.inspection_return = None;
+            self.image_view_mode.inspection_pair = None;
         }
 
         if self.last_displayed_mode != self.mode {
@@ -165,6 +167,61 @@ impl eframe::App for CBZViewerApp {
 }
 
 impl CBZViewerApp {
+    fn update_archive_loading(&mut self, ctx: &egui::Context) {
+        if let Some(path) = self.new_page.take() {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let load_path = path.clone();
+            let repaint = ctx.clone();
+            let runtime = tokio::runtime::Handle::current();
+            let worker = tokio::task::spawn_blocking(move || {
+                runtime
+                    .block_on(ImageArchive::process_with_web_cache(&load_path, false))
+                    .map_err(AppError::from)
+                    .map(|archive| {
+                        let filenames = archive.list_images();
+                        (archive, filenames)
+                    })
+            });
+            tokio::spawn(async move {
+                let result = worker.await.unwrap_or_else(|error| {
+                    Err(AppError::Other(format!(
+                        "Archive loading task failed: {error}"
+                    )))
+                });
+                let _ = sender.send(result);
+                repaint.request_repaint();
+            });
+            self.pending_archive_load = Some(super::PendingArchiveLoad {
+                path,
+                open_editor: std::mem::take(&mut self.open_editor_on_load),
+                receiver,
+            });
+        }
+
+        let Some(pending) = &self.pending_archive_load else {
+            return;
+        };
+        let result = match pending.receiver.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(AppError::Other(
+                "Archive loading task stopped unexpectedly".into(),
+            )),
+        };
+        let pending = self.pending_archive_load.take().expect("load was pending");
+        match result {
+            Ok((archive, filenames)) => {
+                self.open_editor_on_load = pending.open_editor;
+                self.apply_loaded_file(pending.path, archive, filenames);
+            }
+            Err(error) => {
+                if let Ok(mut logger) = self.ui_logger.lock() {
+                    logger.error(format!("Failed to load file: {error}"), None);
+                }
+            }
+        }
+    }
+
     fn handle_editor_and_thumbnail_shortcuts(&mut self, ctx: &egui::Context) {
         use crate::controls::ControlAction;
         if self.archive_path.is_none()
@@ -206,6 +263,49 @@ impl CBZViewerApp {
 mod tests {
     use super::*;
     use crate::controls::ControlAction;
+
+    #[tokio::test]
+    async fn archive_loading_runs_in_background_and_reports_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = CBZViewerApp::default();
+        app.new_page = Some(directory.path().to_path_buf());
+        app.open_editor_on_load = true;
+        let ctx = egui::Context::default();
+        app.update_archive_loading(&ctx);
+        assert!(app.archive_loading());
+        let pending = app.pending_archive_load.take().unwrap();
+        assert!(pending.open_editor);
+        let (archive, filenames) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                match pending.receiver.try_recv() {
+                    Ok(result) => break result,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => tokio::task::yield_now().await,
+                    Err(error) => panic!("archive loading channel failed: {error}"),
+                }
+            }
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(archive.path, directory.path());
+        assert!(filenames.is_empty());
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        sender
+            .send(Err(AppError::Other("test failure".into())))
+            .unwrap();
+        app.pending_archive_load = Some(super::super::PendingArchiveLoad {
+            path: directory.path().to_path_buf(),
+            open_editor: false,
+            receiver,
+        });
+        app.update_archive_loading(&ctx);
+        assert!(!app.archive_loading());
+        assert!(matches!(
+            &app.ui_logger.lock().unwrap().message,
+            Some((message, crate::ui::log::UiLogLevel::Error)) if message.contains("test failure")
+        ));
+    }
 
     fn press(app: &mut CBZViewerApp, key: egui::Key, focused: bool) {
         let ctx = egui::Context::default();

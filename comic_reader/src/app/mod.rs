@@ -39,6 +39,12 @@ struct InspectionReturnState {
     double_page_mode: bool,
 }
 
+struct PendingArchiveLoad {
+    path: PathBuf,
+    open_editor: bool,
+    receiver: std::sync::mpsc::Receiver<Result<(ImageArchive, Vec<String>), AppError>>,
+}
+
 /// The main application struct, holding all state.
 pub struct CBZViewerApp {
     pub(crate) archive_path: Option<PathBuf>,
@@ -75,6 +81,7 @@ pub struct CBZViewerApp {
     pub(crate) has_remote_pages: bool,
     pub(crate) total_pages: usize,
     pub(crate) new_page: Option<PathBuf>,
+    pending_archive_load: Option<PendingArchiveLoad>,
     pub(crate) show_debug_menu: bool,
     pub(crate) slideshow_mode: bool,
     pub(crate) slideshow_last_tick: std::time::Instant,
@@ -119,6 +126,7 @@ impl Default for CBZViewerApp {
             has_remote_pages: false,
             total_pages: 0,
             new_page: None,
+            pending_archive_load: None,
             show_debug_menu: false,
             slideshow_mode: false,
             slideshow_last_tick: std::time::Instant::now(),
@@ -129,6 +137,10 @@ impl Default for CBZViewerApp {
 }
 
 impl CBZViewerApp {
+    pub(crate) fn archive_loading(&self) -> bool {
+        self.pending_archive_load.is_some()
+    }
+
     pub(crate) fn toggle_settings(&mut self) {
         if self.mode == ReaderMode::Settings {
             self.mode = self.settings_return_mode;
@@ -140,13 +152,14 @@ impl CBZViewerApp {
         }
     }
 
-    pub(crate) fn inspect_editor_page(&mut self, page: usize) {
+    pub(crate) fn inspect_editor_page(&mut self, page: usize, second_page: Option<usize>) {
         self.inspection_return = Some(InspectionReturnState {
             current_page: self.current_page,
             double_page_mode: self.image_view_mode.double_page_mode,
         });
         self.current_page = page;
         self.image_view_mode.double_page_mode = false;
+        self.image_view_mode.inspection_pair = second_page.map(|second| (page, second));
         self.image_view_mode.on_page_changed();
         self.mode = ReaderMode::ImageView;
     }
@@ -167,6 +180,7 @@ impl CBZViewerApp {
         };
         self.current_page = previous.current_page;
         self.image_view_mode.double_page_mode = previous.double_page_mode;
+        self.image_view_mode.inspection_pair = None;
         self.image_view_mode.on_page_changed();
         self.mode = ReaderMode::ComicEditor;
         true
@@ -202,7 +216,7 @@ impl CBZViewerApp {
                 .map(std::path::Path::new),
         );
         if let Some(path) = path {
-            let _ = futures::executor::block_on(app.load_new_file(path));
+            app.new_page = Some(path);
         }
         #[cfg(feature = "7z")]
         {
@@ -330,7 +344,7 @@ mod tests {
     fn settings_returns_to_previous_mode_and_preserves_inspection() {
         let mut app = CBZViewerApp::default();
         app.mode = ReaderMode::ComicEditor;
-        app.inspect_editor_page(2);
+        app.inspect_editor_page(2, None);
         app.toggle_settings();
         assert_eq!(app.mode, ReaderMode::Settings);
         app.toggle_settings();
@@ -355,7 +369,7 @@ mod tests {
             )
             .unwrap();
         app.mode = ReaderMode::ComicEditor;
-        app.inspect_editor_page(2);
+        app.inspect_editor_page(2, None);
         let ctx = egui::Context::default();
         let input = egui::RawInput {
             events: vec![egui::Event::Key {
@@ -395,10 +409,11 @@ mod tests {
         app.mode = ReaderMode::ComicEditor;
         app.current_page = 3;
         app.image_view_mode.double_page_mode = true;
-        app.inspect_editor_page(7);
+        app.inspect_editor_page(7, Some(8));
         assert_eq!(app.mode, ReaderMode::ImageView);
         assert_eq!(app.current_page, 7);
         assert!(!app.image_view_mode.double_page_mode);
+        assert_eq!(app.image_view_mode.paired_page(7, 9), Some(8));
 
         ctx.run_pass(escape_input(), |ctx| {
             assert!(app.return_from_inspection_on_back(ctx));
@@ -409,6 +424,7 @@ mod tests {
         assert_eq!(app.mode, ReaderMode::ComicEditor);
         assert_eq!(app.current_page, 3);
         assert!(app.image_view_mode.double_page_mode);
+        assert!(app.image_view_mode.inspection_pair.is_none());
         assert!(app.inspection_return.is_none());
     }
 

@@ -61,7 +61,7 @@ pub enum ManifestEditorAction {
     Continue,
     Saved,
     SavedAndExit,
-    Inspect(String),
+    Inspect(String, Option<String>),
     Convert,
     Exit,
 }
@@ -97,7 +97,7 @@ impl AddPageAction {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PageEditAction {
     Inspect,
     MoveUp,
@@ -171,6 +171,8 @@ impl<'a> ManifestEditor<'a> {
     }
 
     pub async fn ui(&mut self, ui: &mut Ui) -> Result<ManifestEditorAction, AppError> {
+        let delete_confirmation_was_open = self.state.delete_confirmation.is_some();
+        let conversion_confirmation_was_open = self.state.conversion_confirmation;
         if self.state.draft.is_none() {
             let mut draft = self.archive.manifest.clone();
             let mut filenames = self.archive.backend.list_images();
@@ -521,7 +523,7 @@ impl<'a> ManifestEditor<'a> {
                         || self.state.conversion_confirmation
                         || self.state.url_dialog.is_some()
                         || self.state.manifest_text_editor_open;
-                    let (scroll_to_position, keyboard_delete) = handle_page_grid_input(
+                    let (scroll_to_position, keyboard_action) = handle_page_grid_input(
                         ui.ctx(),
                         manifest,
                         &visible_pages,
@@ -530,8 +532,8 @@ impl<'a> ManifestEditor<'a> {
                         reading_right_to_left,
                         shortcuts_blocked,
                     );
-                    if let Some(page_index) = keyboard_delete {
-                        requested_page_action = Some((page_index, PageEditAction::Delete));
+                    if let Some(action) = keyboard_action {
+                        requested_page_action = Some(action);
                     }
                     let scroll_area = egui::ScrollArea::vertical()
                         .id_salt("comic_editor_page_grid_scroll")
@@ -947,6 +949,9 @@ impl<'a> ManifestEditor<'a> {
                     }
                 },
             );
+            if !confirm && !cancel && delete_confirmation_was_open {
+                confirm = confirmation_enter_pressed(ui.ctx());
+            }
             if confirm {
                 if let Some(index) = manifest
                     .pages
@@ -1159,8 +1164,14 @@ impl<'a> ManifestEditor<'a> {
                             cancel = true;
                         }
                     });
+                    if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                        cancel = true;
+                    }
                 },
             );
+            if !convert && !cancel && conversion_confirmation_was_open {
+                convert = confirmation_enter_pressed(ui.ctx());
+            }
             if convert {
                 self.state.conversion_confirmation = false;
                 conversion_requested = true;
@@ -1362,7 +1373,8 @@ impl<'a> ManifestEditor<'a> {
         }
 
         if let Some(source) = inspect_page {
-            return Ok(ManifestEditorAction::Inspect(source));
+            let (first, second) = inspection_sources(manifest, &source);
+            return Ok(ManifestEditorAction::Inspect(first, second));
         }
 
         if exit {
@@ -1432,6 +1444,27 @@ fn centered_overlay(
         });
 }
 
+fn confirmation_enter_pressed(ctx: &Context) -> bool {
+    if ctx.text_edit_focused() || ctx.any_popup_open() {
+        return false;
+    }
+    let pressed = ctx.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    modifiers,
+                    pressed: true,
+                    repeat: false,
+                    ..
+                } if modifiers.matches_exact(egui::Modifiers::NONE)
+            )
+        })
+    });
+    pressed && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+}
+
 fn checkbox_field(ui: &mut Ui, label: &str, value: &mut bool, enabled: bool) -> bool {
     ui.add_enabled_ui(enabled, |ui| {
         ui.horizontal(|ui| {
@@ -1456,6 +1489,25 @@ fn enable_custom_spread_mode(reading: &mut ReadingSettings) {
     reading.spread_mode = SpreadMode::Custom;
 }
 
+fn inspection_sources(manifest: &Manifest, source: &str) -> (String, Option<String>) {
+    let filenames: Vec<_> = manifest
+        .pages
+        .iter()
+        .map(|page| page.filename.clone())
+        .collect();
+    let Some(page) = filenames.iter().position(|filename| filename == source) else {
+        return (source.to_owned(), None);
+    };
+    let layout = crate::modes::CustomSpreadLayout::from_manifest(&filenames, &manifest.stitches);
+    let first = layout.spread_start(page);
+    (
+        filenames[first].clone(),
+        layout
+            .second_page(first)
+            .map(|second| filenames[second].clone()),
+    )
+}
+
 fn handle_page_grid_input(
     ctx: &Context,
     manifest: &Manifest,
@@ -1464,7 +1516,7 @@ fn handle_page_grid_input(
     columns: usize,
     right_to_left: bool,
     shortcuts_blocked: bool,
-) -> (Option<usize>, Option<usize>) {
+) -> (Option<usize>, Option<(usize, PageEditAction)>) {
     if shortcuts_blocked
         || ctx.egui_wants_keyboard_input()
         || ctx.any_popup_open()
@@ -1474,12 +1526,13 @@ fn handle_page_grid_input(
     }
 
     use crate::controls::{ControlAction, pressed};
-    let (left, right, up, down, delete) = (
+    let (left, right, up, down, delete, select) = (
         pressed(ctx, ControlAction::Left),
         pressed(ctx, ControlAction::Right),
         pressed(ctx, ControlAction::Up),
         pressed(ctx, ControlAction::Down),
         pressed(ctx, ControlAction::DeletePage),
+        pressed(ctx, ControlAction::Select),
     );
     let current = selected_page.as_deref().and_then(|selected| {
         visible_pages
@@ -1504,7 +1557,15 @@ fn handle_page_grid_input(
             return (Some(next), None);
         }
     } else if delete {
-        return (None, current.map(|position| visible_pages[position]));
+        return (
+            None,
+            current.map(|position| (visible_pages[position], PageEditAction::Delete)),
+        );
+    } else if select {
+        return (
+            None,
+            current.map(|position| (visible_pages[position], PageEditAction::Inspect)),
+        );
     }
     (None, None)
 }
@@ -1643,12 +1704,23 @@ fn draw_page_preview(
         tokio::spawn(async move {
             let image_filename = filename.clone();
             let result = tokio::task::spawn_blocking(move || {
-                let mut archive = archive
-                    .lock()
-                    .map_err(|error| format!("Could not lock archive: {error}"))?;
-                let bytes = archive
-                    .generate_thumbnail_sync(&image_filename)
-                    .map_err(|error| format!("Could not generate page thumbnail: {error}"))?;
+                let bytes = {
+                    let mut archive = archive
+                        .lock()
+                        .map_err(|error| format!("Could not lock archive: {error}"))?;
+                    if crate::prelude::is_remote_source(&image_filename) {
+                        archive
+                            .generate_thumbnail_sync(&image_filename)
+                            .map_err(|error| {
+                                format!("Could not generate page thumbnail: {error}")
+                            })?
+                    } else {
+                        archive
+                            .backend
+                            .read_image_by_name_sync(&image_filename)
+                            .map_err(|error| format!("Could not read page for preview: {error}"))?
+                    }
+                };
                 image::load_from_memory(&bytes)
                     .map(|image| image.thumbnail(116, 76))
                     .map_err(|error| format!("Could not decode page thumbnail: {error}"))
@@ -1845,7 +1917,19 @@ mod tests {
         );
         assert_eq!(
             run(egui::Key::Delete, &mut selected, false, false, false),
-            (None, Some(0))
+            (None, Some((0, PageEditAction::Delete)))
+        );
+        assert_eq!(
+            run(egui::Key::Enter, &mut selected, false, false, false),
+            (None, Some((0, PageEditAction::Inspect)))
+        );
+        assert_eq!(
+            run(egui::Key::Enter, &mut selected, false, true, false),
+            (None, None)
+        );
+        assert_eq!(
+            run(egui::Key::Enter, &mut selected, false, false, true),
+            (None, None)
         );
         assert_eq!(
             run(egui::Key::Delete, &mut selected, false, true, false),
@@ -1860,6 +1944,124 @@ mod tests {
             run(egui::Key::Delete, &mut selected, false, false, false),
             (None, None)
         );
+        assert_eq!(
+            run(egui::Key::Enter, &mut selected, false, false, false),
+            (None, None)
+        );
+    }
+
+    #[test]
+    fn inspect_uses_remapped_select_key_and_draft_stitch_order() {
+        let manifest = Manifest {
+            pages: ["third.png", "first.png", "second.png"]
+                .into_iter()
+                .map(|filename| PageMetadata {
+                    filename: filename.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            stitches: vec![[1, 2]],
+            ..Default::default()
+        };
+        assert_eq!(
+            inspection_sources(&manifest, "first.png"),
+            ("third.png".into(), Some("first.png".into()))
+        );
+        assert_eq!(
+            inspection_sources(&manifest, "third.png"),
+            ("third.png".into(), Some("first.png".into()))
+        );
+        assert_eq!(
+            inspection_sources(&manifest, "second.png"),
+            ("second.png".into(), None)
+        );
+
+        let mut controls = crate::controls::Controls::default();
+        controls
+            .assign(
+                crate::controls::ControlAction::Select,
+                egui::Key::I,
+                egui::Modifiers::NONE,
+            )
+            .unwrap();
+        let ctx = egui::Context::default();
+        crate::controls::set_context_controls(&ctx, &controls);
+        let mut selected = Some("first.png".into());
+        ctx.run_pass(
+            egui::RawInput {
+                events: vec![key_event(egui::Key::I)],
+                ..Default::default()
+            },
+            |ctx| {
+                assert_eq!(
+                    handle_page_grid_input(
+                        ctx,
+                        &manifest,
+                        &[0, 1, 2],
+                        &mut selected,
+                        2,
+                        false,
+                        false
+                    ),
+                    (None, Some((1, PageEditAction::Inspect)))
+                )
+            },
+        )
+        .drop_without_applying_deltas();
+    }
+
+    #[tokio::test]
+    async fn enter_inspects_selected_page_through_editor_ui() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(2, 2)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        tokio::fs::write(directory.path().join("page.png"), bytes.get_ref())
+            .await
+            .unwrap();
+        let archive = Arc::new(Mutex::new(
+            ImageArchive::process_with_web_cache(directory.path(), false)
+                .await
+                .unwrap(),
+        ));
+        let mut state = ManifestEditorState::default();
+        let ctx = egui::Context::default();
+        let mut frame = |events| {
+            let mut action = ManifestEditorAction::Continue;
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1800.0, 1800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let mut guard = archive.lock().unwrap();
+                        let mut editor = ManifestEditor::new(
+                            &mut guard,
+                            archive.clone(),
+                            ReadingSettings::default(),
+                            false,
+                            false,
+                            &mut state,
+                        );
+                        action = futures::executor::block_on(editor.ui(ui)).unwrap();
+                    });
+                },
+            )
+            .drop_without_applying_deltas();
+            action
+        };
+        frame(vec![]);
+        frame(vec![key_event(egui::Key::ArrowRight)]);
+        assert!(matches!(
+            frame(vec![key_event(egui::Key::Enter)]),
+            ManifestEditorAction::Inspect(first, None) if first == "page.png"
+        ));
     }
 
     #[tokio::test]
@@ -1934,6 +2136,187 @@ mod tests {
         assert_eq!(state.selected_page.as_deref(), Some("second.png"));
         assert_eq!(state.delete_confirmation.as_deref(), Some("second.png"));
         assert_eq!(state.draft.as_ref().unwrap().pages.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn enter_confirms_deletion_only_after_the_dialog_is_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(2, 2)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        tokio::fs::write(directory.path().join("page.png"), bytes.get_ref())
+            .await
+            .unwrap();
+        let archive = Arc::new(Mutex::new(
+            ImageArchive::process_with_web_cache(directory.path(), false)
+                .await
+                .unwrap(),
+        ));
+        let ctx = egui::Context::default();
+        let mut controls = crate::controls::Controls::default();
+        controls
+            .assign(
+                crate::controls::ControlAction::Select,
+                egui::Key::I,
+                egui::Modifiers::NONE,
+            )
+            .unwrap();
+        controls
+            .assign(
+                crate::controls::ControlAction::DeletePage,
+                egui::Key::Enter,
+                egui::Modifiers::NONE,
+            )
+            .unwrap();
+        crate::controls::set_context_controls(&ctx, &controls);
+        let mut state = ManifestEditorState::default();
+        let frame = |state: &mut ManifestEditorState, events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1800.0, 1800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let mut guard = archive.lock().unwrap();
+                        let mut editor = ManifestEditor::new(
+                            &mut guard,
+                            archive.clone(),
+                            ReadingSettings::default(),
+                            false,
+                            false,
+                            state,
+                        );
+                        futures::executor::block_on(editor.ui(ui)).unwrap();
+                    });
+                },
+            )
+            .drop_without_applying_deltas();
+        };
+        frame(&mut state, vec![]);
+        frame(&mut state, vec![key_event(egui::Key::ArrowRight)]);
+        frame(&mut state, vec![key_event(egui::Key::Enter)]);
+        assert_eq!(state.delete_confirmation.as_deref(), Some("page.png"));
+        assert_eq!(state.draft.as_ref().unwrap().pages.len(), 1);
+        frame(&mut state, vec![key_event(egui::Key::Escape)]);
+        assert!(state.delete_confirmation.is_none());
+        assert_eq!(state.draft.as_ref().unwrap().pages.len(), 1);
+        let mut release = key_event(egui::Key::Enter);
+        if let egui::Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        frame(&mut state, vec![release]);
+        frame(&mut state, vec![key_event(egui::Key::Enter)]);
+        assert_eq!(state.delete_confirmation.as_deref(), Some("page.png"));
+        let mut release = key_event(egui::Key::Enter);
+        if let egui::Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        frame(&mut state, vec![release]);
+        frame(&mut state, vec![key_event(egui::Key::Enter)]);
+        assert!(state.delete_confirmation.is_none());
+        assert!(state.draft.as_ref().unwrap().pages.is_empty());
+        assert!(state.dirty);
+        assert_eq!(state.pending_deleted_pages, vec!["page.png"]);
+        assert!(directory.path().join("page.png").exists());
+    }
+
+    #[tokio::test]
+    async fn enter_confirms_conversion_and_escape_cancels() {
+        let directory = tempfile::tempdir().unwrap();
+        let archive = Arc::new(Mutex::new(
+            ImageArchive::process_with_web_cache(directory.path(), false)
+                .await
+                .unwrap(),
+        ));
+        let ctx = egui::Context::default();
+        let mut state = ManifestEditorState {
+            conversion_confirmation: true,
+            ..Default::default()
+        };
+        let frame = |state: &mut ManifestEditorState, events| {
+            let mut action = ManifestEditorAction::Continue;
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1800.0, 1800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let mut guard = archive.lock().unwrap();
+                        let mut editor = ManifestEditor::new(
+                            &mut guard,
+                            archive.clone(),
+                            ReadingSettings::default(),
+                            false,
+                            true,
+                            state,
+                        );
+                        action = futures::executor::block_on(editor.ui(ui)).unwrap();
+                    });
+                },
+            )
+            .drop_without_applying_deltas();
+            action
+        };
+        assert!(matches!(
+            frame(&mut state, vec![key_event(egui::Key::Escape)]),
+            ManifestEditorAction::Continue
+        ));
+        assert!(!state.conversion_confirmation);
+        state.conversion_confirmation = true;
+        assert!(matches!(
+            frame(&mut state, vec![key_event(egui::Key::Enter)]),
+            ManifestEditorAction::Convert
+        ));
+        assert!(!state.conversion_confirmation);
+    }
+
+    #[test]
+    fn confirmation_enter_ignores_repeats_modifiers_and_text_focus() {
+        let check = |event: egui::Event, focused| {
+            let ctx = egui::Context::default();
+            ctx.begin_pass(egui::RawInput {
+                events: vec![event],
+                ..Default::default()
+            });
+            if focused {
+                let id = egui::Id::unique("confirmation-text");
+                egui::text_edit::TextEditState::default().store(&ctx, id);
+                ctx.memory_mut(|memory| memory.request_focus(id));
+            }
+            let confirmed = confirmation_enter_pressed(&ctx);
+            ctx.end_pass().drop_without_applying_deltas();
+            confirmed
+        };
+        assert!(check(key_event(egui::Key::Enter), false));
+        let ctx = egui::Context::default();
+        ctx.begin_pass(egui::RawInput {
+            events: vec![key_event(egui::Key::Enter)],
+            ..Default::default()
+        });
+        ctx.end_pass().drop_without_applying_deltas();
+        ctx.begin_pass(egui::RawInput {
+            events: vec![key_event(egui::Key::Enter)],
+            ..Default::default()
+        });
+        assert!(!confirmation_enter_pressed(&ctx));
+        ctx.end_pass().drop_without_applying_deltas();
+        let mut modified = key_event(egui::Key::Enter);
+        if let egui::Event::Key { modifiers, .. } = &mut modified {
+            *modifiers = egui::Modifiers::SHIFT;
+        }
+        assert!(!check(modified, false));
+        assert!(!check(key_event(egui::Key::Enter), true));
     }
 
     #[tokio::test]

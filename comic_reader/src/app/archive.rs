@@ -103,7 +103,12 @@ impl CBZViewerApp {
         }
     }
 
-    pub(crate) async fn load_new_file(&mut self, path: PathBuf) -> Result<(), AppError> {
+    pub(crate) fn apply_loaded_file(
+        &mut self,
+        path: PathBuf,
+        archive: ImageArchive,
+        filenames: Vec<String>,
+    ) {
         // Reset self to default values, but keep the logger and context if needed
         let mut new_self = Self::default();
 
@@ -118,11 +123,8 @@ impl CBZViewerApp {
         new_self.image_view_mode.double_page_mode = false;
         new_self.slideshow_interval_secs = self.config.slideshow_interval_secs;
 
-        let archive = ImageArchive::process_with_web_cache(&path, false).await?;
-
         let archive = Arc::new(Mutex::new(archive));
         if let Ok(guard) = archive.lock() {
-            let filenames = guard.list_images();
             new_self.image_view_mode.custom_spreads =
                 CustomSpreadLayout::from_manifest(&filenames, &guard.manifest.stitches);
             new_self.has_remote_pages = guard.manifest.has_remote_pages();
@@ -179,8 +181,6 @@ impl CBZViewerApp {
 
         // Move new_self's fields into self
         *self = new_self;
-
-        Ok(())
     }
 
     pub(crate) fn on_page_changed(&mut self) {
@@ -225,6 +225,12 @@ impl CBZViewerApp {
 
         // Preload images for current view and next pages
         let mut pages_to_preload = vec![self.current_page];
+        if let Some(page) = self
+            .image_view_mode
+            .paired_page(self.current_page, self.total_pages)
+        {
+            pages_to_preload.push(page);
+        }
         let current_page_is_remote = self
             .filenames
             .as_ref()
@@ -238,7 +244,7 @@ impl CBZViewerApp {
 
         for offset in 1..=read_ahead {
             let next = self.current_page + offset;
-            if next < self.total_pages {
+            if next < self.total_pages && !pages_to_preload.contains(&next) {
                 pages_to_preload.push(next);
             }
         }
