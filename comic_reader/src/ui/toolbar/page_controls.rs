@@ -28,7 +28,12 @@ pub fn ui_goto_page(app: &mut CBZViewerApp, ui: &mut Ui) {
 
 pub fn ui_zoom_slider(app: &mut CBZViewerApp, ui: &mut Ui) {
     let image_view = &mut app.image_view_mode;
-    ui.add(egui::Slider::new(&mut image_view.zoom, 0.05..=10.0));
+    if ui
+        .add(egui::Slider::new(&mut image_view.zoom, 0.05..=10.0))
+        .changed()
+    {
+        image_view.on_manual_zoom();
+    }
     if ui.button("Reset Zoom").clicked() {
         image_view.reset_view();
     }

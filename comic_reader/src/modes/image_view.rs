@@ -21,6 +21,7 @@ pub(crate) struct ImageViewMode {
     pub(crate) inspection_pair: Option<(usize, usize)>,
     pub(crate) right_to_left: bool,
     pub(crate) has_initialised_zoom: bool,
+    pending_pair_fit: bool,
 }
 
 impl ImageViewMode {
@@ -39,6 +40,7 @@ impl ImageViewMode {
             inspection_pair: None,
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
             has_initialised_zoom: false,
+            pending_pair_fit: false,
         }
     }
 
@@ -58,10 +60,17 @@ impl ImageViewMode {
         self.original_pan_offset = Vec2::ZERO;
         self.drag_start = None;
         self.has_initialised_zoom = false;
+        self.pending_pair_fit = false;
+    }
+
+    pub(crate) fn on_manual_zoom(&mut self) {
+        self.has_initialised_zoom = true;
+        self.pending_pair_fit = false;
     }
 
     pub(crate) fn on_page_changed(&mut self) {
         self.has_initialised_zoom = false;
+        self.pending_pair_fit = false;
         self.texture_cache.clear();
         self.pan_offset = Vec2::ZERO;
     }
@@ -193,17 +202,21 @@ impl ImageViewMode {
                 (0, 0)
             };
 
+            let previous_pan = self.pan_offset;
             handle_pan(
                 &mut self.pan_offset,
                 &mut self.drag_start,
                 &mut self.original_pan_offset,
                 &response,
             );
+            if self.pan_offset != previous_pan {
+                self.pending_pair_fit = false;
+            }
 
             if response.hovered()
                 && let Some(cursor_pos) = ctx.input(|input| input.pointer.hover_pos())
             {
-                handle_zoom(
+                if handle_zoom(
                     &mut self.zoom,
                     &mut self.pan_offset,
                     cursor_pos,
@@ -213,14 +226,20 @@ impl ImageViewMode {
                     0.05,
                     10.0,
                     &mut self.has_initialised_zoom,
-                );
+                ) {
+                    self.on_manual_zoom();
+                }
             }
 
+            if self.pending_pair_fit && loaded2.is_some() {
+                self.has_initialised_zoom = false;
+                self.pending_pair_fit = false;
+            }
             if !self.has_initialised_zoom
                 && !(self.inspection_pair.is_some() && second_page.is_some() && loaded2.is_none())
                 && let Some(loaded) = &loaded1
             {
-                if self.inspection_pair.is_some() && should_pair {
+                if should_pair {
                     let avail = image_area.size();
                     self.zoom = ((avail.x - PAGE_MARGIN_SIZE as f32).max(0.0)
                         / total_size.0 as f32)
@@ -230,6 +249,7 @@ impl ImageViewMode {
                     self.has_initialised_zoom = true;
                 } else {
                     self.reset_zoom(image_area, loaded);
+                    self.pending_pair_fit = second_page.is_some() && loaded2.is_none();
                 }
             }
 
@@ -445,6 +465,73 @@ mod tests {
         assert_eq!(mode.pan_offset, egui::Vec2::ZERO);
         assert_eq!(mode.original_pan_offset, egui::Vec2::ZERO);
         assert_eq!(mode.drag_start, None);
+    }
+
+    #[test]
+    fn dual_page_reset_refits_both_pages_even_if_the_second_loads_later() {
+        let ctx = egui::Context::default();
+        let cache = crate::cache::image_cache::new_image_cache(4);
+        cache.lock().unwrap().put(0, test_page(0, 800, 400));
+        let mut mode = ImageViewMode::new();
+        mode.double_page_mode = true;
+        mode.spread_mode = crate::prelude::SpreadMode::Custom;
+        mode.custom_spreads = crate::modes::CustomSpreadLayout::from_manifest(
+            &["first.png".into(), "second.png".into()],
+            &[[1, 2]],
+        );
+        let render = |mode: &mut ImageViewMode, reset: bool| {
+            let events = if reset {
+                vec![egui::Event::Key {
+                    key: egui::Key::Space,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }]
+            } else {
+                Vec::new()
+            };
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 400.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    mode.show(ui, cache.clone(), 0, 2, true, 1.0);
+                },
+            )
+            .drop_without_applying_deltas();
+        };
+        mode.zoom = 2.0;
+        mode.pan_offset = egui::vec2(50.0, 20.0);
+        mode.has_initialised_zoom = true;
+        render(&mut mode, true);
+        assert!(mode.pending_pair_fit);
+        assert!(mode.zoom > 0.4 && mode.zoom < 0.51);
+        cache.lock().unwrap().put(1, test_page(1, 800, 400));
+        render(&mut mode, false);
+        assert!(!mode.pending_pair_fit);
+        assert!(mode.zoom > 0.2 && mode.zoom < 0.25);
+        assert_eq!(mode.pan_offset, egui::Vec2::ZERO);
+        mode.zoom = 2.0;
+        mode.pan_offset = egui::vec2(50.0, 20.0);
+        render(&mut mode, true);
+        assert!(mode.zoom > 0.2 && mode.zoom < 0.25);
+        assert_eq!(mode.pan_offset, egui::Vec2::ZERO);
+        cache.lock().unwrap().pop(&1);
+        mode.on_page_changed();
+        render(&mut mode, false);
+        assert!(mode.pending_pair_fit);
+        mode.zoom = 0.75;
+        mode.on_manual_zoom();
+        cache.lock().unwrap().put(1, test_page(1, 800, 400));
+        render(&mut mode, false);
+        assert_eq!(mode.zoom, 0.75);
+        assert!(!mode.pending_pair_fit);
     }
 
     #[test]
