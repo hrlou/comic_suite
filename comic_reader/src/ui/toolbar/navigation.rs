@@ -2,15 +2,23 @@
 
 use crate::{modes::ReaderMode, prelude::*};
 
-fn view_toggle(mode: ReaderMode) -> (&'static str, &'static str, ReaderMode) {
-    if mode == ReaderMode::ThumbnailGrid {
-        ("\u{f009}", "Switch to image view", ReaderMode::ImageView)
-    } else {
-        (
+fn view_toggle(
+    mode: ReaderMode,
+    last_view_was_grid: bool,
+) -> (&'static str, &'static str, ReaderMode) {
+    match mode {
+        ReaderMode::ThumbnailGrid => ("\u{f009}", "Switch to image view", ReaderMode::ImageView),
+        ReaderMode::ImageView => (
             "\u{f03e}",
             "Switch to thumbnail grid",
             ReaderMode::ThumbnailGrid,
-        )
+        ),
+        _ if last_view_was_grid => (
+            "\u{f009}",
+            "Return to thumbnail grid",
+            ReaderMode::ThumbnailGrid,
+        ),
+        _ => ("\u{f03e}", "Return to image view", ReaderMode::ImageView),
     }
 }
 
@@ -104,7 +112,7 @@ pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
 
 fn ui_view_controls(app: &mut CBZViewerApp, ui: &mut Ui) -> (egui::Response, egui::Response) {
     let has_comic = app.archive_path.is_some();
-    let (view_icon, view_hint, target_mode) = view_toggle(app.mode);
+    let (view_icon, view_hint, target_mode) = view_toggle(app.mode, app.last_view_was_grid);
     let view = ui
         .add_enabled(
             has_comic,
@@ -113,6 +121,7 @@ fn ui_view_controls(app: &mut CBZViewerApp, ui: &mut Ui) -> (egui::Response, egu
         .on_hover_text(view_hint);
     if view.clicked() {
         app.mode = target_mode;
+        app.remember_reader_view();
     }
     let editor = ui
         .add_enabled(
@@ -153,7 +162,7 @@ mod tests {
     #[test]
     fn view_button_shows_current_mode_and_toggles_between_views() {
         assert_eq!(
-            view_toggle(ReaderMode::ImageView),
+            view_toggle(ReaderMode::ImageView, false),
             (
                 "\u{f03e}",
                 "Switch to thumbnail grid",
@@ -161,7 +170,7 @@ mod tests {
             )
         );
         assert_eq!(
-            view_toggle(ReaderMode::ThumbnailGrid),
+            view_toggle(ReaderMode::ThumbnailGrid, true),
             ("\u{f009}", "Switch to image view", ReaderMode::ImageView)
         );
         for mode in [
@@ -170,7 +179,8 @@ mod tests {
             ReaderMode::ComicEditor,
             ReaderMode::Settings,
         ] {
-            assert_eq!(view_toggle(mode).2, ReaderMode::ThumbnailGrid);
+            assert_eq!(view_toggle(mode, false).2, ReaderMode::ImageView);
+            assert_eq!(view_toggle(mode, true).2, ReaderMode::ThumbnailGrid);
         }
     }
 
@@ -228,9 +238,26 @@ mod tests {
         frame(&mut app, click_events(pos, true));
         frame(&mut app, click_events(pos, false));
         assert_eq!(app.mode, ReaderMode::ComicEditor);
+        let pos = view_rect.get().center();
+        frame(&mut app, click_events(pos, true));
+        frame(&mut app, click_events(pos, false));
+        assert_eq!(app.mode, ReaderMode::ImageView);
+        frame(&mut app, click_events(pos, true));
+        frame(&mut app, click_events(pos, false));
+        assert_eq!(app.mode, ReaderMode::ThumbnailGrid);
+        for mode in [
+            ReaderMode::ComicEditor,
+            ReaderMode::FolderBrowser,
+            ReaderMode::Home,
+            ReaderMode::Settings,
+        ] {
+            app.mode = mode;
+            frame(&mut app, click_events(pos, true));
+            frame(&mut app, click_events(pos, false));
+            assert_eq!(app.mode, ReaderMode::ThumbnailGrid);
+        }
         app.archive_path = None;
         app.mode = ReaderMode::Home;
-        let pos = view_rect.get().center();
         frame(&mut app, click_events(pos, true));
         frame(&mut app, click_events(pos, false));
         assert_eq!(app.mode, ReaderMode::Home);

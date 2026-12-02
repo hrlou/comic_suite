@@ -59,6 +59,7 @@ pub struct CBZViewerApp {
     pub(crate) folder_browser: FolderBrowserMode,
     pub(crate) mode: ReaderMode,
     pub(crate) last_displayed_mode: ReaderMode,
+    pub(crate) last_view_was_grid: bool,
     inspection_return: Option<InspectionReturnState>,
     pub(crate) loading_pages: Arc<Mutex<HashSet<usize>>>,
     pub(crate) failed_pages: Arc<Mutex<std::collections::HashMap<usize, Instant>>>,
@@ -105,6 +106,7 @@ impl Default for CBZViewerApp {
             folder_browser: FolderBrowserMode::new(None),
             mode: ReaderMode::Home,
             last_displayed_mode: ReaderMode::Home,
+            last_view_was_grid: false,
             inspection_return: None,
             loading_pages: Arc::new(Mutex::new(HashSet::new())),
             failed_pages: Arc::new(Mutex::new(std::collections::HashMap::new())),
@@ -139,6 +141,14 @@ impl Default for CBZViewerApp {
 }
 
 impl CBZViewerApp {
+    pub(crate) fn remember_reader_view(&mut self) {
+        match self.mode {
+            ReaderMode::ImageView => self.last_view_was_grid = false,
+            ReaderMode::ThumbnailGrid => self.last_view_was_grid = true,
+            _ => {}
+        }
+    }
+
     pub(crate) fn can_save_current_page(&self) -> bool {
         matches!(self.mode, ReaderMode::ImageView | ReaderMode::ThumbnailGrid)
             && self.archive.is_some()

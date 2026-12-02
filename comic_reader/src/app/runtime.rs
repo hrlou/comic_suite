@@ -10,6 +10,7 @@ impl eframe::App for CBZViewerApp {
         let ctx = &ctx;
         use crate::controls::ControlAction;
         crate::controls::set_context_controls(ctx, &self.config.controls);
+        self.remember_reader_view();
         let editor_dialog_open =
             self.mode == ReaderMode::ComicEditor && self.manifest_editor_state.has_open_dialog();
         if self.mode != ReaderMode::Settings
@@ -44,6 +45,7 @@ impl eframe::App for CBZViewerApp {
 
         self.handle_save_shortcut(ctx);
 
+        self.remember_reader_view();
         self.display_top_bar(ui);
         self.handle_unload_navigation(ctx);
 
@@ -326,6 +328,27 @@ impl CBZViewerApp {
 mod tests {
     use super::*;
     use crate::controls::ControlAction;
+
+    #[test]
+    fn remembering_reader_view_ignores_non_reader_modes() {
+        let mut app = CBZViewerApp::default();
+        app.mode = ReaderMode::ThumbnailGrid;
+        app.remember_reader_view();
+        assert!(app.last_view_was_grid);
+        for mode in [
+            ReaderMode::Home,
+            ReaderMode::FolderBrowser,
+            ReaderMode::Settings,
+            ReaderMode::ComicEditor,
+        ] {
+            app.mode = mode;
+            app.remember_reader_view();
+            assert!(app.last_view_was_grid);
+        }
+        app.mode = ReaderMode::ImageView;
+        app.remember_reader_view();
+        assert!(!app.last_view_was_grid);
+    }
 
     #[tokio::test]
     async fn home_and_folder_navigation_unload_only_when_enabled() {
