@@ -30,10 +30,7 @@ fn check_bin(bin: &str, msg: &str) -> bool {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Initialize logging (to file and console)
-    env_logger::Builder::from_default_env()
-        .format_timestamp_secs()
-        .init();
+    comic_reader::initialize_logging()?;
 
     log::info!("Initialising...");
 

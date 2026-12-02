@@ -119,7 +119,8 @@ impl eframe::App for CBZViewerApp {
 
         self.update_slideshow();
 
-        self.display_debug_menu(ctx);
+        self.display_diagnostics(ctx);
+        self.display_message_log(ctx);
         self.show_about(ctx);
         self.on_changes(ctx);
         self.show_comic_export_progress(ctx);

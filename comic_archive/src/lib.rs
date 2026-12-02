@@ -276,6 +276,9 @@ pub struct WebCacheMonitor {
     pub(crate) cached_images: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(crate) cached_bytes: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(crate) cache_directory: Option<PathBuf>,
+    pub(crate) entries: std::sync::Weak<
+        std::sync::Mutex<std::collections::HashMap<String, web_archive::CachedImage>>,
+    >,
 }
 
 impl WebCacheMonitor {

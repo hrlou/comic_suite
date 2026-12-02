@@ -242,8 +242,12 @@ pub fn ui_tools(app: &mut CBZViewerApp, ui: &mut Ui) {
             ui.close();
         }
         ui.separator();
+        if ui.button("Message Log...").clicked() {
+            app.show_message_log = true;
+            ui.close();
+        }
         if ui.button("Diagnostics...").clicked() {
-            app.show_debug_menu = true;
+            app.show_diagnostics = true;
             ui.close();
         }
     });

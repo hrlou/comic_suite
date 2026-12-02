@@ -345,19 +345,8 @@ impl CBZViewerApp {
                         .on_hover_text("Clear saved cover thumbnails; visible covers may be regenerated.")
                         .clicked()
                     {
-                        match crate::cache::thumbnail_cache::clear() {
-                            Ok(()) => {
-                                self.home_mode.clear_memory_cache();
-                                if let Ok(mut logger) = self.ui_logger.lock() {
-                                    logger.info("Cover thumbnail cache cleared", Some(3));
-                                }
-                            }
-                            Err(error) => {
-                                if let Ok(mut logger) = self.ui_logger.lock() {
-                                    logger.error(error, None);
-                                }
-                            }
-                        }
+                        self.clear_cover_cache();
+                        self.cover_cache_inspection = None;
                     }
                     if ui.button("Reset Settings").clicked() {
                         self.config = AppConfig::default();

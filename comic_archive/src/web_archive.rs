@@ -34,16 +34,53 @@ pub struct WebImageArchive<T> {
     #[cfg(feature = "async")]
     client: reqwest::Client,
     cache_dir: Option<TempDir>,
-    cached_images: Mutex<HashMap<String, CachedImage>>,
+    cached_images: std::sync::Arc<Mutex<HashMap<String, CachedImage>>>,
     monitor: WebCacheMonitor,
 }
 
-enum CachedImage {
+pub(crate) enum CachedImage {
     File { path: PathBuf, size_bytes: u64 },
     Memory(Vec<u8>),
 }
 
 struct ActiveRequestGuard(std::sync::Arc<AtomicU64>);
+
+impl WebCacheMonitor {
+    /// Remove cached web images. Downloads already in progress may refill the cache.
+    pub fn clear(&self) -> Result<(), ArchiveError> {
+        let entries = self
+            .entries
+            .upgrade()
+            .ok_or_else(|| ArchiveError::Other("Web image cache is no longer available".into()))?;
+        let mut entries = entries
+            .lock()
+            .map_err(|_| ArchiveError::Other("Web image cache lock was poisoned".into()))?;
+        let mut error = None;
+        entries.retain(|_, entry| {
+            let size = match entry {
+                CachedImage::File { path, size_bytes } => {
+                    if let Err(err) = fs::remove_file(&*path)
+                        && err.kind() != std::io::ErrorKind::NotFound
+                    {
+                        if error.is_none() {
+                            error = Some(format!("Could not remove {}: {err}", path.display()));
+                        }
+                        return true;
+                    }
+                    *size_bytes
+                }
+                CachedImage::Memory(bytes) => bytes.len() as u64,
+            };
+            self.cached_images.fetch_sub(1, Ordering::Relaxed);
+            self.cached_bytes.fetch_sub(size, Ordering::Relaxed);
+            false
+        });
+        if let Some(error) = error {
+            return Err(ArchiveError::Other(error));
+        }
+        Ok(())
+    }
+}
 
 impl ActiveRequestGuard {
     fn new(active_requests: &std::sync::Arc<AtomicU64>) -> Self {
@@ -91,6 +128,7 @@ impl<T> WebImageArchive<T> {
         } else {
             None
         };
+        let cached_images = std::sync::Arc::new(Mutex::new(HashMap::new()));
         let monitor = WebCacheMonitor {
             network_bytes_downloaded: std::sync::Arc::new(AtomicU64::new(0)),
             active_requests: std::sync::Arc::new(AtomicU64::new(0)),
@@ -99,6 +137,7 @@ impl<T> WebImageArchive<T> {
             cache_directory: cache_dir
                 .as_ref()
                 .map(|directory| directory.path().to_path_buf()),
+            entries: std::sync::Arc::downgrade(&cached_images),
         };
 
         Ok(Self {
@@ -107,7 +146,7 @@ impl<T> WebImageArchive<T> {
             #[cfg(feature = "async")]
             client,
             cache_dir,
-            cached_images: Mutex::new(HashMap::new()),
+            cached_images,
             monitor,
         })
     }
@@ -634,6 +673,72 @@ mod tests {
         assert_eq!(live_stats.network_bytes_downloaded, 0);
         assert_eq!(live_stats.cached_images, 1);
         assert_eq!(live_stats.cached_bytes, bytes.len() as u64);
+    }
+
+    #[test]
+    fn monitor_clears_memory_and_file_caches_without_resetting_network_counters() {
+        for file_backed in [false, true] {
+            let inner = crate::ZipImageArchive::new(std::path::Path::new("unused.cbz")).unwrap();
+            let mut archive =
+                WebImageArchive::new_with_temp_files(inner, Manifest::default(), false).unwrap();
+            if file_backed {
+                archive.cache_dir = Some(tempfile::tempdir().unwrap());
+            }
+            let url = "https://example.com/page.png";
+            archive.cache_image(url, b"image".to_vec()).unwrap();
+            archive
+                .monitor
+                .network_bytes_downloaded
+                .store(123, Ordering::Relaxed);
+            let path = match archive.cached_images.lock().unwrap().get(url).unwrap() {
+                CachedImage::File { path, .. } => Some(path.clone()),
+                CachedImage::Memory(_) => None,
+            };
+            let monitor = archive.web_cache_monitor().unwrap();
+            monitor.clear().unwrap();
+            assert_eq!(archive.read_cached_image(url).unwrap(), None);
+            assert_eq!(monitor.snapshot().cached_images, 0);
+            assert_eq!(monitor.snapshot().cached_bytes, 0);
+            assert_eq!(monitor.snapshot().network_bytes_downloaded, 123);
+            if let Some(path) = path {
+                assert!(!path.exists());
+            }
+            archive.cache_image(url, b"new".to_vec()).unwrap();
+            assert_eq!(monitor.snapshot().cached_bytes, 3);
+        }
+    }
+
+    #[test]
+    fn monitor_clear_reports_file_errors_and_retains_failed_entries() {
+        let inner = crate::ZipImageArchive::new(std::path::Path::new("unused.cbz")).unwrap();
+        let archive =
+            WebImageArchive::new_with_temp_files(inner, Manifest::default(), false).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        archive.cached_images.lock().unwrap().insert(
+            "bad".to_owned(),
+            CachedImage::File {
+                path: directory.path().to_owned(),
+                size_bytes: 7,
+            },
+        );
+        archive.monitor.cached_images.store(1, Ordering::Relaxed);
+        archive.monitor.cached_bytes.store(7, Ordering::Relaxed);
+        assert!(archive.monitor.clear().is_err());
+        assert_eq!(archive.monitor.snapshot().cached_images, 1);
+        assert_eq!(archive.monitor.snapshot().cached_bytes, 7);
+    }
+
+    #[test]
+    fn monitor_does_not_keep_cache_alive_after_archive_closes() {
+        let inner = crate::ZipImageArchive::new(std::path::Path::new("unused.cbz")).unwrap();
+        let archive =
+            WebImageArchive::new_with_temp_files(inner, Manifest::default(), false).unwrap();
+        archive
+            .cache_image("https://example.com/page", vec![1, 2, 3])
+            .unwrap();
+        let monitor = archive.web_cache_monitor().unwrap();
+        drop(archive);
+        assert!(monitor.clear().is_err());
     }
 
     #[test]

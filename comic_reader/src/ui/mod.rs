@@ -3,7 +3,7 @@
 //! Image rendering and input helpers are in `image`; toolbar, diagnostics,
 //! display settings, and manifest editing are separate UI components.
 
-pub mod debug_menu;
+pub mod diagnostics;
 pub mod display;
 mod fonts;
 pub mod image;

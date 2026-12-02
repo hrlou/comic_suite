@@ -84,7 +84,10 @@ pub struct CBZViewerApp {
     pub(crate) total_pages: usize,
     pub(crate) new_page: Option<PathBuf>,
     pending_archive_load: Option<PendingArchiveLoad>,
-    pub(crate) show_debug_menu: bool,
+    pub(crate) show_diagnostics: bool,
+    pub(crate) show_message_log: bool,
+    pub(crate) cover_cache_inspection:
+        Option<Result<crate::cache::thumbnail_cache::CacheStats, String>>,
     pub(crate) slideshow_mode: bool,
     pub(crate) slideshow_last_tick: std::time::Instant,
     pub(crate) slideshow_interval_secs: f32,
@@ -131,7 +134,9 @@ impl Default for CBZViewerApp {
             total_pages: 0,
             new_page: None,
             pending_archive_load: None,
-            show_debug_menu: false,
+            show_diagnostics: false,
+            show_message_log: false,
+            cover_cache_inspection: None,
             slideshow_mode: false,
             slideshow_last_tick: std::time::Instant::now(),
             slideshow_interval_secs: 5.0, // Default slideshow interval

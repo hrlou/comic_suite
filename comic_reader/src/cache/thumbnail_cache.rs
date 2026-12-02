@@ -15,11 +15,55 @@ pub(crate) struct CachedThumbnail {
     pub(crate) warning: Option<String>,
 }
 
-pub(crate) fn clear() -> Result<(), String> {
-    let cache_dir = directories::ProjectDirs::from("com", "comic-suite", "Comic Suite")
+#[derive(Clone, Debug)]
+pub(crate) struct CacheStats {
+    pub(crate) directory: PathBuf,
+    pub(crate) files: usize,
+    pub(crate) bytes: u64,
+}
+
+fn cache_directory() -> Result<PathBuf, String> {
+    directories::ProjectDirs::from("com", "comic-suite", "Comic Suite")
         .map(|dirs| dirs.cache_dir().join("cover-thumbnails"))
-        .ok_or_else(|| "Unable to determine the thumbnail cache directory".to_string())?;
-    clear_directory(&cache_dir)
+        .ok_or_else(|| "Unable to determine the thumbnail cache directory".to_string())
+}
+
+pub(crate) fn clear() -> Result<(), String> {
+    clear_directory(&cache_directory()?)
+}
+
+pub(crate) fn inspect() -> Result<CacheStats, String> {
+    inspect_directory(&cache_directory()?)
+}
+
+fn inspect_directory(directory: &Path) -> Result<CacheStats, String> {
+    let mut stats = CacheStats {
+        directory: directory.to_owned(),
+        files: 0,
+        bytes: 0,
+    };
+    let entries = match std::fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(stats),
+        Err(error) => {
+            return Err(format!(
+                "Could not inspect {}: {error}",
+                directory.display()
+            ));
+        }
+    };
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| format!("Could not inspect {}: {error}", directory.display()))?;
+        let metadata = entry
+            .metadata()
+            .map_err(|error| format!("Could not inspect {}: {error}", entry.path().display()))?;
+        if metadata.is_file() {
+            stats.files += 1;
+            stats.bytes = stats.bytes.saturating_add(metadata.len());
+        }
+    }
+    Ok(stats)
 }
 
 fn clear_directory(cache_dir: &Path) -> Result<(), String> {
@@ -183,7 +227,7 @@ fn write_cached(
 
 #[cfg(test)]
 mod tests {
-    use super::{clear_directory, load_or_generate_in, write_cached};
+    use super::{clear_directory, inspect_directory, load_or_generate_in, write_cached};
     use std::{cell::Cell, path::Path};
 
     #[test]
@@ -256,6 +300,21 @@ mod tests {
         clear_directory(&cache_dir).unwrap();
         assert!(!cache_dir.exists());
         assert!(source.is_file());
+    }
+
+    #[test]
+    fn inspecting_cover_cache_reports_missing_and_existing_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let cache_dir = directory.path().join("cache");
+        let empty = inspect_directory(&cache_dir).unwrap();
+        assert_eq!((empty.files, empty.bytes), (0, 0));
+        std::fs::create_dir(&cache_dir).unwrap();
+        std::fs::write(cache_dir.join("one.bin"), b"123").unwrap();
+        std::fs::write(cache_dir.join("two.bin"), b"45678").unwrap();
+        std::fs::create_dir(cache_dir.join("nested")).unwrap();
+        let stats = inspect_directory(&cache_dir).unwrap();
+        assert_eq!((stats.files, stats.bytes), (2, 8));
+        assert_eq!(stats.directory, cache_dir);
     }
 
     fn image_bytes() -> Vec<u8> {

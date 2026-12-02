@@ -20,3 +20,4 @@ mod ui;
 pub use app::CBZViewerApp;
 pub use config::{NAME, WIN_HEIGHT, WIN_WIDTH};
 pub use error::AppError;
+pub use ui::log::initialize_logging;

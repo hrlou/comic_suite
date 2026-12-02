@@ -23,6 +23,13 @@ colors. Start from the light or dark preset, then use **Highlight color** and
 the **Selection** section to adjust selection and page highlights. Changes are
 saved automatically. Page overlays and diagnostic colors remain unchanged.
 
+The **Tools** menu provides a session **Message Log** with the most recent
+1,000 reader and archive info, warning, and error messages. **Diagnostics**
+shows memory and network usage, decoded-page and thumbnail cache entries, and
+web-cache statistics. It can inspect and clear saved cover thumbnails and clear
+the current comic's decoded, page-thumbnail, and web caches. Visible pages and
+in-flight downloads can refill caches after clearing.
+
 ---
 
 ## Project Structure
