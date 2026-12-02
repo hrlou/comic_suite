@@ -1,6 +1,6 @@
 # Comic Suite
 
-Comic Suite is a modular, cross-platform comic archive toolkit and reader. It provides a fast, modern comic book reader (`comic_reader`), command-line tools (`comic_thumbgen` and `comic_editor`), and a reusable Rust library (`comic_archive`) for working with comic archives (CBZ and CBR) and comics containing URL-backed pages.
+Comic Suite is a modular, cross-platform comic archive toolkit and reader. It provides a fast, modern comic book reader (`comic_reader`), command-line tools (`comic_thumbgen` and `comic_editor`), and a reusable Rust library (`comic_archive`) for working with comic archives (CBZ, CBR, and CB7) and comics containing URL-backed pages.
 
 ---
 
@@ -39,6 +39,10 @@ Comic Suite is a modular, cross-platform comic archive toolkit and reader. It pr
 #### For CBR/RAR support:
 - **Windows**: [WinRAR](https://www.win-rar.com/) or [UnRAR](https://www.rarlab.com/rar_add.htm) must be installed and available in your `PATH`.
 - **Linux**: Install `unrar` via your package manager (`sudo apt install unrar` or equivalent).
+
+For CB7/7z archive support in `comic_thumbgen`, install 7-Zip. The `7z` command
+must be on your `PATH` unless 7-Zip is installed in a standard Windows
+Program Files directory.
 
 ---
 
@@ -86,7 +90,7 @@ Cargo places the executables in `%USERPROFILE%\.cargo\bin`. Make sure this direc
 4. **Generate a thumbnail:**
 
    ```sh
-   cargo run -p comic_thumbgen --release -- <archive.cbz|archive.cbr> <output.jpg>
+   cargo run -p comic_thumbgen --release -- <archive.cbz|archive.cbr|archive.cb7> <output.jpg>
    ```
 
 5. **(Optional) Build an installer:**
@@ -176,7 +180,7 @@ your own archives before relying on it.
 5. **Generate a thumbnail:**
 
    ```sh
-   cargo run -p comic_thumbgen --release -- <archive.cbz|archive.cbr> <output.jpg>
+   cargo run -p comic_thumbgen --release -- <archive.cbz|archive.cbr|archive.cb7> <output.jpg>
    ```
 
 ---

@@ -6,7 +6,7 @@ use crate::prelude::*;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 use walkdir;
 
@@ -27,25 +27,25 @@ pub struct SevenZipImageArchive {
 impl SevenZipImageArchive {
     /// Extract an archive to a temporary directory and index its images.
     ///
-    /// Requires `7z` on `PATH`; extracted files are removed when this backend
-    /// is dropped.
+    /// Requires `7z` on `PATH` or in a standard Windows installation directory;
+    /// extracted files are removed when this backend is dropped.
     pub fn new(path: &Path) -> Result<Self, ArchiveError> {
-        let temp_dir = tempfile::tempdir().map_err(|_| ArchiveError::NoImages)?;
+        let temp_dir = tempfile::tempdir()?;
         log::info!("Extracting all files from archive: {:?}", path);
 
-        let mut cmd = Command::new("7z");
-        cmd.arg("x")
-            .arg(path)
-            .arg(format!("-o{}", temp_dir.path().display()));
-
-        #[cfg(windows)]
-        cmd.creation_flags(CREATE_NO_WINDOW);
-
-        let status = cmd.status().map_err(|_| ArchiveError::NoImages)?;
-
-        if !status.success() {
-            log::info!("7z extraction failed for {:?}", path);
-            return Err(ArchiveError::NoImages);
+        let args = [
+            std::ffi::OsString::from("x"),
+            path.as_os_str().to_owned(),
+            format!("-o{}", temp_dir.path().display()).into(),
+        ];
+        let output = run_7z(&args, None)
+            .map_err(|error| ArchiveError::Other(format!("Failed to run 7z: {error}")))?;
+        if !output.status.success() {
+            return Err(ArchiveError::Other(format!(
+                "7z failed to extract archive ({}): {}",
+                output.status,
+                command_error_output(&output)
+            )));
         }
 
         // Recursively collect all supported image files from temp_dir
@@ -104,6 +104,61 @@ impl SevenZipImageArchive {
     }
 }
 
+fn run_7z(args: &[std::ffi::OsString], current_dir: Option<&Path>) -> std::io::Result<Output> {
+    let programs = vec![PathBuf::from("7z")];
+    #[cfg(windows)]
+    let programs = {
+        let mut programs = programs;
+        for variable in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(directory) = std::env::var_os(variable) {
+                programs.push(PathBuf::from(directory).join("7-Zip").join("7z.exe"));
+            }
+        }
+        programs
+    };
+    run_7z_with_programs(&programs, args, current_dir)
+}
+
+fn run_7z_with_programs(
+    programs: &[PathBuf],
+    args: &[std::ffi::OsString],
+    current_dir: Option<&Path>,
+) -> std::io::Result<Output> {
+    for program in programs {
+        let mut command = Command::new(program);
+        command.args(args).stdin(Stdio::null());
+        if let Some(directory) = current_dir {
+            command.current_dir(directory);
+        }
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+
+        match command.output() {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            result => return result,
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "7z was not found on PATH or in a standard Windows 7-Zip installation directory",
+    ))
+}
+
+fn command_error_output(output: &Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let details = if stderr.trim().is_empty() {
+        stdout.trim()
+    } else {
+        stderr.trim()
+    };
+    if details.is_empty() {
+        "no diagnostic output".to_string()
+    } else {
+        details.to_string()
+    }
+}
+
 fn write_manifest_to_archive(path: &Path, manifest: &str) -> Result<(), ArchiveError> {
     let archive_path = path
         .canonicalize()
@@ -113,27 +168,48 @@ fn write_manifest_to_archive(path: &Path, manifest: &str) -> Result<(), ArchiveE
     fs::write(source_dir.path().join("manifest.toml"), manifest)
         .map_err(|error| ArchiveError::ManifestError(error.to_string()))?;
 
-    let mut command = Command::new("7z");
-    command
-        .arg("u")
-        .arg("-y")
-        .arg(&archive_path)
-        .arg("manifest.toml")
-        .current_dir(source_dir.path());
-
-    #[cfg(windows)]
-    command.creation_flags(CREATE_NO_WINDOW);
-
-    let output = command
-        .output()
+    let args = [
+        "u".into(),
+        "-y".into(),
+        archive_path.into_os_string(),
+        "manifest.toml".into(),
+    ];
+    let output = run_7z(&args, Some(source_dir.path()))
         .map_err(|error| ArchiveError::ManifestError(format!("Failed to run 7z: {error}")))?;
     if !output.status.success() {
         return Err(ArchiveError::ManifestError(format!(
-            "7z failed to update the comic manifest: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            "7z failed to update the comic manifest ({}): {}",
+            output.status,
+            command_error_output(&output)
         )));
     }
+
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tries_next_program_when_first_is_missing() {
+        let directory = tempfile::tempdir().unwrap();
+        let programs = [
+            directory.path().join("missing-7z"),
+            std::env::current_exe().unwrap(),
+        ];
+        let output = run_7z_with_programs(&programs, &["--list".into()], None).unwrap();
+        assert!(output.status.success());
+    }
+
+    #[test]
+    fn reports_missing_program() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing = directory.path().join("missing-7z");
+        let error = run_7z_with_programs(&[missing], &[], None).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert!(error.to_string().contains("7z was not found"));
+    }
 }
 
 #[cfg(feature = "async")]
