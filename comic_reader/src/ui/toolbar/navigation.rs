@@ -116,20 +116,43 @@ pub(crate) fn ui_image_adjustments(app: &mut CBZViewerApp, ui: &mut Ui) -> egui:
 fn adjustment_menu(
     ui: &mut Ui,
     adjustments: &mut crate::config::ImageAdjustments,
-) -> egui::InnerResponse<Option<(egui::Response, egui::Response)>> {
-    ui.menu_button(
+) -> egui::InnerResponse<
+    Option<(
+        egui::Response,
+        egui::Response,
+        [egui::Response; 6],
+        egui::Response,
+    )>,
+> {
+    let (response, inner) = egui::menu::MenuButton::new(
         egui::RichText::new("\u{f1de}").family(egui::FontFamily::Name("FontAwesome".into())),
-        |ui| {
-            ui.label("Reading view only; GIFs and animations are unchanged.");
-            ui_adjustment_options(ui, adjustments)
-        },
     )
+    .config(
+        egui::containers::menu::MenuConfig::default()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+    )
+    .ui(ui, |ui| {
+        let max_height = (ui.ctx().content_rect().height() - 70.0).max(60.0);
+        egui::ScrollArea::vertical()
+            .max_height(max_height)
+            .show(ui, |ui| {
+                ui.label("Reading view only; GIFs and animations are unchanged.");
+                ui_adjustment_options(ui, adjustments)
+            })
+            .inner
+    });
+    egui::InnerResponse::new(inner.map(|content| content.inner), response)
 }
 
 fn ui_adjustment_options(
     ui: &mut Ui,
     adjustments: &mut crate::config::ImageAdjustments,
-) -> (egui::Response, egui::Response) {
+) -> (
+    egui::Response,
+    egui::Response,
+    [egui::Response; 6],
+    egui::Response,
+) {
     let auto = ui
         .horizontal(|ui| {
             ui.label(
@@ -137,7 +160,7 @@ fn ui_adjustment_options(
                     .family(egui::FontFamily::Name("FontAwesome".into())),
             );
             ui.checkbox(&mut adjustments.auto_color, "Automatic color correction")
-                .on_hover_text("Stretch page contrast based on its darkest and lightest tones.")
+                .on_hover_text("Automatically improve contrast and boost color saturation.")
         })
         .inner;
     let invert = ui
@@ -149,7 +172,26 @@ fn ui_adjustment_options(
             ui.checkbox(&mut adjustments.invert, "Invert colors")
         })
         .inner;
-    (auto, invert)
+    ui.separator();
+    let sliders = [
+        ui.add(egui::Slider::new(&mut adjustments.brightness, -100..=100).text("Brightness"))
+            .on_hover_text("Darken or brighten the page."),
+        ui.add(egui::Slider::new(&mut adjustments.contrast, -100..=100).text("Contrast"))
+            .on_hover_text("Reduce or increase contrast."),
+        ui.add(egui::Slider::new(&mut adjustments.saturation, -100..=100).text("Saturation"))
+            .on_hover_text("Reduce or increase color intensity."),
+        ui.add(egui::Slider::new(&mut adjustments.gamma, -100..=100).text("Gamma"))
+            .on_hover_text("Adjust midtone brightness while keeping black and white fixed."),
+        ui.add(egui::Slider::new(&mut adjustments.warmth, -100..=100).text("White balance"))
+            .on_hover_text("Shift colors toward blue (cool) or red (warm)."),
+        ui.add(egui::Slider::new(&mut adjustments.sharpening, 0..=100).text("Sharpening"))
+            .on_hover_text("Increase local edge contrast."),
+    ];
+    let reset = ui.button("Reset image adjustments");
+    if reset.clicked() {
+        *adjustments = crate::config::ImageAdjustments::default();
+    }
+    (auto, invert, sliders, reset)
 }
 
 fn ui_view_controls(app: &mut CBZViewerApp, ui: &mut Ui) -> (egui::Response, egui::Response) {
@@ -223,7 +265,14 @@ mod tests {
                 |ui| {
                     let result = adjustment_menu(ui, adjustments);
                     menu_rect = result.response.rect;
-                    options = result.inner.map(|(auto, invert)| (auto.rect, invert.rect));
+                    options = result.inner.map(|(auto, invert, sliders, reset)| {
+                        (
+                            auto.rect,
+                            invert.rect,
+                            sliders.map(|response| response.rect),
+                            reset.rect,
+                        )
+                    });
                     ui.ctx().fonts_mut(|fonts| {
                         let font =
                             egui::FontId::new(14.0, egui::FontFamily::Name("FontAwesome".into()));
@@ -252,18 +301,34 @@ mod tests {
         frame(&mut adjustments, events(menu.center(), true));
         frame(&mut adjustments, events(menu.center(), false));
         let (_, options) = frame(&mut adjustments, Vec::new());
-        let (auto, _) = options.expect("dropdown opened");
+        let (auto, _, _, _) = options.expect("dropdown opened");
         frame(&mut adjustments, events(auto.center(), true));
         frame(&mut adjustments, events(auto.center(), false));
         assert!(adjustments.auto_color);
-        frame(&mut adjustments, Vec::new());
-        frame(&mut adjustments, events(menu.center(), true));
-        frame(&mut adjustments, events(menu.center(), false));
         let (_, options) = frame(&mut adjustments, Vec::new());
-        let (_, invert) = options.expect("dropdown reopened");
+        let (_, invert, _, _) = options.expect("dropdown remains open");
         frame(&mut adjustments, events(invert.center(), true));
         frame(&mut adjustments, events(invert.center(), false));
         assert!(adjustments.invert);
+        for index in 0..6 {
+            let (_, options) = frame(&mut adjustments, Vec::new());
+            let (_, _, sliders, _) = options.expect("dropdown remains open");
+            let slider = sliders[index];
+            let slider_pos = egui::pos2(slider.left() + 80.0, slider.center().y);
+            frame(&mut adjustments, events(slider_pos, true));
+            frame(&mut adjustments, events(slider_pos, false));
+        }
+        assert_ne!(adjustments.brightness, 0);
+        assert_ne!(adjustments.contrast, 0);
+        assert_ne!(adjustments.saturation, 0);
+        assert_ne!(adjustments.gamma, 0);
+        assert_ne!(adjustments.warmth, 0);
+        assert_ne!(adjustments.sharpening, 0);
+        let (_, options) = frame(&mut adjustments, Vec::new());
+        let (_, _, _, reset) = options.expect("dropdown remains open");
+        frame(&mut adjustments, events(reset.center(), true));
+        frame(&mut adjustments, events(reset.center(), false));
+        assert_eq!(adjustments, crate::config::ImageAdjustments::default());
     }
 
     #[test]

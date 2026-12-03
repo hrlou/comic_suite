@@ -127,10 +127,27 @@ impl Default for AppConfig {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-/// Adjustments applied in order: automatic contrast, then inversion.
+/// Reader-wide, non-destructive image adjustments.
 pub struct ImageAdjustments {
     pub auto_color: bool,
     pub invert: bool,
+    pub brightness: i16,
+    pub contrast: i16,
+    pub saturation: i16,
+    pub gamma: i16,
+    pub warmth: i16,
+    pub sharpening: i16,
+}
+
+impl ImageAdjustments {
+    fn normalize(&mut self) {
+        self.brightness = self.brightness.clamp(-100, 100);
+        self.contrast = self.contrast.clamp(-100, 100);
+        self.saturation = self.saturation.clamp(-100, 100);
+        self.gamma = self.gamma.clamp(-100, 100);
+        self.warmth = self.warmth.clamp(-100, 100);
+        self.sharpening = self.sharpening.clamp(0, 100);
+    }
 }
 
 impl AppConfig {
@@ -209,6 +226,7 @@ impl AppConfig {
     }
 
     fn normalize(&mut self) {
+        self.image_adjustments.normalize();
         self.ui_scale = if self.ui_scale.is_finite() {
             self.ui_scale.clamp(0.75, 1.5)
         } else {
@@ -365,6 +383,12 @@ mod tests {
             image_adjustments: ImageAdjustments {
                 auto_color: true,
                 invert: true,
+                brightness: -35,
+                contrast: 45,
+                saturation: -25,
+                gamma: 15,
+                warmth: -10,
+                sharpening: 75,
             },
             ..AppConfig::default()
         };
@@ -376,6 +400,20 @@ mod tests {
         let partial: ImageAdjustments = toml::from_str("invert = true").unwrap();
         assert!(!partial.auto_color);
         assert!(partial.invert);
+        assert_eq!(partial.brightness, 0);
+        assert_eq!(partial.gamma, 0);
+        assert_eq!(partial.sharpening, 0);
+        let mut out_of_range: AppConfig = toml::from_str(
+            "[image_adjustments]\nbrightness = 200\ncontrast = -200\nsaturation = 101\ngamma = -101\nwarmth = 120\nsharpening = -5",
+        )
+        .unwrap();
+        out_of_range.normalize();
+        assert_eq!(out_of_range.image_adjustments.brightness, 100);
+        assert_eq!(out_of_range.image_adjustments.contrast, -100);
+        assert_eq!(out_of_range.image_adjustments.saturation, 100);
+        assert_eq!(out_of_range.image_adjustments.gamma, -100);
+        assert_eq!(out_of_range.image_adjustments.warmth, 100);
+        assert_eq!(out_of_range.image_adjustments.sharpening, 0);
     }
 
     #[test]

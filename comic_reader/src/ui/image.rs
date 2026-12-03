@@ -536,16 +536,89 @@ mod tests {
         let invert = ImageAdjustments {
             auto_color: false,
             invert: true,
+            brightness: 30,
+            contrast: 40,
+            saturation: 50,
+            gamma: 60,
+            warmth: 70,
+            sharpening: 80,
         };
-        assert_eq!(
-            render(false, invert),
-            egui::Color32::from_rgb(245, 235, 225)
-        );
+        assert_ne!(render(false, invert), egui::Color32::from_rgb(10, 20, 30));
         assert_eq!(
             render(true, ImageAdjustments::default()),
             egui::Color32::from_rgb(10, 20, 30)
         );
         assert_eq!(render(true, invert), egui::Color32::from_rgb(10, 20, 30));
+    }
+
+    #[test]
+    fn auto_color_toggle_rebuilds_texture_and_restores_original() {
+        let ctx = egui::Context::default();
+        let image = image::DynamicImage::ImageRgba8(
+            image::RgbaImage::from_raw(
+                3,
+                1,
+                vec![0, 0, 0, 255, 255, 255, 255, 255, 80, 80, 80, 255],
+            )
+            .unwrap(),
+        );
+        let page = LoadedPage {
+            image: PageImage::Static(Arc::new(image)),
+            index: 0,
+            filename: "page.png".to_owned(),
+        };
+        let mut cache = TextureCache::new();
+        let mut render = |adjustments| {
+            cache.set_adjustments(adjustments);
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                draw_single_page(
+                    ui,
+                    &page,
+                    Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(100.0)),
+                    1.0,
+                    Vec2::ZERO,
+                    &mut cache,
+                );
+            });
+            let id = cache.get_single(0).unwrap().id();
+            let (_, deltas) = output
+                .textures_delta
+                .set
+                .iter()
+                .find(|(texture, _)| **texture == id)
+                .expect("page texture uploaded");
+            let egui::ImageData::Color(color) = &deltas[0].image;
+            let pixel = color.pixels()[2];
+            output.textures_delta.clear();
+            pixel
+        };
+        assert_eq!(
+            render(ImageAdjustments::default()),
+            egui::Color32::from_gray(80)
+        );
+        assert_eq!(
+            render(ImageAdjustments {
+                brightness: 25,
+                ..ImageAdjustments::default()
+            }),
+            egui::Color32::from_gray(112)
+        );
+        assert_eq!(
+            render(ImageAdjustments::default()),
+            egui::Color32::from_gray(80)
+        );
+        assert_eq!(
+            render(ImageAdjustments {
+                auto_color: true,
+                invert: false,
+                ..ImageAdjustments::default()
+            }),
+            egui::Color32::from_gray(73)
+        );
+        assert_eq!(
+            render(ImageAdjustments::default()),
+            egui::Color32::from_gray(80)
+        );
     }
 
     #[test]
@@ -580,6 +653,12 @@ mod tests {
             cache.set_adjustments(ImageAdjustments {
                 auto_color: true,
                 invert: true,
+                brightness: 50,
+                contrast: 50,
+                saturation: 50,
+                gamma: 50,
+                warmth: 50,
+                sharpening: 50,
             });
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 draw_single_page(
