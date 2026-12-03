@@ -28,8 +28,10 @@ In the toolbar's **Image adjustments** dropdown, enable automatic color correcti
 or adjust brightness, contrast, saturation, gamma, white balance (cool to warm),
 and sharpening. Reset restores the neutral defaults. Settings are saved for the
 reader, not per comic. They affect the reading view, including both pages of a
-spread, without changing source files, exports, or thumbnails. GIF images and
-animated images are left unchanged. Automatic correction is applied first,
+spread, without changing source files, comic exports, or thumbnails. **Save
+Current Page** includes the active adjustments; adjusted still pages are saved
+as PNG, and each page of a saved spread is adjusted separately. GIF images and
+animated images are left unchanged by adjustments. Automatic correction is applied first,
 followed by white balance, brightness, contrast, gamma, saturation, sharpening,
 and finally inversion.
 

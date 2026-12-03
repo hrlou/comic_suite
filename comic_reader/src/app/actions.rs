@@ -1,6 +1,6 @@
 //! Dispatches user actions from the UI to reader and archive operations.
 
-use super::export::{SpreadExportSettings, compose_pair_if_applicable, export_comic_as_cbz};
+use super::export::{SpreadExportSettings, export_comic_as_cbz, prepare_page_export};
 use super::{CBZViewerApp, ComicExportProgress, ConversionCompletion};
 use crate::prelude::*;
 
@@ -154,6 +154,7 @@ impl CBZViewerApp {
                     .inspection_pair
                     .is_some_and(|(first, _)| first == current_page);
             let first_on_left = !self.image_view_mode.right_to_left;
+            let adjustments = self.config.image_adjustments;
             // Spawn a background task to avoid blocking the UI
             tokio::spawn(async move {
                 if let Some(archive_mutex) = archive {
@@ -179,14 +180,8 @@ impl CBZViewerApp {
                     };
 
                     if let Ok(image) = image_data {
-                        let mut image_vec: Vec<u8> = image.into();
-
-                        use std::path::Path;
-                        let basename = Path::new(&filename)
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or(&filename);
-                        let mut save_name = basename.to_string();
+                        let image_vec: Vec<u8> = image.into();
+                        let mut second_image = None;
 
                         if let Some(second_page) = paired_page {
                             if let Some(second_filename) =
@@ -211,33 +206,26 @@ impl CBZViewerApp {
                                     }
                                 };
 
-                                match compose_pair_if_applicable(
-                                    &image_vec,
-                                    &second_data,
-                                    force_pair,
-                                    first_on_left,
-                                ) {
-                                    Ok(Some(stitched)) => {
-                                        image_vec = stitched;
-                                        let stem = Path::new(basename)
-                                            .file_stem()
-                                            .and_then(|name| name.to_str())
-                                            .unwrap_or(basename);
-                                        save_name = format!("{stem}-spread.png");
-                                    }
-                                    Ok(None) => {}
-                                    Err(error) => {
-                                        if let Ok(mut logger) = ui_logger.lock() {
-                                            logger.error(
-                                                format!("Failed to stitch pages: {error}"),
-                                                None,
-                                            );
-                                        }
-                                        return;
-                                    }
-                                }
+                                second_image = Some(second_data);
                             }
                         }
+
+                        let (save_name, image_vec) = match prepare_page_export(
+                            &filename,
+                            image_vec,
+                            second_image.as_deref(),
+                            force_pair,
+                            first_on_left,
+                            adjustments,
+                        ) {
+                            Ok(output) => output,
+                            Err(error) => {
+                                if let Ok(mut logger) = ui_logger.lock() {
+                                    logger.error(format!("Failed to prepare image: {error}"), None);
+                                }
+                                return;
+                            }
+                        };
 
                         if let Some(save_path) = rfd::FileDialog::new()
                             .set_title("Save Image")

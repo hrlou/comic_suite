@@ -3,6 +3,18 @@
 use crate::config::ImageAdjustments;
 use image::RgbaImage;
 
+pub(crate) fn excludes_adjustments(data: &[u8]) -> image::ImageResult<bool> {
+    let cursor = || std::io::Cursor::new(data);
+    match image::guess_format(data)? {
+        image::ImageFormat::Gif => Ok(true),
+        image::ImageFormat::Png => image::codecs::png::PngDecoder::new(cursor())?.is_apng(),
+        image::ImageFormat::WebP => {
+            Ok(image::codecs::webp::WebPDecoder::new(cursor())?.has_animation())
+        }
+        _ => Ok(false),
+    }
+}
+
 pub(crate) fn apply(image: &mut RgbaImage, adjustments: ImageAdjustments) {
     if adjustments == ImageAdjustments::default() {
         return;

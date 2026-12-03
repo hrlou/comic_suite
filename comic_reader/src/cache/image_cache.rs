@@ -196,16 +196,7 @@ fn decode_page_image(
         }
     }
 
-    let exclude_adjustments = match image::guess_format(buf) {
-        Ok(image::ImageFormat::Gif) => true,
-        Ok(image::ImageFormat::Png) => {
-            image::codecs::png::PngDecoder::new(Cursor::new(buf))?.is_apng()?
-        }
-        Ok(image::ImageFormat::WebP) => {
-            image::codecs::webp::WebPDecoder::new(Cursor::new(buf))?.has_animation()
-        }
-        _ => false,
-    };
+    let exclude_adjustments = crate::image_adjustments::excludes_adjustments(buf)?;
     image::load_from_memory(buf).map(|image| {
         if exclude_adjustments {
             PageImage::StaticUnadjusted(Arc::new(image))

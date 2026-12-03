@@ -13,22 +13,66 @@ pub(super) struct SpreadExportSettings {
     pub(super) custom_spreads: CustomSpreadLayout,
 }
 
+pub(super) fn prepare_page_export(
+    filename: &str,
+    first: Vec<u8>,
+    second: Option<&[u8]>,
+    force_pair: bool,
+    first_on_left: bool,
+    adjustments: crate::config::ImageAdjustments,
+) -> Result<(String, Vec<u8>), String> {
+    let basename = std::path::Path::new(filename)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(filename);
+    let stem = std::path::Path::new(basename)
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or(basename);
+    if let Some(second) = second
+        && let Some(spread) =
+            compose_pair_with_adjustments(&first, second, force_pair, first_on_left, adjustments)?
+    {
+        return Ok((format!("{stem}-spread.png"), spread));
+    }
+    if let Some(adjusted) = adjusted_page_png(&first, adjustments)? {
+        return Ok((format!("{stem}.png"), adjusted));
+    }
+    Ok((basename.to_owned(), first))
+}
+
 pub(super) fn compose_pair_if_applicable(
     first_bytes: &[u8],
     second_bytes: &[u8],
     force_pair: bool,
     first_on_left: bool,
 ) -> Result<Option<Vec<u8>>, String> {
+    compose_pair_with_adjustments(
+        first_bytes,
+        second_bytes,
+        force_pair,
+        first_on_left,
+        crate::config::ImageAdjustments::default(),
+    )
+}
+
+pub(super) fn compose_pair_with_adjustments(
+    first_bytes: &[u8],
+    second_bytes: &[u8],
+    force_pair: bool,
+    first_on_left: bool,
+    adjustments: crate::config::ImageAdjustments,
+) -> Result<Option<Vec<u8>>, String> {
     if is_gif(first_bytes) || is_gif(second_bytes) {
         return Ok(None);
     }
 
-    let first = match image::load_from_memory(first_bytes) {
+    let mut first = match image::load_from_memory(first_bytes) {
         Ok(image) => image,
         Err(_) if !force_pair => return Ok(None),
         Err(error) => return Err(format!("Could not decode first stitched page: {error}")),
     };
-    let second = match image::load_from_memory(second_bytes) {
+    let mut second = match image::load_from_memory(second_bytes) {
         Ok(image) => image,
         Err(_) if !force_pair => return Ok(None),
         Err(error) => return Err(format!("Could not decode second stitched page: {error}")),
@@ -38,12 +82,51 @@ pub(super) fn compose_pair_if_applicable(
         return Ok(None);
     }
 
+    if adjustments != crate::config::ImageAdjustments::default() {
+        adjust_decoded_image(&mut first, first_bytes, adjustments)?;
+        adjust_decoded_image(&mut second, second_bytes, adjustments)?;
+    }
     let stitched = compose_spread_images(&first, &second, first_on_left);
     let mut encoded = std::io::Cursor::new(Vec::new());
     stitched
         .write_to(&mut encoded, image::ImageFormat::Png)
         .map_err(|error| format!("Could not encode stitched pages: {error}"))?;
     Ok(Some(encoded.into_inner()))
+}
+
+pub(super) fn adjusted_page_png(
+    data: &[u8],
+    adjustments: crate::config::ImageAdjustments,
+) -> Result<Option<Vec<u8>>, String> {
+    if adjustments == crate::config::ImageAdjustments::default()
+        || crate::image_adjustments::excludes_adjustments(data)
+            .map_err(|error| format!("Could not inspect image: {error}"))?
+    {
+        return Ok(None);
+    }
+    let mut image = image::load_from_memory(data)
+        .map_err(|error| format!("Could not decode image for adjustment: {error}"))?;
+    adjust_decoded_image(&mut image, data, adjustments)?;
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    image
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .map_err(|error| format!("Could not encode adjusted image: {error}"))?;
+    Ok(Some(encoded.into_inner()))
+}
+
+fn adjust_decoded_image(
+    image: &mut image::DynamicImage,
+    data: &[u8],
+    adjustments: crate::config::ImageAdjustments,
+) -> Result<(), String> {
+    if !crate::image_adjustments::excludes_adjustments(data)
+        .map_err(|error| format!("Could not inspect image: {error}"))?
+    {
+        let mut pixels = image.to_rgba8();
+        crate::image_adjustments::apply(&mut pixels, adjustments);
+        *image = image::DynamicImage::ImageRgba8(pixels);
+    }
+    Ok(())
 }
 
 fn compose_spread_images(
@@ -250,7 +333,11 @@ fn read_export_page(
 
 #[cfg(test)]
 mod tests {
-    use super::{compose_pair_if_applicable, compose_spread_images};
+    use super::{
+        adjusted_page_png, compose_pair_if_applicable, compose_pair_with_adjustments,
+        compose_spread_images, prepare_page_export,
+    };
+    use crate::config::ImageAdjustments;
     use image::{DynamicImage, GenericImageView, ImageBuffer, ImageFormat, Rgba};
     use std::io::Cursor;
 
@@ -285,6 +372,149 @@ mod tests {
             compose_pair_if_applicable(gif, &page, true, true).unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn adjusted_single_page_matches_reader_pixels_and_preserves_alpha() {
+        let source = png_bytes(Rgba([40, 80, 120, 128]));
+        let settings = ImageAdjustments {
+            brightness: 25,
+            invert: true,
+            ..ImageAdjustments::default()
+        };
+        let mut displayed = image::load_from_memory(&source).unwrap().to_rgba8();
+        crate::image_adjustments::apply(&mut displayed, settings);
+        let output = adjusted_page_png(&source, settings).unwrap().unwrap();
+        assert_eq!(image::guess_format(&output).unwrap(), ImageFormat::Png);
+        assert_eq!(
+            image::load_from_memory(&output).unwrap().to_rgba8(),
+            displayed
+        );
+        assert_eq!(displayed.get_pixel(0, 0)[3], 128);
+        assert_eq!(
+            adjusted_page_png(&source, ImageAdjustments::default()).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn prepared_page_export_saves_adjusted_png_and_keeps_original_when_disabled() {
+        let source = png_bytes(Rgba([40, 80, 120, 255]));
+        let settings = ImageAdjustments {
+            invert: true,
+            ..ImageAdjustments::default()
+        };
+        let (name, output) = prepare_page_export(
+            "folder/page.jpg",
+            source.clone(),
+            None,
+            false,
+            true,
+            settings,
+        )
+        .unwrap();
+        assert_eq!(name, "page.png");
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(name);
+        std::fs::write(&path, output).unwrap();
+        assert_eq!(
+            image::open(path).unwrap().get_pixel(0, 0),
+            Rgba([215, 175, 135, 255])
+        );
+        let (name, output) = prepare_page_export(
+            "folder/page.jpg",
+            source.clone(),
+            None,
+            false,
+            true,
+            ImageAdjustments::default(),
+        )
+        .unwrap();
+        assert_eq!(name, "page.jpg");
+        assert_eq!(output, source);
+    }
+
+    #[test]
+    fn adjusted_spreads_apply_correction_to_each_page_before_composition() {
+        let page = |values: [u8; 2]| {
+            let image = ImageBuffer::from_fn(2, 1, |x, _| {
+                let value = values[x as usize];
+                Rgba([value, value, value, 255])
+            });
+            let mut bytes = Cursor::new(Vec::new());
+            DynamicImage::ImageRgba8(image)
+                .write_to(&mut bytes, ImageFormat::Png)
+                .unwrap();
+            bytes.into_inner()
+        };
+        let first = page([30, 80]);
+        let second = page([130, 180]);
+        let settings = ImageAdjustments {
+            auto_color: true,
+            ..ImageAdjustments::default()
+        };
+        let result = compose_pair_with_adjustments(&first, &second, true, false, settings)
+            .unwrap()
+            .unwrap();
+        let spread = image::load_from_memory(&result).unwrap().to_rgba8();
+        assert_eq!(spread.dimensions(), (4, 1));
+        assert_eq!(*spread.get_pixel(0, 0), Rgba([0, 0, 0, 255]));
+        assert_eq!(*spread.get_pixel(1, 0), Rgba([255, 255, 255, 255]));
+        assert_eq!(*spread.get_pixel(2, 0), Rgba([0, 0, 0, 255]));
+        assert_eq!(*spread.get_pixel(3, 0), Rgba([255, 255, 255, 255]));
+        let (name, output) =
+            prepare_page_export("first.jpg", first, Some(&second), true, false, settings).unwrap();
+        assert_eq!(name, "first-spread.png");
+        assert_eq!(image::load_from_memory(&output).unwrap().to_rgba8(), spread);
+    }
+
+    #[test]
+    fn gif_and_animated_png_are_not_adjusted_and_errors_are_reported() {
+        let settings = ImageAdjustments {
+            invert: true,
+            ..ImageAdjustments::default()
+        };
+        let mut gif = Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(1, 1)
+            .write_to(&mut gif, ImageFormat::Gif)
+            .unwrap();
+        assert_eq!(adjusted_page_png(gif.get_ref(), settings).unwrap(), None);
+        let (name, output) = prepare_page_export(
+            "page.gif",
+            gif.get_ref().clone(),
+            None,
+            false,
+            true,
+            settings,
+        )
+        .unwrap();
+        assert_eq!(name, "page.gif");
+        assert_eq!(output, *gif.get_ref());
+        let mut png = png_bytes(Rgba([1, 2, 3, 255]));
+        png.splice(
+            33..33,
+            [
+                0, 0, 0, 8, 97, 99, 84, 76, 0, 0, 0, 2, 0, 0, 0, 0, 243, 141, 147, 112,
+            ],
+        );
+        assert_eq!(adjusted_page_png(&png, settings).unwrap(), None);
+        assert!(adjusted_page_png(b"invalid image", settings).is_err());
+    }
+
+    #[cfg(feature = "webp_animation")]
+    #[test]
+    fn animated_webp_is_not_adjusted() {
+        let mut encoder = webp_animation::Encoder::new((2, 2)).unwrap();
+        encoder.add_frame(&[10, 20, 30, 255].repeat(4), 0).unwrap();
+        encoder
+            .add_frame(&[40, 50, 60, 255].repeat(4), 100)
+            .unwrap();
+        let bytes = encoder.finalize(200).unwrap();
+        let settings = ImageAdjustments {
+            invert: true,
+            ..ImageAdjustments::default()
+        };
+        assert_eq!(adjusted_page_png(&bytes, settings).unwrap(), None);
     }
 }
 
