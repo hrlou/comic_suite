@@ -55,10 +55,28 @@ pub fn ui_file(app: &mut CBZViewerApp, ui: &mut Ui) {
             ui.close();
         }
         if ui
-            .add_enabled(has_comic, egui::Button::new("Export Comic..."))
+            .add_enabled(
+                app.can_export_comic(),
+                egui::Button::new("Export Comic...").shortcut_text(
+                    app.config.controls.binding(crate::controls::ControlAction::SaveComic).label(ui.ctx()),
+                ),
+            )
             .clicked()
         {
             app.on_save_comic = true;
+            ui.close();
+        }
+        if ui
+            .add_enabled(
+                app.can_move_comic(),
+                egui::Button::new("Move Comic...").shortcut_text(
+                    app.config.controls.binding(crate::controls::ControlAction::MoveComic).label(ui.ctx()),
+                ),
+            )
+            .on_hover_text("Move an archive to another folder. Save editor changes first; image folders cannot be moved.")
+            .clicked()
+        {
+            app.on_move_comic = true;
             ui.close();
         }
         if ui

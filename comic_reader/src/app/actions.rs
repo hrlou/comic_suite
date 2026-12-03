@@ -4,6 +4,9 @@ use super::export::{SpreadExportSettings, compose_pair_if_applicable, export_com
 use super::{CBZViewerApp, ComicExportProgress, ConversionCompletion};
 use crate::prelude::*;
 
+#[cfg(test)]
+mod tests;
+
 impl CBZViewerApp {
     pub(crate) fn start_cbz_conversion(&mut self, ctx: &Context) {
         let (Some(archive), Some(source_path), Some(filenames)) = (
@@ -63,6 +66,18 @@ impl CBZViewerApp {
     }
 
     pub(super) fn on_changes(&mut self, ctx: &Context) {
+        self.on_changes_with_move_dialog(ctx, || {
+            rfd::FileDialog::new()
+                .set_title("Move Comic to Folder")
+                .pick_folder()
+        });
+    }
+
+    fn on_changes_with_move_dialog(
+        &mut self,
+        ctx: &Context,
+        choose_move_directory: impl FnOnce() -> Option<PathBuf>,
+    ) {
         // Handle goto page logic
         if self.on_goto_page {
             self.on_goto_page = false;
@@ -112,6 +127,15 @@ impl CBZViewerApp {
             if let Some(path) = rfd::FileDialog::new().pick_folder() {
                 // let _ = self.load_new_file(path);
                 self.new_page = Some(path);
+                return;
+            }
+        }
+        if self.on_move_comic {
+            self.on_move_comic = false;
+            if self.can_move_comic()
+                && let Some(directory) = choose_move_directory()
+            {
+                self.start_comic_move(directory, ctx);
                 return;
             }
         }

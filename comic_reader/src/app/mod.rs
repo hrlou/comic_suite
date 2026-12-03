@@ -8,6 +8,7 @@ mod actions;
 mod archive;
 mod dialogs;
 mod export;
+mod move_comic;
 mod runtime;
 
 use crate::modes::{
@@ -45,6 +46,20 @@ struct PendingArchiveLoad {
     receiver: std::sync::mpsc::Receiver<Result<(ImageArchive, Vec<String>), AppError>>,
 }
 
+struct PendingComicMove {
+    source: PathBuf,
+    destination: PathBuf,
+    page: usize,
+    mode: ReaderMode,
+    receiver: std::sync::mpsc::Receiver<Result<(), String>>,
+}
+
+struct MoveReload {
+    path: PathBuf,
+    page: usize,
+    mode: ReaderMode,
+}
+
 /// The main application struct, holding all state.
 pub struct CBZViewerApp {
     pub(crate) archive_path: Option<PathBuf>,
@@ -79,6 +94,9 @@ pub struct CBZViewerApp {
     pub(crate) on_open_folder: bool,
     pub(crate) on_save_image: bool,
     pub(crate) on_save_comic: bool,
+    pub(crate) on_move_comic: bool,
+    pending_comic_move: Option<PendingComicMove>,
+    move_reload: Option<MoveReload>,
     comic_export_progress: Option<Arc<Mutex<ComicExportProgress>>>,
     pub(crate) has_remote_pages: bool,
     pub(crate) total_pages: usize,
@@ -129,6 +147,9 @@ impl Default for CBZViewerApp {
             on_open_folder: false,
             on_save_image: false,
             on_save_comic: false,
+            on_move_comic: false,
+            pending_comic_move: None,
+            move_reload: None,
             comic_export_progress: None,
             has_remote_pages: false,
             total_pages: 0,
@@ -167,6 +188,24 @@ impl CBZViewerApp {
         self.mode == ReaderMode::ComicEditor
             && self.archive.is_some()
             && !self.manifest_editor_state.has_open_dialog()
+    }
+
+    pub(crate) fn can_export_comic(&self) -> bool {
+        self.archive.is_some()
+            && self.filenames.is_some()
+            && !self.archive_loading()
+            && self.comic_export_progress.is_none()
+            && !self.manifest_editor_state.has_open_dialog()
+            && self.mode != ReaderMode::Settings
+    }
+
+    pub(crate) fn can_move_comic(&self) -> bool {
+        self.can_export_comic()
+            && !self.manifest_editor_state.has_unsaved_changes()
+            && self
+                .archive_path
+                .as_ref()
+                .is_some_and(|path| path.is_file())
     }
 
     pub(crate) fn archive_loading(&self) -> bool {

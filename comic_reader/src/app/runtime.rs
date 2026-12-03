@@ -8,6 +8,27 @@ impl eframe::App for CBZViewerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
+        if self.update_comic_move(ctx) {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.centered_and_justified(|ui| {
+                    ui.spinner();
+                    ui.label("Moving comic...");
+                });
+            });
+            return;
+        }
+        if self.move_reload.is_some() {
+            self.update_archive_loading(ctx);
+            if self.move_reload.is_some() {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.centered_and_justified(|ui| {
+                        ui.spinner();
+                        ui.label("Reloading moved comic...");
+                    });
+                });
+                return;
+            }
+        }
         use crate::controls::ControlAction;
         crate::controls::set_context_controls(ctx, &self.config.controls);
         self.remember_reader_view();
@@ -44,6 +65,7 @@ impl eframe::App for CBZViewerApp {
         }
 
         self.handle_save_shortcut(ctx);
+        self.handle_comic_shortcuts(ctx);
 
         self.remember_reader_view();
         self.display_top_bar(ui);
@@ -210,6 +232,7 @@ impl CBZViewerApp {
         self.on_goto_page = false;
         self.on_save_image = false;
         self.on_save_comic = false;
+        self.on_move_comic = false;
         self.page_goto_box = "1".into();
         crate::modes::thumbnail_mode::clear_grid_texture_cache(ctx);
     }
@@ -229,6 +252,30 @@ impl CBZViewerApp {
                 self.manifest_editor_state.request_save();
             } else {
                 self.on_save_image = true;
+            }
+        }
+    }
+
+    fn handle_comic_shortcuts(&mut self, ctx: &egui::Context) {
+        use crate::controls::ControlAction;
+        if ctx.any_popup_open() || self.mode == ReaderMode::Settings {
+            return;
+        }
+        for (action, enabled) in [
+            (ControlAction::SaveComic, self.can_export_comic()),
+            (ControlAction::MoveComic, self.can_move_comic()),
+        ] {
+            if enabled
+                && (!ctx.egui_wants_keyboard_input()
+                    || self.config.controls.binding(action).has_command_modifier())
+                && self.config.controls.consume(ctx, action)
+            {
+                match action {
+                    ControlAction::SaveComic => self.on_save_comic = true,
+                    ControlAction::MoveComic => self.on_move_comic = true,
+                    _ => unreachable!(),
+                }
+                break;
             }
         }
     }
@@ -277,10 +324,20 @@ impl CBZViewerApp {
         let pending = self.pending_archive_load.take().expect("load was pending");
         match result {
             Ok((archive, filenames)) => {
+                let reload = self
+                    .move_reload
+                    .take()
+                    .filter(|reload| reload.path == pending.path);
                 self.open_editor_on_load = pending.open_editor;
                 self.apply_loaded_file(pending.path, archive, filenames);
+                if let Some(reload) = reload {
+                    self.current_page = reload.page.min(self.total_pages.saturating_sub(1));
+                    self.mode = reload.mode;
+                    self.image_view_mode.on_page_changed();
+                }
             }
             Err(error) => {
+                self.move_reload = None;
                 if let Ok(mut logger) = self.ui_logger.lock() {
                     logger.error(format!("Failed to load file: {error}"), None);
                 }
@@ -467,6 +524,7 @@ mod tests {
             if focused {
                 ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("text")));
             }
+
             app.handle_save_shortcut(&ctx);
             ctx.end_pass().drop_without_applying_deltas();
         };
@@ -513,6 +571,65 @@ mod tests {
         press(&mut app, egui::Key::P, egui::Modifiers::ALT, false);
         assert!(!app.manifest_editor_state.has_save_request());
         assert!(!app.can_save_editor_changes());
+    }
+
+    #[tokio::test]
+    async fn comic_shortcuts_route_and_move_is_disabled_for_folders_and_dirty_editor() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("comic.cbz");
+        std::fs::write(&file, b"comic").unwrap();
+        let archive = ImageArchive::process_with_web_cache(directory.path(), false)
+            .await
+            .unwrap();
+        let mut app = CBZViewerApp::default();
+        app.archive = Some(Arc::new(Mutex::new(archive)));
+        app.archive_path = Some(file);
+        app.filenames = Some(Arc::new(vec!["page.png".to_owned()]));
+        app.total_pages = 1;
+        app.mode = ReaderMode::ImageView;
+        let press = |app: &mut CBZViewerApp, key, focused| {
+            let ctx = egui::Context::default();
+            ctx.begin_pass(egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers {
+                        ctrl: true,
+                        shift: true,
+                        ..egui::Modifiers::NONE
+                    },
+                }],
+                ..Default::default()
+            });
+            if focused {
+                ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("field")));
+            }
+            app.handle_save_shortcut(&ctx);
+            app.handle_comic_shortcuts(&ctx);
+            ctx.end_pass().drop_without_applying_deltas();
+        };
+        press(&mut app, egui::Key::S, true);
+        assert!(app.on_save_comic);
+        assert!(!app.on_save_image);
+        app.on_save_comic = false;
+        press(&mut app, egui::Key::M, false);
+        assert!(app.on_move_comic);
+        app.on_move_comic = false;
+        app.archive_path = Some(directory.path().to_owned());
+        assert!(!app.can_move_comic());
+        press(&mut app, egui::Key::M, false);
+        assert!(!app.on_move_comic);
+        app.archive_path = Some(directory.path().join("comic.cbz"));
+        app.mode = ReaderMode::ComicEditor;
+        app.manifest_editor_state.mark_dirty_for_test();
+        assert!(!app.can_move_comic());
+        press(&mut app, egui::Key::M, false);
+        assert!(!app.on_move_comic);
+        app.mode = ReaderMode::Settings;
+        press(&mut app, egui::Key::S, false);
+        assert!(!app.on_save_comic);
     }
 
     #[tokio::test]

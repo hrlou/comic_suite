@@ -270,6 +270,13 @@ independently configurable zoom shortcuts.
 The top toolbar has a single image/grid toggle and an adjacent comic editor
 button. The toggle is highlighted in image and grid modes; from another screen it returns
 to the last image or grid view rather than switching views.
+
+Use **File → Export Comic** (Ctrl+Shift+S) to export a CBZ using the current
+spread settings. **File → Move Comic** (Ctrl+Shift+M) moves the original archive
+to a selected folder and reloads it, retaining its current page, bookmarks,
+and recent-history references. Move is disabled for image folders, while a comic
+is being exported or loaded, and when the editor has unsaved changes. An
+existing destination file is never overwritten. Both shortcuts are remappable.
 By default, opening Home or the folder browser unloads the current comic.
 Disable this under **Settings > Advanced** to keep it loaded. Unsaved editor
 changes must be saved or discarded before unloading.

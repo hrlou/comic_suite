@@ -58,6 +58,10 @@ macro_rules! control_actions {
 
             fn try_from(wire: ControlsWire) -> Result<Self, Self::Error> {
                 let needs_reset_binding = wire.reset_zoom.is_none();
+                let missing_comic_controls = [
+                    (ControlAction::SaveComic, wire.save_comic.is_none()),
+                    (ControlAction::MoveComic, wire.move_comic.is_none()),
+                ];
                 let missing_image_controls = [
                     (ControlAction::ImageZoomIn, wire.image_zoom_in.is_none()),
                     (ControlAction::ImageZoomOut, wire.image_zoom_out.is_none()),
@@ -103,6 +107,17 @@ macro_rules! control_actions {
                         }) {
                             return Err(format!("No available default shortcut for {}.", action.label()));
                         }
+                        for (action, missing) in missing_comic_controls {
+                            if missing {
+                                let default = Self::default().binding(action);
+                                let candidates = [default.key, Key::M, Key::S, Key::E, Key::O, Key::P, Key::R, Key::T, Key::U, Key::Y, Key::Z];
+                                if !candidates.into_iter().any(|key| {
+                                    controls.assign(action, key, CTRL_SHIFT).is_ok()
+                                }) {
+                                    return Err(format!("No available default shortcut for {}.", action.label()));
+                                }
+                            }
+                        }
                     }
                 }
                 Ok(controls)
@@ -134,6 +149,11 @@ const IMAGE: u8 = 4;
 const GRID: u8 = 8;
 const EDITOR: u8 = 16;
 const ALL: u8 = HOME | FOLDER | IMAGE | GRID | EDITOR;
+const CTRL_SHIFT: Modifiers = Modifiers {
+    ctrl: true,
+    shift: true,
+    ..Modifiers::NONE
+};
 
 control_actions! {
     Left => left, "Navigate left", ArrowLeft, Modifiers::NONE, ALL;
@@ -153,6 +173,8 @@ control_actions! {
     Thumbnails => thumbnails, "Open thumbnail grid", K, Modifiers::NONE, ALL;
     DualPage => dual_page, "Toggle dual-page layout", Semicolon, Modifiers::NONE, ALL;
     SavePage => save_page, "Save", S, Modifiers::CTRL, ALL;
+    SaveComic => save_comic, "Export comic", S, CTRL_SHIFT, ALL;
+    MoveComic => move_comic, "Move comic", M, CTRL_SHIFT, ALL;
     ZoomIn => zoom_in, "Zoom grid in", Equals, Modifiers::NONE, HOME | FOLDER | GRID;
     ZoomOut => zoom_out, "Zoom grid out", Minus, Modifiers::NONE, HOME | FOLDER | GRID;
     ImageZoomIn => image_zoom_in, "Zoom image in", Equals, Modifiers::NONE, IMAGE;
@@ -286,6 +308,8 @@ mod tests {
             (ControlAction::Thumbnails, Key::K, Modifiers::NONE),
             (ControlAction::DualPage, Key::Semicolon, Modifiers::NONE),
             (ControlAction::SavePage, Key::S, Modifiers::CTRL),
+            (ControlAction::SaveComic, Key::S, CTRL_SHIFT),
+            (ControlAction::MoveComic, Key::M, CTRL_SHIFT),
         ] {
             assert_eq!(controls.binding(action), Binding::new(key, modifiers));
             with_key(key, modifiers, |ctx| assert!(controls.pressed(ctx, action)));
@@ -503,6 +527,29 @@ mod tests {
         let restored: Controls = toml::from_str(&serialized).unwrap();
         assert_eq!(restored, controls);
     }
+    #[test]
+    fn new_comic_shortcuts_preserve_conflicting_existing_bindings() {
+        let config: crate::config::AppConfig = toml::from_str(
+            "[controls]\nhome = { key = 'S', modifiers = { alt = false, ctrl = true, shift = true, mac_cmd = false, command = false } }\n",
+        )
+        .unwrap();
+        assert_eq!(
+            config.controls.binding(ControlAction::Home),
+            Binding::new(Key::S, CTRL_SHIFT)
+        );
+        assert_ne!(
+            config.controls.binding(ControlAction::SaveComic),
+            Binding::new(Key::S, CTRL_SHIFT)
+        );
+        assert_ne!(
+            config.controls.binding(ControlAction::SaveComic),
+            config.controls.binding(ControlAction::MoveComic)
+        );
+        let restored: crate::config::AppConfig =
+            toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(restored.controls, config.controls);
+    }
+
     #[test]
     fn conflicting_shortcuts_are_rejected_only_when_contexts_overlap() {
         let mut controls = Controls::default();
