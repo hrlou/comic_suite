@@ -23,6 +23,12 @@ colors. Start from the light or dark preset, then use **Highlight color** and
 the **Selection** section to adjust selection and page highlights. Changes are
 saved automatically. Page overlays and diagnostic colors remain unchanged.
 
+In the toolbar's **Image adjustments** dropdown, enable automatic color correction (a
+contrast stretch) and/or invert colors. These saved settings affect the reader
+view, including both pages of a spread, without changing source files, exports,
+or thumbnails. GIF images and animated images are left unchanged.
+When both options are enabled, correction is applied before inversion.
+
 The **Tools** menu provides a session **Message Log** with the most recent
 1,000 reader and archive info, warning, and error messages. **Diagnostics**
 shows memory and network usage, decoded-page and thumbnail cache entries, and

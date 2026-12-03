@@ -50,7 +50,9 @@ pub(super) fn ensure_thumbnail_loaded(
             .unwrap()
             .get(&page_idx)
             .and_then(|entry| match &entry.image {
-                PageImage::Static(image) => Some(image.clone()),
+                PageImage::Static(image) | PageImage::StaticUnadjusted(image) => {
+                    Some(image.clone())
+                }
                 _ => None,
             });
         if let Some(image) = cached_image {

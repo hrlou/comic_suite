@@ -95,6 +95,63 @@ pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
     }
 }
 
+pub(crate) fn ui_image_adjustments(app: &mut CBZViewerApp, ui: &mut Ui) -> egui::Response {
+    let previous = app.config.image_adjustments;
+    let mut adjustments = previous;
+    let response = adjustment_menu(ui, &mut adjustments)
+        .response
+        .on_hover_text("Image adjustments");
+    if adjustments != previous {
+        app.config.image_adjustments = adjustments;
+        if let Err(error) = app.config.save() {
+            app.config.image_adjustments = previous;
+            if let Ok(mut logger) = app.ui_logger.lock() {
+                logger.error(format!("Failed to save settings: {error}"), None);
+            }
+        }
+    }
+    response
+}
+
+fn adjustment_menu(
+    ui: &mut Ui,
+    adjustments: &mut crate::config::ImageAdjustments,
+) -> egui::InnerResponse<Option<(egui::Response, egui::Response)>> {
+    ui.menu_button(
+        egui::RichText::new("\u{f1de}").family(egui::FontFamily::Name("FontAwesome".into())),
+        |ui| {
+            ui.label("Reading view only; GIFs and animations are unchanged.");
+            ui_adjustment_options(ui, adjustments)
+        },
+    )
+}
+
+fn ui_adjustment_options(
+    ui: &mut Ui,
+    adjustments: &mut crate::config::ImageAdjustments,
+) -> (egui::Response, egui::Response) {
+    let auto = ui
+        .horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("\u{f0d0}")
+                    .family(egui::FontFamily::Name("FontAwesome".into())),
+            );
+            ui.checkbox(&mut adjustments.auto_color, "Automatic color correction")
+                .on_hover_text("Stretch page contrast based on its darkest and lightest tones.")
+        })
+        .inner;
+    let invert = ui
+        .horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("\u{f042}")
+                    .family(egui::FontFamily::Name("FontAwesome".into())),
+            );
+            ui.checkbox(&mut adjustments.invert, "Invert colors")
+        })
+        .inner;
+    (auto, invert)
+}
+
 fn ui_view_controls(app: &mut CBZViewerApp, ui: &mut Ui) -> (egui::Response, egui::Response) {
     let has_comic = app.archive_path.is_some();
     let (view_icon, view_hint, target_mode) = view_toggle(app.mode, app.last_view_was_grid);
@@ -141,8 +198,73 @@ pub(crate) fn set_reading_direction(app: &mut CBZViewerApp, right_to_left: bool)
 
 #[cfg(test)]
 mod tests {
-    use super::{set_reading_direction, ui_view_controls, view_is_selected, view_toggle};
+    use super::{
+        adjustment_menu, set_reading_direction, ui_view_controls, view_is_selected, view_toggle,
+    };
     use crate::{CBZViewerApp, modes::ReaderMode};
+
+    #[test]
+    fn image_adjustment_dropdown_opens_and_toggles_both_options() {
+        let ctx = egui::Context::default();
+        crate::ui::fonts::setup_fonts(&ctx, None).unwrap();
+        let mut adjustments = crate::config::ImageAdjustments::default();
+        let mut menu_rect = egui::Rect::NOTHING;
+        let mut options = None;
+        let mut frame = |adjustments: &mut crate::config::ImageAdjustments, events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600.0, 400.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let result = adjustment_menu(ui, adjustments);
+                    menu_rect = result.response.rect;
+                    options = result.inner.map(|(auto, invert)| (auto.rect, invert.rect));
+                    ui.ctx().fonts_mut(|fonts| {
+                        let font =
+                            egui::FontId::new(14.0, egui::FontFamily::Name("FontAwesome".into()));
+                        for icon in ['\u{f1de}', '\u{f0d0}', '\u{f042}'] {
+                            assert!(fonts.has_glyph(&font, icon));
+                        }
+                    });
+                },
+            )
+            .drop_without_applying_deltas();
+            (menu_rect, options)
+        };
+        let events = |pos, pressed| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        let (menu, options) = frame(&mut adjustments, Vec::new());
+        assert!(options.is_none());
+        frame(&mut adjustments, events(menu.center(), true));
+        frame(&mut adjustments, events(menu.center(), false));
+        let (_, options) = frame(&mut adjustments, Vec::new());
+        let (auto, _) = options.expect("dropdown opened");
+        frame(&mut adjustments, events(auto.center(), true));
+        frame(&mut adjustments, events(auto.center(), false));
+        assert!(adjustments.auto_color);
+        frame(&mut adjustments, Vec::new());
+        frame(&mut adjustments, events(menu.center(), true));
+        frame(&mut adjustments, events(menu.center(), false));
+        let (_, options) = frame(&mut adjustments, Vec::new());
+        let (_, invert) = options.expect("dropdown reopened");
+        frame(&mut adjustments, events(invert.center(), true));
+        frame(&mut adjustments, events(invert.center(), false));
+        assert!(adjustments.invert);
+    }
 
     #[test]
     fn view_button_is_selected_only_in_reader_views() {

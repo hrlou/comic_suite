@@ -328,6 +328,9 @@ impl CBZViewerApp {
             }
         }
 
+        self.image_view_mode
+            .texture_cache
+            .set_adjustments(self.config.image_adjustments);
         let action = match self.mode {
             ReaderMode::Home => ModeAction::None,
             ReaderMode::ImageView => self.image_view_mode.show(

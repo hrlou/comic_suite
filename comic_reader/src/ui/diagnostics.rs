@@ -215,7 +215,9 @@ impl CBZViewerApp {
                         for (k, v) in image_lru.iter() {
                             let (w, h) = v.image.dimensions();
                             let bytes = match &v.image {
-                                PageImage::Static(image) => image.as_bytes().len(),
+                                PageImage::Static(image) | PageImage::StaticUnadjusted(image) => {
+                                    image.as_bytes().len()
+                                }
                                 PageImage::AnimatedGif { frames, .. } => {
                                     frames.iter().map(egui::TextureHandle::byte_size).sum()
                                 }

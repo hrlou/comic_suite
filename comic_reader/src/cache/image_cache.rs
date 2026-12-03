@@ -11,6 +11,8 @@ use webp_animation::Decoder as WebpAnimDecoder;
 pub enum PageImage {
     /// A single decoded image.
     Static(Arc<DynamicImage>),
+    /// A GIF or a static preview of an animated image, without adjustments.
+    StaticUnadjusted(Arc<DynamicImage>),
     /// Frames and delays for an animated GIF.
     AnimatedGif {
         frames: Vec<egui::TextureHandle>,
@@ -30,7 +32,7 @@ impl PageImage {
     /// Returns the dimensions of the image.
     pub fn dimensions(&self) -> (u32, u32) {
         match self {
-            PageImage::Static(img) => img.dimensions(),
+            PageImage::Static(img) | PageImage::StaticUnadjusted(img) => img.dimensions(),
             PageImage::AnimatedGif { frames, .. } => {
                 if let Some(frame) = frames.first() {
                     (frame.resolution()[0] as u32, frame.resolution()[1] as u32)
@@ -194,7 +196,23 @@ fn decode_page_image(
         }
     }
 
-    image::load_from_memory(buf).map(|image| PageImage::Static(Arc::new(image)))
+    let exclude_adjustments = match image::guess_format(buf) {
+        Ok(image::ImageFormat::Gif) => true,
+        Ok(image::ImageFormat::Png) => {
+            image::codecs::png::PngDecoder::new(Cursor::new(buf))?.is_apng()?
+        }
+        Ok(image::ImageFormat::WebP) => {
+            image::codecs::webp::WebPDecoder::new(Cursor::new(buf))?.has_animation()
+        }
+        _ => false,
+    };
+    image::load_from_memory(buf).map(|image| {
+        if exclude_adjustments {
+            PageImage::StaticUnadjusted(Arc::new(image))
+        } else {
+            PageImage::Static(Arc::new(image))
+        }
+    })
 }
 
 struct LoadingPageGuard {
@@ -328,6 +346,45 @@ pub async fn load_image_async(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_frame_gif_is_recognized_from_content() {
+        let image = DynamicImage::new_rgba8(2, 2);
+        let mut bytes = Cursor::new(Vec::new());
+        image.write_to(&mut bytes, image::ImageFormat::Gif).unwrap();
+        let page = decode_page_image(bytes.get_ref(), "page.png", &egui::Context::default())
+            .expect("decode GIF");
+        assert!(matches!(page, PageImage::StaticUnadjusted(_)));
+    }
+
+    #[test]
+    fn animated_png_preview_is_not_adjusted() {
+        let image = DynamicImage::new_rgba8(2, 2);
+        let mut bytes = Cursor::new(Vec::new());
+        image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        let mut png = bytes.into_inner();
+        // Insert an APNG animation-control chunk immediately after IHDR.
+        let animation_control = [
+            0, 0, 0, 8, 97, 99, 84, 76, 0, 0, 0, 2, 0, 0, 0, 0, 243, 141, 147, 112,
+        ];
+        png.splice(33..33, animation_control);
+        let page = decode_page_image(&png, "page.png", &egui::Context::default())
+            .expect("decode APNG preview");
+        assert!(matches!(page, PageImage::StaticUnadjusted(_)));
+    }
+
+    #[cfg(feature = "webp_animation")]
+    #[test]
+    fn animated_webp_decodes_as_animation() {
+        let mut encoder = webp_animation::Encoder::new((2, 2)).unwrap();
+        encoder.add_frame(&[10, 20, 30, 255].repeat(4), 0).unwrap();
+        encoder
+            .add_frame(&[40, 50, 60, 255].repeat(4), 100)
+            .unwrap();
+        let bytes = encoder.finalize(200).unwrap();
+        let page = decode_page_image(&bytes, "page.webp", &egui::Context::default()).unwrap();
+        assert!(matches!(page, PageImage::AnimatedWebP { .. }));
+    }
 
     #[test]
     fn cloned_static_pages_share_decoded_image_memory() {

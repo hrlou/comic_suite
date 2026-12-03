@@ -222,7 +222,7 @@ impl CBZViewerApp {
         }
     }
 
-    fn display_top_controls(&mut self, ui: &mut Ui) -> egui::Rect {
+    fn display_top_controls(&mut self, ui: &mut Ui) -> (egui::Rect, egui::Rect) {
         ui.horizontal(|ui| {
             ui.with_layout(
                 egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
@@ -239,9 +239,10 @@ impl CBZViewerApp {
                     if settings.clicked() {
                         self.toggle_settings();
                     }
+                    let adjustments = toolbar::ui_image_adjustments(self, ui);
                     ui.separator();
                     toolbar::ui_navigation(self, ui);
-                    settings.rect
+                    (settings.rect, adjustments.rect)
                 },
             )
             .inner
@@ -329,7 +330,9 @@ mod tests {
             let mut app = CBZViewerApp::default();
             app.archive_path = Some("comic.cbz".into());
             let mut settings = egui::Rect::NOTHING;
+            let mut adjustments = egui::Rect::NOTHING;
             let mut right_edge = 0.0;
+            let mut item_spacing = 0.0;
             ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -340,11 +343,18 @@ mod tests {
                 },
                 |ui| {
                     right_edge = ui.max_rect().right();
-                    settings = app.display_top_controls(ui);
+                    item_spacing = ui.spacing().item_spacing.x;
+                    (settings, adjustments) = app.display_top_controls(ui);
                 },
             )
             .drop_without_applying_deltas();
             assert!((right_edge - settings.right()).abs() < 1.0);
+            assert!(adjustments.right() <= settings.left());
+            assert!(
+                (settings.left() - adjustments.right() - item_spacing).abs() < 1.0,
+                "adjustments should be immediately left of settings"
+            );
+            assert!((adjustments.center().y - settings.center().y).abs() < 1.0);
             assert!(
                 settings.top() < 100.0,
                 "controls are vertically misplaced: {settings:?}"

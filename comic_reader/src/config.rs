@@ -82,6 +82,8 @@ pub struct AppConfig {
     pub arrow_keys_follow_reading_direction: bool,
     /// Multiplier for mouse-wheel zoom in image view.
     pub zoom_sensitivity: f32,
+    /// Non-destructive adjustments applied to pages in the reading view.
+    pub image_adjustments: ImageAdjustments,
     /// Default slideshow delay in seconds.
     pub slideshow_interval_secs: f32,
     /// Last directory shown by the folder browser.
@@ -110,6 +112,7 @@ impl Default for AppConfig {
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
             arrow_keys_follow_reading_direction: true,
             zoom_sensitivity: DEFAULT_ZOOM_SENSITIVITY,
+            image_adjustments: ImageAdjustments::default(),
             slideshow_interval_secs: 5.0,
             last_folder_directory: None,
             recent_comics: Vec::new(),
@@ -120,6 +123,14 @@ impl Default for AppConfig {
             controls: crate::controls::Controls::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+/// Adjustments applied in order: automatic contrast, then inversion.
+pub struct ImageAdjustments {
+    pub auto_color: bool,
+    pub invert: bool,
 }
 
 impl AppConfig {
@@ -271,7 +282,7 @@ pub const LOG_TIMEOUT: usize = 2;
 #[cfg(test)]
 mod tests {
     use super::{
-        AppConfig, Appearance, DEFAULT_ZOOM_SENSITIVITY, MAX_ZOOM_SENSITIVITY,
+        AppConfig, Appearance, DEFAULT_ZOOM_SENSITIVITY, ImageAdjustments, MAX_ZOOM_SENSITIVITY,
         MIN_ZOOM_SENSITIVITY, selection_highlight_color,
     };
 
@@ -346,6 +357,25 @@ mod tests {
         let serialized = toml::to_string(&config).expect("settings serialize");
         let restored: AppConfig = toml::from_str(&serialized).expect("settings deserialize");
         assert_eq!(restored.bookmarks, vec!["C:\\Comics\\series.cbz"]);
+    }
+
+    #[test]
+    fn image_adjustments_round_trip_and_default_off_for_old_settings() {
+        let config = AppConfig {
+            image_adjustments: ImageAdjustments {
+                auto_color: true,
+                invert: true,
+            },
+            ..AppConfig::default()
+        };
+        let serialized = toml::to_string(&config).unwrap();
+        let restored: AppConfig = toml::from_str(&serialized).unwrap();
+        assert_eq!(restored.image_adjustments, config.image_adjustments);
+        let old: AppConfig = toml::from_str("").unwrap();
+        assert_eq!(old.image_adjustments, ImageAdjustments::default());
+        let partial: ImageAdjustments = toml::from_str("invert = true").unwrap();
+        assert!(!partial.auto_color);
+        assert!(partial.invert);
     }
 
     #[test]

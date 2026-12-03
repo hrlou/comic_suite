@@ -12,6 +12,7 @@ mod cache;
 mod config;
 mod controls;
 mod error;
+mod image_adjustments;
 mod macros;
 mod modes;
 mod prelude;

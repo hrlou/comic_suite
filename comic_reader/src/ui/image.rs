@@ -7,11 +7,15 @@ fn static_page_texture(
     image: &DynamicImage,
     page_index: usize,
     cache: &mut TextureCache,
+    exclude_adjustments: bool,
 ) -> TextureHandle {
     if let Some(texture) = cache.get_single(page_index) {
         return texture.clone();
     }
-    let rgba = image.to_rgba8();
+    let mut rgba = image.to_rgba8();
+    if !exclude_adjustments {
+        crate::image_adjustments::apply(&mut rgba, cache.adjustments());
+    }
     let color = egui::ColorImage::from_rgba_unmultiplied(
         [rgba.width() as usize, rgba.height() as usize],
         rgba.as_raw(),
@@ -41,12 +45,18 @@ pub fn draw_spinner(ui: &mut Ui, area: Rect) {
 macro_rules! draw_static {
     ($ui:expr, $loaded:expr, $area:expr, $zoom:expr, $pan:expr, $cache:expr, $disp_size:ident, $handle:ident) => {{
         let image = match &$loaded.image {
-            PageImage::Static(img) => img,
+            PageImage::Static(img) | PageImage::StaticUnadjusted(img) => img,
             _ => return,
         };
         let (w, h) = image.dimensions();
         let $disp_size = Vec2::new(w as f32 * $zoom, h as f32 * $zoom);
-        let $handle = static_page_texture($ui.ctx(), image, $loaded.index, $cache);
+        let $handle = static_page_texture(
+            $ui.ctx(),
+            image,
+            $loaded.index,
+            $cache,
+            matches!(&$loaded.image, PageImage::StaticUnadjusted(_)),
+        );
 
         let rect = Rect::from_center_size($area.center() + $pan, $disp_size);
         let builder = egui::UiBuilder::default().max_rect(rect);
@@ -113,7 +123,7 @@ macro_rules! draw_page_at_rect {
             PageImage::AnimatedWebP { .. } => {
                 draw_webp_anim_at_rect($ui, $loaded, $rect, $zoom, $pan, $cache);
             }
-            PageImage::Static(_) => {
+            PageImage::Static(_) | PageImage::StaticUnadjusted(_) => {
                 if let Some(handle) = &$handle {
                     let builder = egui::UiBuilder::default().max_rect($rect);
 
@@ -139,7 +149,9 @@ pub fn draw_single_page(
         PageImage::AnimatedGif { .. } => draw_gif(ui, loaded, area, zoom, pan, cache),
         #[cfg(feature = "webp_animation")]
         PageImage::AnimatedWebP { .. } => draw_webp_anim(ui, loaded, area, zoom, pan, cache),
-        PageImage::Static(_) => draw_static!(ui, loaded, area, zoom, pan, cache, disp_size, handle),
+        PageImage::Static(_) | PageImage::StaticUnadjusted(_) => {
+            draw_static!(ui, loaded, area, zoom, pan, cache, disp_size, handle)
+        }
     }
 }
 
@@ -165,10 +177,16 @@ pub fn draw_dual_page(
         ctx: &egui::Context,
     ) -> Option<(Vec2, Option<egui::TextureHandle>)> {
         match &page.image {
-            PageImage::Static(img) => {
+            PageImage::Static(img) | PageImage::StaticUnadjusted(img) => {
                 let (w, h) = img.dimensions();
                 let disp_size = Vec2::new(w as f32 * zoom, h as f32 * zoom);
-                let handle = Some(static_page_texture(ctx, img, page.index, cache));
+                let handle = Some(static_page_texture(
+                    ctx,
+                    img,
+                    page.index,
+                    cache,
+                    matches!(&page.image, PageImage::StaticUnadjusted(_)),
+                ));
                 Some((disp_size, handle))
             }
             PageImage::AnimatedGif { frames, .. } if !frames.is_empty() => {
@@ -178,8 +196,7 @@ pub fn draw_dual_page(
             }
             #[cfg(feature = "webp_animation")]
             PageImage::AnimatedWebP { frames, .. } if !frames.is_empty() => {
-                let size = frames[0].resolution();
-                let (w, h) = (size[0] as u32, size[1] as u32);
+                let [w, h] = frames[0].resolution();
                 Some((Vec2::new(w as f32 * zoom, h as f32 * zoom), None))
             }
             _ => None,
@@ -463,11 +480,126 @@ pub fn handle_zoom(
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_pan, handle_zoom};
+    use super::{clamp_pan, draw_single_page, handle_zoom};
     use crate::{
+        cache::image_cache::{LoadedPage, PageImage},
+        config::ImageAdjustments,
         modes::ImageViewMode,
-        prelude::{Rect, Vec2},
+        prelude::{Rect, TextureCache, Vec2},
     };
+    use std::sync::Arc;
+
+    #[test]
+    fn page_textures_apply_changes_and_leave_gifs_untouched() {
+        let ctx = egui::Context::default();
+        let image = Arc::new(image::DynamicImage::ImageRgba8(
+            image::RgbaImage::from_pixel(1, 1, image::Rgba([10, 20, 30, 255])),
+        ));
+        let mut cache = TextureCache::new();
+        let mut render = |is_gif, adjustments| {
+            cache.set_adjustments(adjustments);
+            let page = LoadedPage {
+                image: if is_gif {
+                    PageImage::StaticUnadjusted(image.clone())
+                } else {
+                    PageImage::Static(image.clone())
+                },
+                index: 0,
+                filename: "page".to_owned(),
+            };
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                draw_single_page(
+                    ui,
+                    &page,
+                    Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(100.0)),
+                    1.0,
+                    Vec2::ZERO,
+                    &mut cache,
+                );
+            });
+            let id = cache.get_single(0).unwrap().id();
+            let (_, deltas) = output
+                .textures_delta
+                .set
+                .iter()
+                .find(|(texture, _)| **texture == id)
+                .unwrap();
+            let egui::ImageData::Color(color) = &deltas[0].image;
+            let pixel = color.pixels()[0];
+            output.textures_delta.clear();
+            pixel
+        };
+        assert_eq!(
+            render(false, ImageAdjustments::default()),
+            egui::Color32::from_rgb(10, 20, 30)
+        );
+        let invert = ImageAdjustments {
+            auto_color: false,
+            invert: true,
+        };
+        assert_eq!(
+            render(false, invert),
+            egui::Color32::from_rgb(245, 235, 225)
+        );
+        assert_eq!(
+            render(true, ImageAdjustments::default()),
+            egui::Color32::from_rgb(10, 20, 30)
+        );
+        assert_eq!(render(true, invert), egui::Color32::from_rgb(10, 20, 30));
+    }
+
+    #[test]
+    fn animation_uses_original_frame_texture_with_adjustments_enabled() {
+        let ctx = egui::Context::default();
+        let texture = ctx.load_texture(
+            "animation",
+            egui::ColorImage::from_rgba_unmultiplied([1, 1], &[10, 20, 30, 255]),
+            egui::TextureOptions::default(),
+        );
+        let gif = PageImage::AnimatedGif {
+            frames: vec![texture.clone()],
+            delays: vec![1000],
+            start_time: std::time::Instant::now(),
+        };
+        let images = vec![
+            gif,
+            #[cfg(feature = "webp_animation")]
+            PageImage::AnimatedWebP {
+                frames: vec![texture.clone()],
+                delays: vec![1000],
+                start_time: std::time::Instant::now(),
+            },
+        ];
+        for image in images {
+            let page = LoadedPage {
+                image,
+                index: 0,
+                filename: "animated".to_owned(),
+            };
+            let mut cache = TextureCache::new();
+            cache.set_adjustments(ImageAdjustments {
+                auto_color: true,
+                invert: true,
+            });
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                draw_single_page(
+                    ui,
+                    &page,
+                    Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(100.0)),
+                    10.0,
+                    Vec2::ZERO,
+                    &mut cache,
+                );
+            });
+            let shapes = std::mem::take(&mut output.shapes);
+            let meshes = ctx.tessellate(shapes, output.pixels_per_point);
+            assert!(meshes.iter().any(|primitive| {
+                matches!(&primitive.primitive, egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture.id())
+            }));
+            assert!(cache.get_single(0).is_none());
+            output.textures_delta.clear();
+        }
+    }
 
     #[test]
     fn zoom_keeps_the_cursor_point_stationary() {
