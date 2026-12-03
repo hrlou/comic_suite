@@ -248,22 +248,25 @@ Open Settings with the cog in the top-right toolbar. Under **Controls**, select
 a shortcut and press a new key combination; changes are saved automatically.
 Under **Reading**, adjust **Wheel zoom sensitivity** to control image-view
 scroll-wheel zoom speed.
-In image view, Space resets the zoom and centers the image; this shortcut can
-also be reassigned under **Controls**. Space in the thumbnail grid still returns
-to image view by default. Existing custom shortcuts are preserved; if Space is
-already assigned to another image-view action, the reset shortcut is assigned
-an available key instead.
-Use the star in the top toolbar to bookmark or unbookmark the open comic; it
-will appear under **Bookmarks** on the home screen.
+In image view, use **+ / -** to zoom, hold **W / A / S / D** to move around
+the image, and press Space to fit and center it. These shortcuts can be
+reassigned independently under **Controls**. Space in the thumbnail grid still
+returns to image view by default. Existing custom shortcuts are preserved; new
+shortcuts use an available alternative if their default is already assigned.
+Use **Tools → Bookmark Comic** to bookmark the open comic; it will appear under
+**Bookmarks** on the home screen.
 To use H/J/K/L for navigation, reassign the directional shortcuts; first
 reassign any conflicting shortcuts. The defaults are H for Home, F for folder
-browsing, J for image view, D for the comic editor, K for the thumbnail grid,
+browsing, J for image view, G for the comic editor, K for the thumbnail grid,
 and semicolon for dual-page layout. Ctrl+S saves editor changes in the editor
 and opens the current-page export dialog in image view or the thumbnail grid.
 It does nothing in Home, folder browsing, or Settings. Existing saved bindings
-are preserved; use **Reset Controls** in Settings to adopt the new defaults.
+are preserved. The previous default editor shortcut D moves to G when available;
+if G is in use, D is retained and pan right gets another available key. Use
+**Reset Controls** in Settings to adopt all new defaults.
 In image view, the bottom bar groups page navigation, page jump, and zoom
-controls. The thumbnail grid uses its own zoom shortcuts instead.
+controls, including plus and minus buttons. The thumbnail grid uses its own
+independently configurable zoom shortcuts.
 The top toolbar has a single image/grid toggle and an adjacent comic editor
 button. The toggle is highlighted in image and grid modes; from another screen it returns
 to the last image or grid view rather than switching views.

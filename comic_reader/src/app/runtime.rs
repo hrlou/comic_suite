@@ -580,21 +580,25 @@ mod tests {
     #[test]
     fn mode_shortcuts_require_a_comic_and_respect_focus_and_settings() {
         let mut app = CBZViewerApp::default();
-        press(&mut app, egui::Key::D, false);
+        press(&mut app, egui::Key::G, false);
         assert_eq!(app.mode, ReaderMode::Home);
         app.archive_path = Some("comic.cbz".into());
-        press(&mut app, egui::Key::D, true);
+        press(&mut app, egui::Key::G, true);
         assert_eq!(app.mode, ReaderMode::Home);
-        press(&mut app, egui::Key::D, false);
+        press(&mut app, egui::Key::G, false);
         assert_eq!(app.mode, ReaderMode::ComicEditor);
         press(&mut app, egui::Key::K, false);
         assert_eq!(app.mode, ReaderMode::ThumbnailGrid);
         app.mode = ReaderMode::Settings;
-        press(&mut app, egui::Key::D, false);
+        press(&mut app, egui::Key::G, false);
         assert_eq!(app.mode, ReaderMode::Settings);
         app.mode = ReaderMode::ImageView;
         press(&mut app, egui::Key::K, false);
         assert_eq!(app.mode, ReaderMode::ThumbnailGrid);
+        app.config
+            .controls
+            .assign(ControlAction::Editor, egui::Key::E, egui::Modifiers::NONE)
+            .unwrap();
         app.config
             .controls
             .assign(
@@ -608,11 +612,7 @@ mod tests {
         assert_eq!(app.mode, ReaderMode::ImageView);
         press(&mut app, egui::Key::G, false);
         assert_eq!(app.mode, ReaderMode::ThumbnailGrid);
-        app.config
-            .controls
-            .assign(ControlAction::Editor, egui::Key::E, egui::Modifiers::NONE)
-            .unwrap();
-        press(&mut app, egui::Key::D, false);
+        press(&mut app, egui::Key::G, false);
         assert_eq!(app.mode, ReaderMode::ThumbnailGrid);
         press(&mut app, egui::Key::E, false);
         assert_eq!(app.mode, ReaderMode::ComicEditor);

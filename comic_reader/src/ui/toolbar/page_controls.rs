@@ -28,8 +28,25 @@ pub fn ui_goto_page(app: &mut CBZViewerApp, ui: &mut Ui) {
 }
 
 pub fn ui_zoom_slider(app: &mut CBZViewerApp, ui: &mut Ui) {
+    let zoom_out = app
+        .config
+        .controls
+        .binding(crate::controls::ControlAction::ImageZoomOut)
+        .label(ui.ctx());
+    let zoom_in = app
+        .config
+        .controls
+        .binding(crate::controls::ControlAction::ImageZoomIn)
+        .label(ui.ctx());
     let image_view = &mut app.image_view_mode;
     ui.label("Zoom");
+    if ui
+        .button("−")
+        .on_hover_text(format!("Zoom out ({zoom_out})"))
+        .clicked()
+    {
+        image_view.step_zoom(false);
+    }
     if ui
         .add_sized(
             [120.0, ui.spacing().interact_size.y],
@@ -38,6 +55,13 @@ pub fn ui_zoom_slider(app: &mut CBZViewerApp, ui: &mut Ui) {
         .changed()
     {
         image_view.on_manual_zoom();
+    }
+    if ui
+        .button("+")
+        .on_hover_text(format!("Zoom in ({zoom_in})"))
+        .clicked()
+    {
+        image_view.step_zoom(true);
     }
     if ui
         .button("Reset")

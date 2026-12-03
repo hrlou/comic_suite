@@ -2825,7 +2825,7 @@ mod tests {
         controls
             .assign(
                 crate::controls::ControlAction::Right,
-                egui::Key::A,
+                egui::Key::U,
                 egui::Modifiers::NONE,
             )
             .unwrap();
@@ -2865,8 +2865,8 @@ mod tests {
         };
         frame(vec![]);
         frame(vec![key_event(egui::Key::L)]);
-        frame(vec![key_event(egui::Key::A)]);
-        frame(vec![key_event(egui::Key::A)]);
+        frame(vec![key_event(egui::Key::U)]);
+        frame(vec![key_event(egui::Key::U)]);
         frame(vec![key_event(egui::Key::Delete)]);
         frame(vec![key_event(egui::Key::ArrowLeft)]);
         drop(frame);

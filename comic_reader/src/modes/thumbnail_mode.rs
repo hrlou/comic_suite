@@ -474,6 +474,13 @@ mod tests {
         }
         controls
             .assign(
+                crate::controls::ControlAction::Editor,
+                egui::Key::E,
+                egui::Modifiers::NONE,
+            )
+            .unwrap();
+        controls
+            .assign(
                 crate::controls::ControlAction::ToggleGrid,
                 egui::Key::G,
                 egui::Modifiers::NONE,

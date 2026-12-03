@@ -6,6 +6,9 @@ use crate::{
     prelude::*,
 };
 
+const KEYBOARD_ZOOM_FACTOR: f32 = 1.2;
+const KEYBOARD_PAN_SPEED: f32 = 500.0;
+
 /// State local to the image-reading mode.
 pub(crate) struct ImageViewMode {
     pub(crate) texture_cache: TextureCache,
@@ -66,6 +69,20 @@ impl ImageViewMode {
     pub(crate) fn on_manual_zoom(&mut self) {
         self.has_initialised_zoom = true;
         self.pending_pair_fit = false;
+    }
+
+    pub(crate) fn step_zoom(&mut self, zoom_in: bool) {
+        let old_zoom = self.zoom;
+        let factor = if zoom_in {
+            KEYBOARD_ZOOM_FACTOR
+        } else {
+            1.0 / KEYBOARD_ZOOM_FACTOR
+        };
+        self.zoom = (old_zoom * factor).clamp(0.05, 10.0);
+        if (self.zoom - old_zoom).abs() > f32::EPSILON {
+            self.pan_offset *= self.zoom / old_zoom;
+            self.on_manual_zoom();
+        }
     }
 
     pub(crate) fn on_page_changed(&mut self) {
@@ -253,6 +270,27 @@ impl ImageViewMode {
                 }
             }
 
+            if loaded1.is_some() && !ctx.egui_wants_keyboard_input() && !ctx.any_popup_open() {
+                use crate::controls::{ControlAction, held, pressed};
+                if pressed(&ctx, ControlAction::ImageZoomIn) {
+                    self.step_zoom(true);
+                } else if pressed(&ctx, ControlAction::ImageZoomOut) {
+                    self.step_zoom(false);
+                }
+                let direction = egui::vec2(
+                    held(&ctx, ControlAction::PanLeft) as i32 as f32
+                        - held(&ctx, ControlAction::PanRight) as i32 as f32,
+                    held(&ctx, ControlAction::PanUp) as i32 as f32
+                        - held(&ctx, ControlAction::PanDown) as i32 as f32,
+                );
+                if direction != Vec2::ZERO {
+                    let elapsed = ctx.input(|input| input.stable_dt).clamp(0.0, 0.1);
+                    self.pan_offset += direction.normalized() * (KEYBOARD_PAN_SPEED * elapsed);
+                    self.pending_pair_fit = false;
+                    ctx.request_repaint();
+                }
+            }
+
             if total_size.0 > 0 && total_size.1 > 0 {
                 clamp_pan(self, total_size, image_area);
             }
@@ -329,6 +367,140 @@ mod tests {
     use super::{ImageViewMode, can_render_pair, horizontal_page_action};
     use crate::{cache::image_cache::PageImage, modes::ModeAction, prelude::LoadedPage};
     use image::{DynamicImage, RgbaImage};
+
+    #[test]
+    fn image_keyboard_zoom_and_pan_respect_bindings_and_focus() {
+        use crate::controls::{ControlAction, Controls, set_context_controls};
+        let cache = crate::cache::image_cache::new_image_cache(4);
+        cache.lock().unwrap().put(0, test_page(0, 800, 800));
+        let run = |controls: &Controls, key, modifiers, focused| {
+            let ctx = egui::Context::default();
+            set_context_controls(&ctx, controls);
+            let mut mode = ImageViewMode::new();
+            mode.zoom = 1.0;
+            mode.has_initialised_zoom = true;
+            let mut action = ModeAction::None;
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 400.0),
+                    )),
+                    events: vec![
+                        egui::Event::ModifiersChanged(modifiers),
+                        egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ui| {
+                    if focused {
+                        ctx.memory_mut(|memory| memory.request_focus(egui::Id::unique("text")));
+                    }
+                    action = mode.show(ui, cache.clone(), 0, 1, true, 1.0);
+                },
+            )
+            .drop_without_applying_deltas();
+            (mode.zoom, mode.pan_offset, action)
+        };
+        let mut controls = Controls::default();
+        let none = egui::Modifiers::NONE;
+        assert!(run(&controls, egui::Key::Plus, egui::Modifiers::SHIFT, false).0 > 1.0);
+        assert!(run(&controls, egui::Key::Minus, none, false).0 < 1.0);
+        for (key, direction) in [
+            (egui::Key::W, egui::vec2(0.0, 1.0)),
+            (egui::Key::A, egui::vec2(1.0, 0.0)),
+            (egui::Key::S, egui::vec2(0.0, -1.0)),
+            (egui::Key::D, egui::vec2(-1.0, 0.0)),
+        ] {
+            let (_, offset, action) = run(&controls, key, none, false);
+            assert!(offset.dot(direction) > 0.0, "{key:?}: {offset:?}");
+            assert_eq!(action, ModeAction::None);
+        }
+        assert_eq!(
+            run(&controls, egui::Key::S, egui::Modifiers::CTRL, false).1,
+            egui::Vec2::ZERO
+        );
+        assert_eq!(run(&controls, egui::Key::W, none, true).1, egui::Vec2::ZERO);
+        assert_eq!(run(&controls, egui::Key::Equals, none, true).0, 1.0);
+        controls
+            .assign(ControlAction::PanUp, egui::Key::U, none)
+            .unwrap();
+        controls
+            .assign(ControlAction::ImageZoomIn, egui::Key::I, none)
+            .unwrap();
+        assert_eq!(
+            run(&controls, egui::Key::W, none, false).1,
+            egui::Vec2::ZERO
+        );
+        assert!(run(&controls, egui::Key::U, none, false).1.y > 0.0);
+        assert_eq!(run(&controls, egui::Key::Equals, none, false).0, 1.0);
+        assert!(run(&controls, egui::Key::I, none, false).0 > 1.0);
+    }
+
+    #[test]
+    fn image_step_zoom_is_centered_reversible_and_bounded() {
+        let mut mode = ImageViewMode::new();
+        mode.zoom = 1.0;
+        mode.pan_offset = egui::vec2(40.0, -20.0);
+        mode.step_zoom(true);
+        assert!((mode.zoom - 1.2).abs() < 0.0001);
+        assert!((mode.pan_offset.x - 48.0).abs() < 0.0001);
+        mode.step_zoom(false);
+        assert!((mode.zoom - 1.0).abs() < 0.0001);
+        assert!((mode.pan_offset.x - 40.0).abs() < 0.0001);
+        mode.zoom = 10.0;
+        mode.step_zoom(true);
+        assert_eq!(mode.zoom, 10.0);
+        mode.zoom = 0.05;
+        mode.step_zoom(false);
+        assert_eq!(mode.zoom, 0.05);
+    }
+
+    #[test]
+    fn image_pan_continues_while_held_and_stops_on_release() {
+        let ctx = egui::Context::default();
+        let cache = crate::cache::image_cache::new_image_cache(4);
+        cache.lock().unwrap().put(0, test_page(0, 800, 800));
+        let mut mode = ImageViewMode::new();
+        mode.has_initialised_zoom = true;
+        let frame = |mode: &mut ImageViewMode, events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 400.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    mode.show(ui, cache.clone(), 0, 1, true, 1.0);
+                },
+            )
+            .drop_without_applying_deltas();
+        };
+        let event = |pressed| egui::Event::Key {
+            key: egui::Key::D,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut mode, vec![event(true)]);
+        let first = mode.pan_offset.x;
+        frame(&mut mode, Vec::new());
+        assert!(mode.pan_offset.x < first);
+        frame(&mut mode, vec![event(false)]);
+        let released = mode.pan_offset;
+        frame(&mut mode, Vec::new());
+        assert_eq!(mode.pan_offset, released);
+    }
 
     #[test]
     fn reset_shortcut_refits_image_and_respects_remapping_and_focus() {
