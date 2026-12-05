@@ -248,9 +248,9 @@ impl CBZViewerApp {
             .and_then(|filenames| filenames.get(self.current_page))
             .is_some_and(|source| crate::prelude::is_remote_source(source));
         let read_ahead = if current_page_is_remote {
-            READ_AHEAD_WEB
+            self.config.read_ahead_web
         } else {
-            READ_AHEAD
+            self.config.read_ahead
         };
 
         for offset in 1..=read_ahead {

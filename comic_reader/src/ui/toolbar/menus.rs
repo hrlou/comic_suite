@@ -223,7 +223,9 @@ pub fn ui_tools(app: &mut CBZViewerApp, ui: &mut Ui) {
                 app.archive_path.is_some(),
                 egui::Button::new(bookmark_menu_label(
                     bookmarked,
-                    if app.config.appearance == crate::config::Appearance::Custom {
+                    if app.config.highlight_color.is_some()
+                        || app.config.appearance == crate::config::Appearance::Custom
+                    {
                         crate::config::selection_highlight_color(ui.ctx())
                     } else if ui.visuals().dark_mode {
                         egui::Color32::LIGHT_BLUE

@@ -4,6 +4,13 @@ use super::CBZViewerApp;
 use super::export::format_bytes;
 use crate::prelude::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum PendingSettingsAction {
+    ClearCache,
+    ClearHistory,
+    ResetSettings,
+}
+
 impl CBZViewerApp {
     pub(super) fn show_comic_export_progress(&mut self, ctx: &Context) {
         let Some(progress_state) = self.comic_export_progress.as_ref().cloned() else {
@@ -152,11 +159,14 @@ impl CBZViewerApp {
         let previous = self.config.clone();
         let mut close = false;
         let mut history_cleared = false;
+        let mut pending_action = self.pending_settings_action;
         egui::CentralPanel::default().show(root_ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.heading("Settings");
                 ui.separator();
-                ui.heading("Appearance");
+                egui::CollapsingHeader::new("Appearance")
+                    .default_open(true)
+                    .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.selectable_value(
                         &mut self.config.appearance,
@@ -185,7 +195,6 @@ impl CBZViewerApp {
                     );
                 });
                 if self.config.appearance == crate::config::Appearance::Custom {
-                    ui.label("Customize interface colors and selection highlights.");
                     ui.horizontal(|ui| {
                         if ui.button("Start from Light").clicked() {
                             self.config.custom_theme = egui::Visuals::light();
@@ -194,15 +203,27 @@ impl CBZViewerApp {
                             self.config.custom_theme = egui::Visuals::dark();
                         }
                     });
-                    ui.horizontal(|ui| {
-                        ui.label("Highlight color")
-                            .on_hover_text("Selection outline, selected page, and bookmark color");
-                        ui.color_edit_button_srgba(
-                            &mut self.config.custom_theme.selection.stroke.color,
-                        );
+                    ui.collapsing("Custom theme colors", |ui| {
+                        self.config.custom_theme.ui(ui);
                     });
-                    self.config.custom_theme.ui(ui);
                 }
+                ui.horizontal(|ui| {
+                    ui.label("Selection and bookmark highlight")
+                        .on_hover_text("Highlight color across the reader and library.");
+                    let mut highlight = self.config.highlight_color.unwrap_or_else(|| {
+                        if self.config.appearance == crate::config::Appearance::Custom {
+                            self.config.custom_theme.selection.stroke.color
+                        } else {
+                            egui::Color32::LIGHT_BLUE
+                        }
+                    });
+                    if ui.color_edit_button_srgba(&mut highlight).changed() {
+                        self.config.highlight_color = Some(highlight);
+                    }
+                    if self.config.highlight_color.is_some() && ui.button("Automatic").clicked() {
+                        self.config.highlight_color = None;
+                    }
+                });
                 ui.add(
                     egui::Slider::new(&mut self.config.ui_scale, 0.75..=1.5)
                         .step_by(0.05)
@@ -241,14 +262,9 @@ impl CBZViewerApp {
                             }
                         });
                 });
-                ui.label("Choose an installed font with the glyphs you need. Font Awesome remains reserved for icons.");
+                });
 
-                ui.add_space(12.0);
-                ui.heading("Reading");
-                ui.checkbox(
-                    &mut self.config.show_recent_comics,
-                    "Show recent comics on Home",
-                );
+                ui.collapsing("Reading", |ui| {
                 ui.checkbox(
                     &mut self.config.right_to_left,
                     "Read right to left by default",
@@ -267,22 +283,28 @@ impl CBZViewerApp {
                     .text("Wheel zoom sensitivity"),
                 )
                 .on_hover_text("Controls how quickly the scroll wheel zooms in image view.");
-                ui.checkbox(
-                    &mut self.config.delete_source_after_conversion,
-                    "Delete original RAR/7z after successful CBZ conversion",
-                )
-                .on_hover_text(
-                    "The app asks for confirmation before converting. If enabled, the original is removed only after the CBZ and saved path updates succeed.",
-                );
                 ui.add(
                     egui::Slider::new(&mut self.config.slideshow_interval_secs, 1.0..=60.0)
                         .step_by(1.0)
                         .suffix(" sec")
                         .text("Slideshow interval"),
                 );
+                });
 
-                ui.add_space(16.0);
-                ui.collapsing("Advanced", |ui| {
+                ui.collapsing("Library", |ui| {
+                    ui.checkbox(
+                        &mut self.config.show_recent_comics,
+                        "Show recent comics on Home",
+                    );
+                    ui.checkbox(
+                        &mut self.config.delete_source_after_conversion,
+                        "Delete original RAR/7z after successful CBZ conversion",
+                    )
+                    .on_hover_text(
+                        "The original is removed only after conversion and saved path updates succeed.",
+                    );
+                });
+                ui.collapsing("Performance", |ui| {
                     ui.checkbox(
                         &mut self.config.unload_comic_on_navigation,
                         "Unload comic when opening Home or folder browser",
@@ -290,8 +312,17 @@ impl CBZViewerApp {
                     .on_hover_text(
                         "Release the current comic and its in-memory images when leaving the reader.",
                     );
+                    ui.add(
+                        egui::Slider::new(&mut self.config.read_ahead, 0..=16)
+                            .text("Local pages to preload"),
+                    )
+                    .on_hover_text("Preload pages ahead of the current page. Set to zero to disable.");
+                    ui.add(
+                        egui::Slider::new(&mut self.config.read_ahead_web, 0..=16)
+                            .text("Remote pages to preload"),
+                    )
+                    .on_hover_text("Limit network downloads ahead of the current page. Set to zero to disable.");
                 });
-                ui.add_space(16.0);
                 ui.collapsing("Controls", |ui| {
                     use crate::controls::ControlAction;
                     ui.label("Select a shortcut, then press a key combination to reassign it.");
@@ -339,35 +370,66 @@ impl CBZViewerApp {
                         self.control_binding_error = None;
                     }
                 });
-                ui.add_space(16.0);
-                ui.horizontal_wrapped(|ui| {
+                ui.collapsing("Data", |ui| {
+                    ui.horizontal_wrapped(|ui| {
                     if ui
                         .button("Clear Cache")
                         .on_hover_text("Clear saved cover thumbnails; visible covers may be regenerated.")
                         .clicked()
                     {
-                        self.clear_cover_cache();
-                        self.cover_cache_inspection = None;
+                        pending_action = Some(PendingSettingsAction::ClearCache);
                     }
                     if ui
                         .button("Clear History")
                         .on_hover_text("Clear recent comics and saved reading positions. The current page stays open.")
                         .clicked()
                     {
-                        match clear_history(&mut self.config, crate::cache::resume_cache::clear) {
-                            Ok(()) => history_cleared = true,
-                            Err(error) => {
-                                if let Ok(mut logger) = self.ui_logger.lock() {
-                                    logger.error(error, None);
-                                }
-                            }
-                        }
+                        pending_action = Some(PendingSettingsAction::ClearHistory);
                     }
                     if ui.button("Reset Settings").clicked() {
-                        self.config = AppConfig::default();
-                        self.rebinding_control = None;
-                        self.control_binding_error = None;
+                        pending_action = Some(PendingSettingsAction::ResetSettings);
                     }
+                    });
+                    if let Some(action) = pending_action {
+                        let prompt = match action {
+                            PendingSettingsAction::ClearCache => "Clear saved cover thumbnails?",
+                            PendingSettingsAction::ClearHistory => "Clear recent comics and saved reading positions?",
+                            PendingSettingsAction::ResetSettings => "Reset preferences and shortcuts? Bookmarks and history will be kept.",
+                        };
+                        ui.label(prompt);
+                        ui.horizontal(|ui| {
+                            if ui.button("Confirm").clicked() {
+                                match action {
+                                    PendingSettingsAction::ClearCache => {
+                                        self.clear_cover_cache();
+                                        self.cover_cache_inspection = None;
+                                    }
+                                    PendingSettingsAction::ClearHistory => {
+                                        match clear_history(&mut self.config, crate::cache::resume_cache::clear) {
+                                            Ok(()) => history_cleared = true,
+                                            Err(error) => {
+                                                if let Ok(mut logger) = self.ui_logger.lock() {
+                                                    logger.error(error, None);
+                                                }
+                                            }
+                                        }
+                                    }
+                                    PendingSettingsAction::ResetSettings => {
+                                        self.config.reset_preferences();
+                                        self.rebinding_control = None;
+                                        self.control_binding_error = None;
+                                    }
+                                }
+                                pending_action = None;
+                            }
+                            if ui.button("Cancel").clicked() {
+                                pending_action = None;
+                            }
+                        });
+                    }
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
                     ui.with_layout(
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
@@ -383,7 +445,9 @@ impl CBZViewerApp {
             self.mode = self.settings_return_mode;
             self.rebinding_control = None;
             self.control_binding_error = None;
+            pending_action = None;
         }
+        self.pending_settings_action = pending_action;
 
         let mut visual_settings_changed = false;
         if self.config != previous {

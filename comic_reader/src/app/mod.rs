@@ -83,6 +83,7 @@ pub struct CBZViewerApp {
     pub(crate) pending_editor_navigation: Option<ReaderMode>,
     pub(crate) open_editor_on_load: bool,
     pub(crate) settings_return_mode: ReaderMode,
+    pending_settings_action: Option<dialogs::PendingSettingsAction>,
     pub(crate) rebinding_control: Option<crate::controls::ControlAction>,
     pub(crate) control_binding_error: Option<String>,
     pub(crate) show_about: bool,
@@ -136,6 +137,7 @@ impl Default for CBZViewerApp {
             pending_editor_navigation: None,
             open_editor_on_load: false,
             settings_return_mode: ReaderMode::Home,
+            pending_settings_action: None,
             rebinding_control: None,
             control_binding_error: None,
             show_about: false,
@@ -215,6 +217,7 @@ impl CBZViewerApp {
     pub(crate) fn toggle_settings(&mut self) {
         if self.mode == ReaderMode::Settings {
             self.mode = self.settings_return_mode;
+            self.pending_settings_action = None;
             self.rebinding_control = None;
             self.control_binding_error = None;
         } else {

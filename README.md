@@ -19,9 +19,10 @@ Comic Suite is a modular, cross-platform comic archive toolkit and reader. It pr
 ---
 
 In the reader's Settings, choose **Custom** under Appearance to edit interface
-colors. Start from the light or dark preset, then use **Highlight color** and
-the **Selection** section to adjust selection and page highlights. Changes are
-saved automatically. Page overlays and diagnostic colors remain unchanged.
+colors. Start from the light or dark preset and open **Custom theme colors**
+to adjust them. **Selection and bookmark highlight** is available for every
+appearance; **Automatic** restores the appearance's default. Changes are saved
+automatically. Page overlays and diagnostic colors remain unchanged.
 
 In the toolbar's **Image adjustments** dropdown, enable automatic color correction
 (contrast stretching with a modest contrast and saturation boost), invert colors,
@@ -259,7 +260,10 @@ deletion after successful conversion is optional in Settings.
 Open Settings with the cog in the top-right toolbar. Under **Controls**, select
 a shortcut and press a new key combination; changes are saved automatically.
 Under **Reading**, adjust **Wheel zoom sensitivity** to control image-view
-scroll-wheel zoom speed.
+scroll-wheel zoom speed. Under **Performance**, control how many local or remote
+pages are preloaded; zero disables reading ahead. **Data** contains cache and
+history clearing and preference reset. Reset preserves bookmarks, recent comics,
+and the last folder.
 In image view, use **+ / -** to zoom, hold **W / A / S / D** to move around
 the image, and press Space to fit and center it. These shortcuts can be
 reassigned independently under **Controls**. Space in the thumbnail grid still
@@ -290,7 +294,7 @@ and recent-history references. Move is disabled for image folders, while a comic
 is being exported or loaded, and when the editor has unsaved changes. An
 existing destination file is never overwritten. Both shortcuts are remappable.
 By default, opening Home or the folder browser unloads the current comic.
-Disable this under **Settings > Advanced** to keep it loaded. Unsaved editor
+Disable this under **Settings > Performance** to keep it loaded. Unsaved editor
 changes must be saved or discarded before unloading.
 
 For example, scripts can create a CBZ and set metadata with:

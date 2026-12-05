@@ -72,6 +72,8 @@ pub struct AppConfig {
     pub appearance: Appearance,
     /// Visual settings used by the custom appearance.
     pub custom_theme: egui::Visuals,
+    /// Optional application-wide selection and bookmark highlight color.
+    pub highlight_color: Option<egui::Color32>,
     /// UI scale factor applied to the entire interface.
     pub ui_scale: f32,
     /// Installed system font family for text, or automatic CJK-aware selection.
@@ -82,6 +84,10 @@ pub struct AppConfig {
     pub arrow_keys_follow_reading_direction: bool,
     /// Multiplier for mouse-wheel zoom in image view.
     pub zoom_sensitivity: f32,
+    /// Number of local pages to preload after the current page.
+    pub read_ahead: usize,
+    /// Number of remote pages to preload after the current page.
+    pub read_ahead_web: usize,
     /// Non-destructive adjustments applied to pages in the reading view.
     pub image_adjustments: ImageAdjustments,
     /// Default slideshow delay in seconds.
@@ -107,11 +113,14 @@ impl Default for AppConfig {
         Self {
             appearance: Appearance::System,
             custom_theme: egui::Visuals::dark(),
+            highlight_color: None,
             ui_scale: 1.0,
             system_font_family: None,
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
             arrow_keys_follow_reading_direction: true,
             zoom_sensitivity: DEFAULT_ZOOM_SENSITIVITY,
+            read_ahead: READ_AHEAD,
+            read_ahead_web: READ_AHEAD_WEB,
             image_adjustments: ImageAdjustments::default(),
             slideshow_interval_secs: 5.0,
             last_folder_directory: None,
@@ -151,14 +160,36 @@ impl ImageAdjustments {
 }
 
 impl AppConfig {
+    pub(crate) fn reset_preferences(&mut self) {
+        let defaults = Self::default();
+        let recent_comics = std::mem::take(&mut self.recent_comics);
+        let bookmarks = std::mem::take(&mut self.bookmarks);
+        let last_folder_directory = self.last_folder_directory.take();
+        *self = Self {
+            recent_comics,
+            bookmarks,
+            last_folder_directory,
+            ..defaults
+        };
+    }
+
     /// Apply the selected appearance and its reader selection highlight.
     pub fn apply_appearance(&self, ctx: &egui::Context) {
         self.appearance.apply(ctx, &self.custom_theme);
-        let highlight = if self.appearance == Appearance::Custom {
-            self.custom_theme.selection.stroke.color
-        } else {
-            egui::Color32::LIGHT_BLUE
-        };
+        if let Some(color) = self.highlight_color {
+            for theme in [egui::Theme::Light, egui::Theme::Dark] {
+                let mut visuals = ctx.style_of(theme).visuals.clone();
+                visuals.selection.stroke.color = color;
+                ctx.set_visuals_of(theme, visuals);
+            }
+        }
+        let highlight = self.highlight_color.unwrap_or_else(|| {
+            if self.appearance == Appearance::Custom {
+                self.custom_theme.selection.stroke.color
+            } else {
+                egui::Color32::LIGHT_BLUE
+            }
+        });
         ctx.data_mut(|data| {
             data.insert_temp(egui::Id::unique("reader_selection_highlight"), highlight)
         });
@@ -243,6 +274,8 @@ impl AppConfig {
         } else {
             DEFAULT_ZOOM_SENSITIVITY
         };
+        self.read_ahead = self.read_ahead.min(16);
+        self.read_ahead_web = self.read_ahead_web.min(16);
     }
 
     /// Create the configuration directory and write the current settings.
@@ -363,6 +396,42 @@ mod tests {
     }
 
     #[test]
+    fn preload_preferences_round_trip_and_are_bounded() {
+        let config = AppConfig {
+            read_ahead: 0,
+            read_ahead_web: 7,
+            ..Default::default()
+        };
+        let mut restored: AppConfig = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!((restored.read_ahead, restored.read_ahead_web), (0, 7));
+        restored.read_ahead = 100;
+        restored.read_ahead_web = 100;
+        restored.normalize();
+        assert_eq!((restored.read_ahead, restored.read_ahead_web), (16, 16));
+        let legacy: AppConfig = toml::from_str("").unwrap();
+        assert_eq!(
+            (legacy.read_ahead, legacy.read_ahead_web),
+            (super::READ_AHEAD, super::READ_AHEAD_WEB)
+        );
+    }
+
+    #[test]
+    fn resetting_preferences_preserves_library_data() {
+        let mut config = AppConfig {
+            appearance: Appearance::Oled,
+            recent_comics: vec!["recent.cbz".into()],
+            bookmarks: vec!["bookmark.cbz".into()],
+            last_folder_directory: Some("comics".into()),
+            ..Default::default()
+        };
+        config.reset_preferences();
+        assert_eq!(config.appearance, Appearance::System);
+        assert_eq!(config.recent_comics, ["recent.cbz"]);
+        assert_eq!(config.bookmarks, ["bookmark.cbz"]);
+        assert_eq!(config.last_folder_directory.as_deref(), Some("comics"));
+    }
+
+    #[test]
     fn bookmarks_round_trip_and_toggle_without_duplicates() {
         let mut config = AppConfig::default();
         let path = std::path::Path::new("C:\\Comics\\series.cbz");
@@ -443,6 +512,43 @@ mod tests {
         let restored: AppConfig = toml::from_str(&serialized).expect("settings deserialize");
 
         assert_eq!(restored.appearance, Appearance::Dark);
+    }
+
+    #[test]
+    fn highlight_override_round_trips_and_applies_to_every_appearance() {
+        let mut config = AppConfig {
+            highlight_color: Some(egui::Color32::from_rgb(12, 34, 56)),
+            ..AppConfig::default()
+        };
+        let serialized = toml::to_string(&config).unwrap();
+        let restored: AppConfig = toml::from_str(&serialized).unwrap();
+        assert_eq!(restored.highlight_color, config.highlight_color);
+
+        let context = egui::Context::default();
+        for appearance in [
+            Appearance::System,
+            Appearance::Light,
+            Appearance::Dark,
+            Appearance::Oled,
+            Appearance::Custom,
+        ] {
+            config.appearance = appearance;
+            config.apply_appearance(&context);
+            assert_eq!(
+                selection_highlight_color(&context),
+                config.highlight_color.unwrap()
+            );
+            for theme in [egui::Theme::Light, egui::Theme::Dark] {
+                assert_eq!(
+                    context.style_of(theme).visuals.selection.stroke.color,
+                    config.highlight_color.unwrap()
+                );
+            }
+        }
+        assert_eq!(
+            toml::from_str::<AppConfig>("").unwrap().highlight_color,
+            None
+        );
     }
 
     #[test]
