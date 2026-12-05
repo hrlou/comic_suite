@@ -48,6 +48,21 @@ pub(crate) fn save(comic: &Path, page: usize) -> Result<(), String> {
     save_to(&cache_directory()?, &comic, page)
 }
 
+pub(crate) fn clear() -> Result<(), String> {
+    clear_directory(&cache_directory()?)
+}
+
+fn clear_directory(cache_dir: &Path) -> Result<(), String> {
+    match std::fs::remove_dir_all(cache_dir) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!(
+            "Could not clear saved page positions at {}: {error}",
+            cache_dir.display()
+        )),
+    }
+}
+
 fn save_to(cache_dir: &Path, comic: &Path, page: usize) -> Result<(), String> {
     let path = cache_path(cache_dir, comic);
     let cache_dir = path
@@ -90,7 +105,7 @@ fn cache_path(cache_dir: &Path, comic: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{cache_path, load_from, normalized_path, save_to};
+    use super::{cache_path, clear_directory, load_from, normalized_path, save_to};
     use std::fs;
     use std::path::Path;
 
@@ -120,5 +135,46 @@ mod tests {
         let first = cache_path(Path::new("cache"), Path::new("one.cbz"));
         let second = cache_path(Path::new("cache"), Path::new("two.cbz"));
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn clearing_positions_preserves_other_caches_and_allows_saving_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let positions = directory.path().join("reading-positions");
+        let other_cache = directory.path().join("cover-thumbnails");
+        let first = Path::new("first.cbz");
+        let second = Path::new("second.cbz");
+        fs::create_dir(&other_cache).unwrap();
+        fs::write(other_cache.join("cover"), []).unwrap();
+        clear_directory(&positions).unwrap();
+        save_to(&positions, first, 17).unwrap();
+        save_to(&positions, second, 3).unwrap();
+
+        clear_directory(&positions).unwrap();
+
+        assert_eq!(
+            load_from(&cache_path(&positions, first), first).unwrap(),
+            None
+        );
+        assert_eq!(
+            load_from(&cache_path(&positions, second), second).unwrap(),
+            None
+        );
+        assert!(other_cache.join("cover").exists());
+        save_to(&positions, first, 5).unwrap();
+        assert_eq!(
+            load_from(&cache_path(&positions, first), first).unwrap(),
+            Some(5)
+        );
+    }
+
+    #[test]
+    fn clearing_positions_reports_invalid_cache_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let positions = directory.path().join("reading-positions");
+        fs::write(&positions, []).unwrap();
+
+        assert!(clear_directory(&positions).is_err());
+        assert!(positions.is_file());
     }
 }

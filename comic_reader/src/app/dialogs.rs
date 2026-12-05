@@ -151,6 +151,7 @@ impl CBZViewerApp {
         let ctx = &ctx;
         let previous = self.config.clone();
         let mut close = false;
+        let mut history_cleared = false;
         egui::CentralPanel::default().show(root_ui, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.heading("Settings");
@@ -339,7 +340,7 @@ impl CBZViewerApp {
                     }
                 });
                 ui.add_space(16.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .button("Clear Cache")
                         .on_hover_text("Clear saved cover thumbnails; visible covers may be regenerated.")
@@ -347,6 +348,20 @@ impl CBZViewerApp {
                     {
                         self.clear_cover_cache();
                         self.cover_cache_inspection = None;
+                    }
+                    if ui
+                        .button("Clear History")
+                        .on_hover_text("Clear recent comics and saved reading positions. The current page stays open.")
+                        .clicked()
+                    {
+                        match clear_history(&mut self.config, crate::cache::resume_cache::clear) {
+                            Ok(()) => history_cleared = true,
+                            Err(error) => {
+                                if let Ok(mut logger) = self.ui_logger.lock() {
+                                    logger.error(error, None);
+                                }
+                            }
+                        }
                     }
                     if ui.button("Reset Settings").clicked() {
                         self.config = AppConfig::default();
@@ -375,10 +390,22 @@ impl CBZViewerApp {
             if let Err(error) = self.config.save() {
                 self.config = previous.clone();
                 if let Ok(mut logger) = self.ui_logger.lock() {
-                    logger.error(format!("Failed to save settings: {error}"), None);
+                    let message = if history_cleared {
+                        format!("Saved page positions were cleared, but recent comics could not be saved: {error}")
+                    } else {
+                        format!("Failed to save settings: {error}")
+                    };
+                    logger.error(message, None);
                 }
+                history_cleared = false;
             } else {
                 visual_settings_changed = true;
+            }
+        }
+        if history_cleared {
+            self.home_mode.clear_memory_cache();
+            if let Ok(mut logger) = self.ui_logger.lock() {
+                logger.info("Reading history cleared", Some(3));
             }
         }
         if self.config.system_font_family != previous.system_font_family
@@ -454,5 +481,40 @@ impl CBZViewerApp {
                 }
             });
         self.show_about = open && !close;
+    }
+}
+
+fn clear_history(
+    config: &mut AppConfig,
+    clear_positions: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    clear_positions()?;
+    config.recent_comics.clear();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AppConfig, clear_history};
+
+    #[test]
+    fn clearing_history_removes_recents_but_preserves_bookmarks() {
+        let mut config = AppConfig::default();
+        config.recent_comics = vec!["latest.cbz".into(), "older.cbz".into()];
+        config.bookmarks = vec!["favorite.cbz".into()];
+
+        clear_history(&mut config, || Ok(())).unwrap();
+
+        assert!(config.recent_comics.is_empty());
+        assert_eq!(config.bookmarks, ["favorite.cbz"]);
+    }
+
+    #[test]
+    fn failed_position_reset_keeps_recent_comics() {
+        let mut config = AppConfig::default();
+        config.recent_comics = vec!["latest.cbz".into()];
+
+        assert!(clear_history(&mut config, || Err("reset failed".into())).is_err());
+        assert_eq!(config.recent_comics, ["latest.cbz"]);
     }
 }

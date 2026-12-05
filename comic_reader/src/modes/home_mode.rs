@@ -247,7 +247,7 @@ impl HomeMode {
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if !config.recent_comics.is_empty()
-                                        && ui.small_button("Clear history").clicked()
+                                        && ui.small_button("Clear Recents").clicked()
                                     {
                                         let previous = std::mem::take(&mut config.recent_comics);
                                         match config.save() {
