@@ -27,6 +27,7 @@ impl CBZViewerApp {
         let mut inspect_page = None;
         let mut archive_reading = None;
         let mut saved_filenames = None;
+        let can_rename = self.can_move_comic();
         egui::CentralPanel::default().show(ui, |ui| {
             let Some(archive_mutex) = self.archive.clone() else {
                 ui.centered_and_justified(|ui| ui.label("Open a comic to edit its metadata."));
@@ -57,6 +58,7 @@ impl CBZViewerApp {
                 self.config.delete_source_after_conversion,
                 &mut self.manifest_editor_state,
             );
+            editor.set_can_rename(can_rename);
             match futures::executor::block_on(editor.ui(ui)) {
                 Ok(action) => editor_action = action,
                 Err(error) => {
@@ -113,6 +115,9 @@ impl CBZViewerApp {
             }
             crate::ui::manifest_editor::ManifestEditorAction::Convert => {
                 self.start_cbz_conversion(ctx);
+            }
+            crate::ui::manifest_editor::ManifestEditorAction::Rename(name) => {
+                self.start_comic_rename(&name, ctx);
             }
             crate::ui::manifest_editor::ManifestEditorAction::Exit => {
                 self.mode = self

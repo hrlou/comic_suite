@@ -9,6 +9,8 @@ pub struct ManifestEditorState {
     rename_source: Option<String>,
     rename_input: String,
     rename_error: Option<String>,
+    comic_rename_editing: bool,
+    comic_rename_input: String,
     page_filter: String,
     url_dialog: Option<PageUrlAction>,
     url_input: String,
@@ -42,6 +44,8 @@ impl Default for ManifestEditorState {
             rename_source: None,
             rename_input: String::new(),
             rename_error: None,
+            comic_rename_editing: false,
+            comic_rename_input: String::new(),
             page_filter: String::new(),
             url_dialog: None,
             url_input: String::new(),
@@ -74,6 +78,7 @@ pub enum ManifestEditorAction {
     Saved,
     SavedAndExit,
     Inspect(String, Option<String>),
+    Rename(String),
     Convert,
     Exit,
 }
@@ -167,6 +172,8 @@ impl ManifestEditorState {
         self.rename_source = None;
         self.rename_input.clear();
         self.rename_error = None;
+        self.comic_rename_editing = false;
+        self.comic_rename_input.clear();
         self.url_dialog = None;
         self.url_error = None;
         self.conversion_confirmation = false;
@@ -195,6 +202,7 @@ pub struct ManifestEditor<'a> {
     default_reading: ReadingSettings,
     effective_right_to_left: bool,
     auto_delete_source_after_conversion: bool,
+    can_rename: bool,
     state: &'a mut ManifestEditorState,
 }
 
@@ -213,8 +221,13 @@ impl<'a> ManifestEditor<'a> {
             default_reading,
             effective_right_to_left,
             auto_delete_source_after_conversion,
+            can_rename: true,
             state,
         }
+    }
+
+    pub(crate) fn set_can_rename(&mut self, can_rename: bool) {
+        self.can_rename = can_rename;
     }
 
     pub async fn ui(&mut self, ui: &mut Ui) -> Result<ManifestEditorAction, AppError> {
@@ -277,6 +290,8 @@ impl<'a> ManifestEditor<'a> {
         let mut conversion_requested = false;
         let mut inspect_page = None;
         let mut rename_page = None;
+        let mut rename_comic = None;
+        let can_rename = self.can_rename && self.archive.path.is_file() && !self.state.dirty;
 
         ui.horizontal(|ui| {
             ui.heading("Edit Comic");
@@ -363,6 +378,45 @@ impl<'a> ManifestEditor<'a> {
                 ui.columns(2, |columns| {
                     columns[0].group(|ui| {
                         ui.heading("Comic details");
+                        if let Some(filename) = self.archive.path.file_name() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("File");
+                                if self.state.comic_rename_editing {
+                                    ui.add_enabled(
+                                        can_rename,
+                                        egui::TextEdit::singleline(&mut self.state.comic_rename_input)
+                                            .desired_width(150.0),
+                                    );
+                                    if let Some(extension) = self.archive.path.extension() {
+                                        ui.label(format!(".{}", extension.to_string_lossy()));
+                                    }
+                                    if ui
+                                        .add_enabled(can_rename, egui::Button::new("Rename"))
+                                        .on_hover_text("Rename the comic file")
+                                        .clicked()
+                                    {
+                                        rename_comic = Some(self.state.comic_rename_input.clone());
+                                    }
+                                    if ui.button("Cancel").clicked() {
+                                        self.state.comic_rename_editing = false;
+                                    }
+                                } else {
+                                    ui.label(filename.to_string_lossy());
+                                    if ui
+                                        .add_enabled(
+                                            can_rename,
+                                            egui::Button::new("Rename file"),
+                                        )
+                                        .on_hover_text("Rename the comic file. Save or discard changes first.")
+                                        .clicked()
+                                    {
+                                        self.state.comic_rename_input = self.archive.path.file_stem()
+                                            .unwrap_or_default().to_string_lossy().into_owned();
+                                        self.state.comic_rename_editing = true;
+                                    }
+                                }
+                            });
+                        }
                         changed |= edit_text(ui, "Title", &mut manifest.meta.title);
                         changed |= edit_text(ui, "Author", &mut manifest.meta.author);
                         changed |= edit_text(ui, "Series", &mut manifest.meta.series);
@@ -1290,6 +1344,12 @@ impl<'a> ManifestEditor<'a> {
             }
             self.state.discard();
             return Ok(ManifestEditorAction::Exit);
+        }
+
+        if let Some(name) = rename_comic
+            && !self.state.dirty
+        {
+            return Ok(ManifestEditorAction::Rename(name));
         }
 
         if !saved

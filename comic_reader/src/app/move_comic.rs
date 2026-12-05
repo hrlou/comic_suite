@@ -6,8 +6,7 @@ use std::path::Path;
 
 impl CBZViewerApp {
     pub(super) fn start_comic_move(&mut self, directory: PathBuf, ctx: &Context) {
-        let (Some(source), Some(archive)) = (self.archive_path.clone(), self.archive.clone())
-        else {
+        let Some(source) = self.archive_path.clone() else {
             return;
         };
         let Some(name) = source.file_name() else {
@@ -17,6 +16,31 @@ impl CBZViewerApp {
             return;
         };
         let destination = directory.join(name);
+        self.start_comic_move_to(destination, ctx);
+    }
+
+    pub(crate) fn start_comic_rename(&mut self, name: &str, ctx: &Context) {
+        if !self.can_move_comic() {
+            return;
+        }
+        let Some(source) = self.archive_path.as_deref() else {
+            return;
+        };
+        match rename_destination(source, name) {
+            Ok(destination) => self.start_comic_move_to(destination, ctx),
+            Err(error) => {
+                if let Ok(mut logger) = self.ui_logger.lock() {
+                    logger.error(error, None);
+                }
+            }
+        }
+    }
+
+    fn start_comic_move_to(&mut self, destination: PathBuf, ctx: &Context) {
+        let (Some(source), Some(archive)) = (self.archive_path.clone(), self.archive.clone())
+        else {
+            return;
+        };
         let (sender, receiver) = std::sync::mpsc::channel();
         let worker_source = source.clone();
         let worker_destination = destination.clone();
@@ -102,11 +126,56 @@ impl CBZViewerApp {
     }
 }
 
+fn rename_destination(source: &Path, name: &str) -> Result<PathBuf, String> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.ends_with([' ', '.'])
+        || name.chars().any(|character| {
+            character.is_control()
+                || matches!(
+                    character,
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+                )
+        })
+    {
+        return Err("Enter a valid comic file name without the extension.".into());
+    }
+    let mut filename = std::ffi::OsString::from(name);
+    if let Some(extension) = source.extension() {
+        filename.push(".");
+        filename.push(extension);
+    }
+    let destination = source.with_file_name(filename);
+    if destination == source {
+        return Err("The comic already has that name.".into());
+    }
+    Ok(destination)
+}
+
 fn move_archive(source: &Path, destination: &Path) -> Result<(), String> {
     let metadata = std::fs::symlink_metadata(source)
         .map_err(|error| format!("Could not inspect {}: {error}", source.display()))?;
     if !metadata.file_type().is_file() {
         return Err("Only regular comic archive files can be moved.".into());
+    }
+    #[cfg(windows)]
+    if source != destination
+        && source.parent() == destination.parent()
+        && source.file_name().zip(destination.file_name()).is_some_and(
+            |(source_name, destination_name)| {
+                source_name
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&destination_name.to_string_lossy())
+            },
+        )
+        && std::fs::canonicalize(source)
+            .ok()
+            .zip(std::fs::canonicalize(destination).ok())
+            .is_some_and(|(source, destination)| source == destination)
+    {
+        return std::fs::rename(source, destination)
+            .map_err(|error| format!("Could not rename {}: {error}", source.display()));
     }
     let mut input = std::fs::File::open(source)
         .map_err(|error| format!("Could not open {}: {error}", source.display()))?;
@@ -166,6 +235,105 @@ mod tests {
         assert!(move_archive(&source, &source).is_err());
         assert!(move_archive(temp.path(), &temp.path().join("folder")).is_err());
         assert_eq!(std::fs::read(source).unwrap(), b"comic");
+    }
+
+    #[test]
+    fn rename_preserves_extension_and_rejects_invalid_names_and_collisions() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("original.cbz");
+        std::fs::write(&source, b"comic").unwrap();
+        let destination = rename_destination(&source, "New title").unwrap();
+        assert_eq!(destination, temp.path().join("New title.cbz"));
+        for invalid in [
+            "",
+            ".",
+            "..",
+            "original",
+            "../other",
+            "other\\file",
+            "bad:",
+            "bad.",
+            "bad ",
+        ] {
+            assert!(rename_destination(&source, invalid).is_err(), "{invalid:?}");
+        }
+        std::fs::write(&destination, b"existing").unwrap();
+        assert!(move_archive(&source, &destination).is_err());
+        assert_eq!(std::fs::read(&source).unwrap(), b"comic");
+        assert_eq!(std::fs::read(&destination).unwrap(), b"existing");
+        std::fs::remove_file(&destination).unwrap();
+        move_archive(&source, &destination).unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"comic");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rename_allows_changing_filename_capitalization() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("comic.cbz");
+        std::fs::write(&source, b"comic").unwrap();
+        let destination = rename_destination(&source, "Comic").unwrap();
+
+        move_archive(&source, &destination).unwrap();
+
+        let name = std::fs::read_dir(temp.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .file_name();
+        assert_eq!(name, "Comic.cbz");
+        assert_eq!(std::fs::read(destination).unwrap(), b"comic");
+    }
+
+    #[tokio::test]
+    async fn rename_uses_background_move_and_rejects_unsaved_changes() {
+        use std::io::Write;
+
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("comic.cbz");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&source).unwrap());
+        zip.start_file("page.png", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"page data").unwrap();
+        zip.finish().unwrap();
+        let archive = ImageArchive::process_with_web_cache(&source, false)
+            .await
+            .unwrap();
+        let mut app = CBZViewerApp::default();
+        app.filenames = Some(Arc::new(archive.list_images()));
+        app.archive = Some(Arc::new(Mutex::new(archive)));
+        app.archive_path = Some(source.clone());
+        app.current_page = 4;
+        app.mode = crate::modes::ReaderMode::ComicEditor;
+        let ctx = egui::Context::default();
+
+        app.start_comic_rename("../invalid", &ctx);
+        assert!(app.pending_comic_move.is_none());
+        app.manifest_editor_state.mark_dirty_for_test();
+        app.start_comic_rename("renamed", &ctx);
+        assert!(app.pending_comic_move.is_none());
+        app.manifest_editor_state.discard();
+        app.start_comic_rename("renamed", &ctx);
+        let pending = app.pending_comic_move.take().expect("rename must start");
+        let destination = temp.path().join("renamed.cbz");
+        assert_eq!(pending.source, source);
+        assert_eq!(pending.destination, destination);
+        assert_eq!(pending.page, 4);
+        assert_eq!(pending.mode, crate::modes::ReaderMode::ComicEditor);
+        tokio::task::spawn_blocking(move || pending.receiver.recv_timeout(Duration::from_secs(5)))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let mut reloaded = ImageArchive::process_with_web_cache(&destination, false)
+            .await
+            .unwrap();
+        assert_eq!(reloaded.list_images(), vec!["page.png"]);
+        assert_eq!(
+            reloaded.read_image_by_name("page.png").await.unwrap(),
+            b"page data"
+        );
     }
 
     #[tokio::test]
