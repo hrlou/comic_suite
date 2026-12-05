@@ -391,7 +391,9 @@ impl CBZViewerApp {
                 self.config = previous.clone();
                 if let Ok(mut logger) = self.ui_logger.lock() {
                     let message = if history_cleared {
-                        format!("Saved page positions were cleared, but recent comics could not be saved: {error}")
+                        format!(
+                            "Saved page positions were cleared, but recent comics could not be saved: {error}"
+                        )
                     } else {
                         format!("Failed to save settings: {error}")
                     };
