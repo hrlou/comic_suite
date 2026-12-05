@@ -795,19 +795,10 @@ impl<'a> ManifestEditor<'a> {
                                                 );
                                             }
                                             card_response.dnd_set_drag_payload(index);
-                                            if let Some(from) =
-                                                card_response.dnd_release_payload::<usize>()
-                                                && *from != index
-                                            {
-                                                drop_move = Some((*from, index));
-                                            }
-                                            if card_response.dnd_hover_payload::<usize>().is_some() {
-                                                ui.painter().rect_stroke(
-                                                    card_rect,
-                                                    4.0,
-                                                    ui.visuals().selection.stroke,
-                                                    egui::StrokeKind::Inside,
-                                                );
+                                            if let Some(page_move) = page_card_drop(
+                                                ui, &card_response, index, reading_right_to_left,
+                                            ) {
+                                                drop_move = Some(page_move);
                                             }
                                     }
                                 });
@@ -1834,6 +1825,43 @@ fn handle_page_grid_input(
     (None, None)
 }
 
+fn page_card_drop(
+    ui: &Ui,
+    response: &egui::Response,
+    target: usize,
+    right_to_left: bool,
+) -> Option<(usize, usize)> {
+    let pointer_x = ui.input(|input| input.pointer.interact_pos().map(|pos| pos.x))?;
+    if let Some(from) = response.dnd_hover_payload::<usize>() {
+        let (_, marker_x) =
+            page_drop_target(*from, target, response.rect, pointer_x, right_to_left);
+        ui.painter().line_segment(
+            [
+                egui::pos2(marker_x, response.rect.top()),
+                egui::pos2(marker_x, response.rect.bottom()),
+            ],
+            egui::Stroke::new(3.0, crate::config::selection_highlight_color(ui.ctx())),
+        );
+    }
+    let from = response.dnd_release_payload::<usize>()?;
+    let (to, _) = page_drop_target(*from, target, response.rect, pointer_x, right_to_left);
+    (*from != to).then_some((*from, to))
+}
+
+fn page_drop_target(
+    from: usize,
+    target: usize,
+    rect: egui::Rect,
+    pointer_x: f32,
+    right_to_left: bool,
+) -> (usize, f32) {
+    let left = pointer_x < rect.center().x;
+    let before = left != right_to_left;
+    let insertion = target + usize::from(!before);
+    let destination = insertion - usize::from(from < insertion);
+    (destination, if left { rect.left() } else { rect.right() })
+}
+
 fn page_card_response(ui: &mut Ui, rect: egui::Rect, filename: &str) -> egui::Response {
     ui.interact(
         rect,
@@ -2121,6 +2149,96 @@ mod tests {
     use super::*;
     use comic_archive::model::PageMetadata;
     use std::cell::Cell;
+
+    #[test]
+    fn page_drop_marker_matches_inserted_position_in_both_reading_directions() {
+        let rect = egui::Rect::from_min_max(egui::pos2(10.0, 0.0), egui::pos2(110.0, 100.0));
+        for (from, target, pointer_x, right_to_left, expected_index, expected_x) in [
+            (0, 2, 20.0, false, 1, 10.0),
+            (0, 2, 100.0, false, 2, 110.0),
+            (3, 1, 20.0, false, 1, 10.0),
+            (3, 1, 100.0, false, 2, 110.0),
+            (0, 2, 20.0, true, 2, 10.0),
+            (0, 2, 100.0, true, 1, 110.0),
+            (3, 1, 20.0, true, 2, 10.0),
+            (3, 1, 100.0, true, 1, 110.0),
+            (1, 1, 20.0, false, 1, 10.0),
+            (1, 1, 100.0, false, 1, 110.0),
+        ] {
+            let (destination, marker_x) =
+                page_drop_target(from, target, rect, pointer_x, right_to_left);
+            assert_eq!((destination, marker_x), (expected_index, expected_x));
+            let mut manifest = Manifest {
+                pages: (0..4)
+                    .map(|index| PageMetadata {
+                        filename: index.to_string(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            assert!(manifest.move_page(from, destination));
+            assert_eq!(manifest.pages[destination].filename, from.to_string());
+        }
+    }
+
+    #[test]
+    fn dragging_page_shows_insertion_line_and_drops_on_that_side() {
+        let ctx = egui::Context::default();
+        let rects = Cell::new([egui::Rect::NOTHING; 3]);
+        let page_move = Cell::new(None);
+        let frame = |events| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(500.0, 150.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.horizontal(|ui| {
+                        let mut card_rects = [egui::Rect::NOTHING; 3];
+                        for (index, rect) in card_rects.iter_mut().enumerate() {
+                            *rect = ui.allocate_space(egui::vec2(100.0, 100.0)).1;
+                            let response = page_card_response(ui, *rect, &index.to_string());
+                            response.dnd_set_drag_payload(index);
+                            if let Some(result) = page_card_drop(ui, &response, index, false) {
+                                page_move.set(Some(result));
+                            }
+                        }
+                        rects.set(card_rects);
+                    });
+                },
+            )
+        };
+        frame(Vec::new()).drop_without_applying_deltas();
+        let start = rects.get()[0].center();
+        let target = rects.get()[2];
+        let destination = egui::pos2(target.right() - 10.0, target.center().y);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(start), button(start, true)])
+            .drop_without_applying_deltas();
+        frame(vec![egui::Event::PointerMoved(
+            start + egui::vec2(20.0, 0.0),
+        )])
+        .drop_without_applying_deltas();
+        let output = frame(vec![egui::Event::PointerMoved(destination)]);
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            egui::Shape::LineSegment { points, .. }
+                if points[0].x == target.right() && points[1].x == target.right()
+        )));
+        output.drop_without_applying_deltas();
+        frame(vec![button(destination, false)]).drop_without_applying_deltas();
+        assert_eq!(page_move.get(), Some((0, 2)));
+    }
 
     #[tokio::test]
     async fn editor_save_is_unavailable_while_a_dialog_is_open() {
