@@ -665,6 +665,10 @@ impl<'a> ManifestEditor<'a> {
                                 };
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = grid_spacing;
+                                    crate::modes::grid::add_row_alignment_space(
+                                        ui, grid_columns, row_end - row_start,
+                                        card_size.x, grid_spacing, reading_right_to_left,
+                                    );
                                     for position in positions {
                                             let card_rect = ui.allocate_space(card_size).1;
                                             let index = visible_pages[position];
@@ -705,14 +709,14 @@ impl<'a> ManifestEditor<'a> {
                                                 card_stroke,
                                                 egui::StrokeKind::Inside,
                                             );
-                                            ui.scope_builder(
+                                            let mut card_ui = ui.new_child(
                                                 egui::UiBuilder::new()
                                                     .max_rect(card_rect.shrink(8.0))
                                                     .layout(egui::Layout::top_down(
                                                         egui::Align::Center,
                                                     )),
-                                                |ui| {
-                                                    ui.vertical_centered(|ui| {
+                                            );
+                                            card_ui.vertical_centered(|ui| {
                                                         let preview_rect = draw_page_preview(
                                                 ui,
                                                 &mut self.state.preview_textures,
@@ -756,9 +760,7 @@ impl<'a> ManifestEditor<'a> {
                                                     .truncate(),
                                                 );
                                                         }
-                                                    });
-                                                },
-                                            );
+                                            });
                                             let card_response =
                                                 page_card_response(ui, card_rect, &filename);
                                             card_response.context_menu(|ui| {
@@ -2149,6 +2151,77 @@ mod tests {
     use super::*;
     use comic_archive::model::PageMetadata;
     use std::cell::Cell;
+
+    #[tokio::test]
+    async fn editor_partial_rtl_row_aligns_with_full_row() {
+        use std::io::Write;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("comic.cbz");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for index in 0..7 {
+            zip.start_file(
+                format!("page-{index}.png"),
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            zip.write_all(b"page data").unwrap();
+        }
+        zip.finish().unwrap();
+        let mut archive = ImageArchive::process_with_web_cache(&path, false)
+            .await
+            .unwrap();
+        let mut state = ManifestEditorState::default();
+        let ctx = egui::Context::default();
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1300.0, 1800.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let mut editor = ManifestEditor::new(
+                    &mut archive,
+                    ReadingSettings::default(),
+                    true,
+                    false,
+                    &mut state,
+                );
+                futures::executor::block_on(editor.ui(ui)).unwrap();
+            },
+        );
+        let cards: Vec<egui::Rect> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if rect.rect.size() == egui::vec2(142.0, 190.0)
+                        && rect.fill != egui::Color32::TRANSPARENT =>
+                {
+                    Some(rect.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cards.len(), 7);
+        let full_row: Vec<_> = cards
+            .iter()
+            .filter(|rect| rect.top() == cards[0].top())
+            .collect();
+        let last_row: Vec<_> = cards
+            .iter()
+            .filter(|rect| rect.top() > cards[0].top())
+            .collect();
+        assert!(!last_row.is_empty());
+        assert!(last_row.len() < full_row.len());
+        assert_eq!(
+            last_row.last().unwrap().right(),
+            full_row.last().unwrap().right()
+        );
+        output.drop_without_applying_deltas();
+    }
 
     #[test]
     fn page_drop_marker_matches_inserted_position_in_both_reading_directions() {

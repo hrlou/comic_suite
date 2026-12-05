@@ -132,6 +132,14 @@ pub(crate) fn show_grid_rows(
                     ui.add_space(GRID_EDGE_MARGIN);
                     let row_start = row * layout.columns;
                     let row_end = (row_start + layout.columns).min(item_count);
+                    add_row_alignment_space(
+                        ui,
+                        layout.columns,
+                        row_end - row_start,
+                        layout.thumbnail_size as f32,
+                        GRID_BORDER,
+                        right_to_left,
+                    );
                     for index in grid_item_order(row_start, row_end, right_to_left) {
                         let rect = ui
                             .allocate_space(egui::vec2(
@@ -196,6 +204,19 @@ pub(crate) fn grid_item_order(row_start: usize, row_end: usize, right_to_left: b
     }
 }
 
+pub(crate) fn add_row_alignment_space(
+    ui: &mut Ui,
+    columns: usize,
+    row_len: usize,
+    item_width: f32,
+    item_spacing: f32,
+    right_to_left: bool,
+) {
+    if right_to_left && row_len < columns {
+        ui.add_space((columns - row_len) as f32 * (item_width + item_spacing));
+    }
+}
+
 pub(crate) fn move_grid_selection(
     selected: usize,
     count: usize,
@@ -244,11 +265,12 @@ pub(crate) fn move_grid_selection(
         let target_row = if up { row - 1 } else { row + 1 };
         let target_start = target_row * columns;
         let target_len = (count - target_start).min(columns);
-        let target_column = visual_column.min(target_len - 1);
         if right_to_left {
-            target_start + target_len - 1 - target_column
+            let column = visual_column + columns - row_len;
+            let target_column = column.clamp(columns - target_len, columns - 1);
+            target_start + columns - 1 - target_column
         } else {
-            target_start + target_column
+            target_start + visual_column.min(target_len - 1)
         }
     } else {
         selected
@@ -322,12 +344,97 @@ mod tests {
     fn vertical_navigation_preserves_visual_column_in_partial_rtl_rows() {
         assert_eq!(
             move_grid_selection(6, 7, 5, false, false, true, false, true),
-            4
+            1
         );
         assert_eq!(
             move_grid_selection(4, 7, 5, false, false, false, true, true),
             6
         );
+        assert_eq!(
+            move_grid_selection(0, 7, 5, false, false, false, true, true),
+            5
+        );
+        assert_eq!(
+            move_grid_selection(5, 7, 5, false, false, true, false, true),
+            0
+        );
+    }
+
+    #[test]
+    fn right_to_left_partial_thumbnail_row_aligns_with_rightmost_columns() {
+        let ctx = egui::Context::default();
+        let layout = GridLayout {
+            columns: 5,
+            thumbnail_size: 100,
+        };
+        let mut rects = [egui::Rect::NOTHING; 7];
+        ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(700.0, 500.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                show_grid_rows(
+                    ui,
+                    7,
+                    &layout,
+                    "alignment_test",
+                    true,
+                    None,
+                    |_, index, rect| {
+                        rects[index] = rect;
+                    },
+                );
+            },
+        )
+        .drop_without_applying_deltas();
+        assert_eq!(rects[5].left(), rects[0].left());
+        assert_eq!(rects[6].left(), rects[1].left());
+    }
+
+    #[test]
+    fn editor_card_rows_align_partial_rtl_rows_without_shifting_ltr() {
+        for right_to_left in [false, true] {
+            let ctx = egui::Context::default();
+            let mut rows = [[egui::Rect::NOTHING; 5]; 2];
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 500.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    for (row, len) in [5, 2].into_iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            add_row_alignment_space(ui, 5, len, 142.0, 8.0, right_to_left);
+                            for rect in rows[row].iter_mut().take(len) {
+                                *rect = ui.allocate_space(egui::vec2(142.0, 190.0)).1;
+                                let mut card_ui = ui.new_child(
+                                    egui::UiBuilder::new()
+                                        .max_rect(rect.shrink(8.0))
+                                        .layout(egui::Layout::top_down(egui::Align::Center)),
+                                );
+                                card_ui.vertical_centered(|ui| {
+                                    ui.allocate_space(egui::vec2(100.0, 120.0));
+                                    ui.label("Page 001");
+                                    ui.label("page.jpg");
+                                });
+                            }
+                        });
+                    }
+                },
+            )
+            .drop_without_applying_deltas();
+            let offset = if right_to_left { 3 } else { 0 };
+            assert_eq!(rows[1][0].left(), rows[0][offset].left());
+            assert_eq!(rows[1][1].left(), rows[0][offset + 1].left());
+        }
     }
 
     #[test]
