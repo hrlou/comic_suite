@@ -222,7 +222,7 @@ impl CBZViewerApp {
         }
     }
 
-    fn display_top_controls(&mut self, ui: &mut Ui) -> (egui::Rect, egui::Rect) {
+    fn display_top_controls(&mut self, ui: &mut Ui) -> (egui::Rect, egui::Rect, egui::Rect) {
         ui.horizontal(|ui| {
             ui.with_layout(
                 egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true),
@@ -239,10 +239,22 @@ impl CBZViewerApp {
                     if settings.clicked() {
                         self.toggle_settings();
                     }
+                    let reload = ui
+                        .add_enabled(
+                            !self.config.recent_comics.is_empty() && !self.archive_loading(),
+                            egui::Button::new(
+                                egui::RichText::new("\u{f1da}")
+                                    .family(egui::FontFamily::Name("FontAwesome".into())),
+                            ),
+                        )
+                        .on_hover_text("Reload last comic read");
+                    if reload.clicked() {
+                        self.new_page = self.config.recent_comics.first().map(PathBuf::from);
+                    }
                     let adjustments = toolbar::ui_image_adjustments(self, ui);
                     ui.separator();
                     toolbar::ui_navigation(self, ui);
-                    (settings.rect, adjustments.rect)
+                    (settings.rect, reload.rect, adjustments.rect)
                 },
             )
             .inner
@@ -330,6 +342,7 @@ mod tests {
             let mut app = CBZViewerApp::default();
             app.archive_path = Some("comic.cbz".into());
             let mut settings = egui::Rect::NOTHING;
+            let mut reload = egui::Rect::NOTHING;
             let mut adjustments = egui::Rect::NOTHING;
             let mut right_edge = 0.0;
             let mut item_spacing = 0.0;
@@ -344,15 +357,19 @@ mod tests {
                 |ui| {
                     right_edge = ui.max_rect().right();
                     item_spacing = ui.spacing().item_spacing.x;
-                    (settings, adjustments) = app.display_top_controls(ui);
+                    (settings, reload, adjustments) = app.display_top_controls(ui);
                 },
             )
             .drop_without_applying_deltas();
             assert!((right_edge - settings.right()).abs() < 1.0);
-            assert!(adjustments.right() <= settings.left());
+            assert!(reload.right() <= settings.left());
             assert!(
-                (settings.left() - adjustments.right() - item_spacing).abs() < 1.0,
-                "adjustments should be immediately left of settings"
+                (settings.left() - reload.right() - item_spacing).abs() < 1.0,
+                "reload should be immediately left of settings"
+            );
+            assert!(
+                (reload.left() - adjustments.right() - item_spacing).abs() < 1.0,
+                "adjustments should be immediately left of reload"
             );
             assert!((adjustments.center().y - settings.center().y).abs() < 1.0);
             assert!(
@@ -360,6 +377,61 @@ mod tests {
                 "controls are vertically misplaced: {settings:?}"
             );
         }
+    }
+
+    #[test]
+    fn reload_button_opens_most_recent_comic() {
+        let ctx = egui::Context::default();
+        crate::ui::fonts::setup_fonts(&ctx, None).unwrap();
+        let mut app = CBZViewerApp::default();
+        let reload_rect = std::cell::Cell::new(egui::Rect::NOTHING);
+        let frame = |app: &mut CBZViewerApp, events: Vec<egui::Event>| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 100.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    reload_rect.set(app.display_top_controls(ui).1);
+                    ui.ctx().fonts_mut(|fonts| {
+                        let font =
+                            egui::FontId::new(14.0, egui::FontFamily::Name("FontAwesome".into()));
+                        assert!(fonts.has_glyph(&font, '\u{f1da}'));
+                    });
+                },
+            )
+            .drop_without_applying_deltas();
+        };
+        let click_events = |pos, pressed| {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        frame(&mut app, Vec::new());
+        let pos = reload_rect.get().center();
+        frame(&mut app, click_events(pos, true));
+        frame(&mut app, click_events(pos, false));
+        assert!(app.new_page.is_none());
+
+        app.config.recent_comics = vec!["latest.cbz".into(), "older.cbz".into()];
+        frame(&mut app, Vec::new());
+        let pos = reload_rect.get().center();
+        frame(&mut app, click_events(pos, true));
+        frame(&mut app, click_events(pos, false));
+        assert_eq!(
+            app.new_page.as_deref(),
+            Some(std::path::Path::new("latest.cbz"))
+        );
     }
 
     #[tokio::test]
