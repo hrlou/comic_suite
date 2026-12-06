@@ -264,6 +264,7 @@ impl CBZViewerApp {
         for (action, enabled) in [
             (ControlAction::SaveComic, self.can_export_comic()),
             (ControlAction::MoveComic, self.can_move_comic()),
+            (ControlAction::BookmarkComic, self.archive_path.is_some()),
         ] {
             if enabled
                 && (!ctx.egui_wants_keyboard_input()
@@ -273,6 +274,15 @@ impl CBZViewerApp {
                 match action {
                     ControlAction::SaveComic => self.on_save_comic = true,
                     ControlAction::MoveComic => self.on_move_comic = true,
+                    ControlAction::BookmarkComic => {
+                        if let Some(path) = self.archive_path.clone() {
+                            crate::modes::home_mode::toggle_bookmark(
+                                &mut self.config,
+                                &path,
+                                Arc::clone(&self.ui_logger),
+                            );
+                        }
+                    }
                     _ => unreachable!(),
                 }
                 break;

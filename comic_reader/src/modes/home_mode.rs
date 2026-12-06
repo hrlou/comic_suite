@@ -17,6 +17,7 @@ pub(crate) enum RecentCover {
     Loading,
     Ready { size: [usize; 2], rgba: Arc<[u8]> },
     Failed(String),
+    Missing,
 }
 
 #[derive(Clone)]
@@ -207,16 +208,19 @@ impl HomeMode {
                                         if pointer_moved(ctx) && ui.rect_contains_pointer(rect) {
                                             focus = HomeFocus::Bookmark(index);
                                         }
-                                        let clicked = if path.is_dir()
+                                        let clicked = if !is_missing_local_path(&path)
+                                            && path.is_dir()
                                             && !crate::modes::folder_browser::is_comic_folder(&path)
                                         {
                                             self.draw_folder_tile(ui, &path, rect, selected)
                                         } else {
-                                            self.ensure_recent_cover(
-                                                &path,
-                                                ctx,
-                                                Arc::clone(&logger),
-                                            );
+                                            if !is_missing_local_path(&path) {
+                                                self.ensure_recent_cover(
+                                                    &path,
+                                                    ctx,
+                                                    Arc::clone(&logger),
+                                                );
+                                            }
                                             self.draw_recent_grid_tile(
                                                 ui, &path, ctx, rect, selected,
                                             )
@@ -286,11 +290,13 @@ impl HomeMode {
                                     |ui, index, rect| {
                                         ui.push_id(index, |ui| {
                                             let path = PathBuf::from(&recent_paths[index]);
-                                            self.ensure_recent_cover(
-                                                &path,
-                                                ctx,
-                                                Arc::clone(&logger),
-                                            );
+                                            if !is_missing_local_path(&path) {
+                                                self.ensure_recent_cover(
+                                                    &path,
+                                                    ctx,
+                                                    Arc::clone(&logger),
+                                                );
+                                            }
                                             let selected = focus == HomeFocus::Recent(index);
                                             if selected {
                                                 ui.scroll_to_rect(rect, Some(egui::Align::Center));
@@ -303,8 +309,15 @@ impl HomeMode {
                                                 ui, &path, ctx, rect, selected,
                                             ) {
                                                 focus = HomeFocus::Recent(index);
-                                                action = HomeAction::OpenRecent(path);
+                                                action = HomeAction::OpenRecent(path.clone());
                                             }
+                                            draw_bookmark_toggle(
+                                                ui,
+                                                rect,
+                                                &path,
+                                                config,
+                                                Arc::clone(&logger),
+                                            );
                                         });
                                     },
                                 );
@@ -400,8 +413,14 @@ impl HomeMode {
         rect: egui::Rect,
         selected: bool,
     ) -> bool {
-        let cover = self.recent_cover_for(path, ctx);
+        let missing = is_missing_local_path(path);
+        let cover = if missing {
+            RecentCover::Missing
+        } else {
+            self.recent_cover_for(path, ctx)
+        };
         let hover_text = match &cover {
+            RecentCover::Missing => format!("File not found: {}", path.display()),
             RecentCover::Failed(error) => format!("Cover unavailable: {error}"),
             _ => format!("Open {}", path.display()),
         };
@@ -481,6 +500,22 @@ impl HomeMode {
                     ui.visuals().text_color(),
                 );
             }
+            RecentCover::Missing => {
+                ui.painter().text(
+                    egui::pos2(image_area.center().x, image_area.center().y - 10.0),
+                    egui::Align2::CENTER_CENTER,
+                    "!",
+                    egui::FontId::proportional(42.0),
+                    ui.visuals().error_fg_color,
+                );
+                ui.painter().text(
+                    egui::pos2(image_area.center().x, image_area.center().y + 22.0),
+                    egui::Align2::CENTER_CENTER,
+                    "File not found",
+                    egui::FontId::proportional(12.0),
+                    ui.visuals().error_fg_color,
+                );
+            }
         }
         ui.painter().with_clip_rect(rect.shrink(6.0)).text(
             egui::pos2(rect.center().x, rect.max.y - 6.0),
@@ -497,6 +532,7 @@ impl HomeMode {
         )
         .on_hover_text(hover_text)
         .clicked()
+            && !missing
     }
 
     pub(crate) fn draw_folder_tile(
@@ -584,6 +620,11 @@ impl HomeMode {
 
 fn pointer_moved(ctx: &egui::Context) -> bool {
     ctx.input(|input| input.pointer.delta() != egui::Vec2::ZERO)
+}
+
+fn is_missing_local_path(path: &Path) -> bool {
+    let path = path.to_string_lossy();
+    !path.starts_with("http://") && !path.starts_with("https://") && !Path::new(path.as_ref()).exists()
 }
 
 fn move_home_focus(

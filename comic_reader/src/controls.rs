@@ -61,6 +61,7 @@ macro_rules! control_actions {
                 let missing_comic_controls = [
                     (ControlAction::SaveComic, wire.save_comic.is_none()),
                     (ControlAction::MoveComic, wire.move_comic.is_none()),
+                    (ControlAction::BookmarkComic, wire.bookmark_comic.is_none()),
                 ];
                 let missing_image_controls = [
                     (ControlAction::ImageZoomIn, wire.image_zoom_in.is_none()),
@@ -175,6 +176,7 @@ control_actions! {
     SavePage => save_page, "Save", S, Modifiers::CTRL, ALL;
     SaveComic => save_comic, "Export comic", S, CTRL_SHIFT, ALL;
     MoveComic => move_comic, "Move comic", M, CTRL_SHIFT, ALL;
+    BookmarkComic => bookmark_comic, "Bookmark current comic", B, Modifiers { ctrl: true, ..Modifiers::NONE }, ALL;
     ZoomIn => zoom_in, "Zoom grid in", Equals, Modifiers::NONE, HOME | FOLDER | GRID;
     ZoomOut => zoom_out, "Zoom grid out", Minus, Modifiers::NONE, HOME | FOLDER | GRID;
     ImageZoomIn => image_zoom_in, "Zoom image in", Equals, Modifiers::NONE, IMAGE;
@@ -310,6 +312,14 @@ mod tests {
             (ControlAction::SavePage, Key::S, Modifiers::CTRL),
             (ControlAction::SaveComic, Key::S, CTRL_SHIFT),
             (ControlAction::MoveComic, Key::M, CTRL_SHIFT),
+            (
+                ControlAction::BookmarkComic,
+                Key::B,
+                Modifiers {
+                    ctrl: true,
+                    ..Modifiers::NONE
+                }
+            ),
         ] {
             assert_eq!(controls.binding(action), Binding::new(key, modifiers));
             with_key(key, modifiers, |ctx| assert!(controls.pressed(ctx, action)));
