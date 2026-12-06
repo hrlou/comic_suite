@@ -1096,9 +1096,9 @@ impl<'a> ManifestEditor<'a> {
                         self.state
                             .previews
                             .lock()
-                                .map_err(|_| {
-                                    AppError::PoisonedResource("page preview cache".to_string())
-                                })?
+                            .map_err(|_| {
+                                AppError::PoisonedResource("page preview cache".to_string())
+                            })?
                             .pop(&source);
                         self.state.dirty = true;
                     }
@@ -1321,9 +1321,7 @@ impl<'a> ManifestEditor<'a> {
                     self.state
                         .previews
                         .lock()
-                        .map_err(|_| {
-                            AppError::PoisonedResource("page preview cache".to_string())
-                        })?
+                        .map_err(|_| AppError::PoisonedResource("page preview cache".to_string()))?
                         .pop(&source);
                     ui.ctx().request_repaint();
                 }
@@ -1605,7 +1603,9 @@ async fn stage_page_rename(
         .rsplit_once('/')
         .map_or_else(|| name.to_owned(), |(parent, _)| format!("{parent}/{name}"));
     if target.eq_ignore_ascii_case(source) {
-        return Err(AppError::InvalidInput("Choose a different filename.".into()));
+        return Err(AppError::InvalidInput(
+            "Choose a different filename.".into(),
+        ));
     }
     let index = manifest
         .pages

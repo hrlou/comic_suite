@@ -624,7 +624,9 @@ fn pointer_moved(ctx: &egui::Context) -> bool {
 
 fn is_missing_local_path(path: &Path) -> bool {
     let path = path.to_string_lossy();
-    !path.starts_with("http://") && !path.starts_with("https://") && !Path::new(path.as_ref()).exists()
+    !path.starts_with("http://")
+        && !path.starts_with("https://")
+        && !Path::new(path.as_ref()).exists()
 }
 
 fn move_home_focus(

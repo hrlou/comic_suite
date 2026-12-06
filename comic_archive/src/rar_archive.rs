@@ -156,7 +156,7 @@ impl ImageArchiveTrait for RarImageArchive {
             archive.read_image_by_name_sync(&filename)
         })
         .await
-        .unwrap_or_else(|e| Err(ArchiveError::Other(format!("Join error: {e}"))))
+        .unwrap_or_else(|e| Err(ArchiveError::TaskFailed(format!("Join error: {e}"))))
     }
 
     async fn read_manifest_string(&self) -> Result<String, ArchiveError> {
@@ -169,7 +169,7 @@ impl ImageArchiveTrait for RarImageArchive {
             archive.read_manifest_string_sync()
         })
         .await
-        .unwrap_or_else(|e| Err(ArchiveError::Other(format!("Join error: {e}"))))
+        .unwrap_or_else(|e| Err(ArchiveError::TaskFailed(format!("Join error: {e}"))))
     }
 
     async fn read_manifest(&self) -> Result<Manifest, ArchiveError> {
@@ -210,7 +210,7 @@ impl ImageArchiveTrait for RarImageArchive {
             Ok(())
         })
         .await
-        .unwrap_or_else(|e| Err(ArchiveError::Other(format!("Join error: {e}"))))
+        .unwrap_or_else(|e| Err(ArchiveError::TaskFailed(format!("Join error: {e}"))))
     }
 }
 

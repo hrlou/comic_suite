@@ -318,7 +318,7 @@ mod tests {
                 Modifiers {
                     ctrl: true,
                     ..Modifiers::NONE
-                }
+                },
             ),
         ] {
             assert_eq!(controls.binding(action), Binding::new(key, modifiers));

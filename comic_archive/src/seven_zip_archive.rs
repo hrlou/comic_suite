@@ -247,7 +247,7 @@ impl ImageArchiveTrait for SevenZipImageArchive {
             Ok(buffer)
         })
         .await
-        .unwrap_or_else(|e| Err(ArchiveError::Other(format!("Join error: {e}"))))
+        .unwrap_or_else(|e| Err(ArchiveError::TaskFailed(format!("Join error: {e}"))))
     }
 
     async fn read_manifest_string(&self) -> Result<String, ArchiveError> {
@@ -274,7 +274,7 @@ impl ImageArchiveTrait for SevenZipImageArchive {
             Ok(buffer)
         })
         .await
-        .unwrap_or_else(|e| Err(ArchiveError::Other(format!("Join error: {e}"))))?;
+        .unwrap_or_else(|e| Err(ArchiveError::TaskFailed(format!("Join error: {e}"))))?;
         String::from_utf8(buffer)
             .map_err(|_| ArchiveError::ManifestError("manifest.toml is not valid UTF-8".into()))
     }
@@ -295,7 +295,7 @@ impl ImageArchiveTrait for SevenZipImageArchive {
             write_manifest_to_archive(&archive_path, &command_contents)
         })
         .await
-        .map_err(|error| ArchiveError::Other(format!("7z manifest task failed: {error}")))??;
+        .map_err(|error| ArchiveError::TaskFailed(format!("7z manifest task failed: {error}")))??;
         fs::write(self.temp_dir.path().join("manifest.toml"), contents)
             .map_err(|error| ArchiveError::ManifestError(error.to_string()))?;
         Ok(())

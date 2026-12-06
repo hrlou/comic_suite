@@ -218,7 +218,7 @@ impl ImageArchiveTrait for ZipImageArchive {
             archive.read_file_by_name_sync(&filename)
         })
         .await
-        .unwrap_or_else(|e| Err(ArchiveError::Other(format!("Join error: {e}"))))
+        .unwrap_or_else(|e| Err(ArchiveError::TaskFailed(format!("Join error: {e}"))))
     }
 
     async fn read_manifest_string(&self) -> Result<String, ArchiveError> {
@@ -230,7 +230,7 @@ impl ImageArchiveTrait for ZipImageArchive {
                 .map_err(|e| ArchiveError::ManifestError(format!("UTF-8 error: {e}")))
         })
         .await
-        .unwrap_or_else(|e| Err(ArchiveError::Other(format!("Join error: {e}"))))
+        .unwrap_or_else(|e| Err(ArchiveError::TaskFailed(format!("Join error: {e}"))))
     }
 
     async fn read_manifest(&self) -> Result<Manifest, ArchiveError> {
@@ -292,7 +292,7 @@ impl ImageArchiveTrait for ZipImageArchive {
             Ok(())
         })
         .await
-        .unwrap_or_else(|e| Err(ArchiveError::Other(format!("Join error: {e}"))))
+        .unwrap_or_else(|e| Err(ArchiveError::TaskFailed(format!("Join error: {e}"))))
     }
 }
 

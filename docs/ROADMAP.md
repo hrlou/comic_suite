@@ -68,15 +68,21 @@ Primary areas:
 
 ### 0.2.3-alpha
 
-- Concurrency and lock-safety improvements.
-- Archive dependency diagnostics.
-- Configuration, cache, and path-management tests.
+- [x] Concurrency and lock-safety improvements.
+- [x] Archive dependency diagnostics.
+- [x] Configuration, cache, and path-management tests.
+- [x] Specific error categories for poisoned resources, task failures, invalid state, and serialization.
+
+Alpha validation completed with `cargo fmt --all -- --check` and
+`cargo test --workspace --all-features`.
 
 ### 0.2.3-beta
 
-- Retry, cancel, and progress improvements.
-- Missing-file recovery actions.
-- Keyboard-shortcut help and accessibility polish.
+- [ ] Retry, cancel, and progress improvements.
+- [x] Missing-file recovery visibility and bookmark cleanup actions.
+- [ ] Keyboard-shortcut help and accessibility polish.
+- [ ] Web-cache failure and retry regression tests.
+- [ ] Installer and file-association regression checks.
 
 ### 0.2.3-rc
 

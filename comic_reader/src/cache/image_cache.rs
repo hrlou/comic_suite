@@ -251,7 +251,9 @@ pub async fn load_image_async(
 
     {
         let Ok(mut loading) = loading_pages.lock() else {
-            return Err(AppError::PoisonedResource("image loading state".to_string()));
+            return Err(AppError::PoisonedResource(
+                "image loading state".to_string(),
+            ));
         };
         if loading.contains(&page) {
             return Ok(());
@@ -281,11 +283,9 @@ pub async fn load_image_async(
     let archive_clone = archive.clone();
     let read_filename = filename.clone();
     let buf: Vec<u8> = match tokio::task::spawn_blocking(move || {
-        let mut archive = archive_clone
-            .lock()
-            .map_err(|_| {
-                comic_archive::error::ArchiveError::PoisonedResource("comic archive".to_string())
-            })?;
+        let mut archive = archive_clone.lock().map_err(|_| {
+            comic_archive::error::ArchiveError::PoisonedResource("comic archive".to_string())
+        })?;
         archive.backend.read_image_by_name_sync(&read_filename)
     })
     .await

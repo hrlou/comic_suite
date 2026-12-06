@@ -48,13 +48,12 @@ struct ActiveRequestGuard(std::sync::Arc<AtomicU64>);
 impl WebCacheMonitor {
     /// Remove cached web images. Downloads already in progress may refill the cache.
     pub fn clear(&self) -> Result<(), ArchiveError> {
-        let entries = self
-            .entries
-            .upgrade()
-            .ok_or_else(|| ArchiveError::Other("Web image cache is no longer available".into()))?;
+        let entries = self.entries.upgrade().ok_or_else(|| {
+            ArchiveError::InvalidState("Web image cache is no longer available".into())
+        })?;
         let mut entries = entries
             .lock()
-            .map_err(|_| ArchiveError::Other("Web image cache lock was poisoned".into()))?;
+            .map_err(|_| ArchiveError::PoisonedResource("web image cache".into()))?;
         let mut error = None;
         entries.retain(|_, entry| {
             let size = match entry {
@@ -76,7 +75,7 @@ impl WebCacheMonitor {
             false
         });
         if let Some(error) = error {
-            return Err(ArchiveError::Other(error));
+            return Err(ArchiveError::IoError(error));
         }
         Ok(())
     }
@@ -117,7 +116,9 @@ impl<T> WebImageArchive<T> {
         let cache_dir = if use_temp_files {
             let project_dirs =
                 ProjectDirs::from("com", "comic-suite", "Comic Suite").ok_or_else(|| {
-                    ArchiveError::Other("Unable to determine application cache directory".into())
+                    ArchiveError::InvalidState(
+                        "Unable to determine application cache directory".into(),
+                    )
                 })?;
             fs::create_dir_all(project_dirs.cache_dir())?;
             Some(
@@ -155,7 +156,7 @@ impl<T> WebImageArchive<T> {
         let mut cached_images = self
             .cached_images
             .lock()
-            .map_err(|_| ArchiveError::Other("Web image cache lock was poisoned".into()))?;
+            .map_err(|_| ArchiveError::PoisonedResource("web image cache".into()))?;
         let Some(cached) = cached_images.get(url) else {
             return Ok(None);
         };
@@ -182,7 +183,7 @@ impl<T> WebImageArchive<T> {
         let mut cached_images = self
             .cached_images
             .lock()
-            .map_err(|_| ArchiveError::Other("Web image cache lock was poisoned".into()))?;
+            .map_err(|_| ArchiveError::PoisonedResource("web image cache".into()))?;
 
         if let Some(cached) = cached_images.get(url) {
             match cached {
@@ -257,7 +258,7 @@ impl<T> WebImageArchive<T> {
         let mut cached_images = self
             .cached_images
             .lock()
-            .map_err(|_| ArchiveError::Other("Web image cache lock was poisoned".into()))?;
+            .map_err(|_| ArchiveError::PoisonedResource("web image cache".into()))?;
         if let Some(cached) = cached_images.remove(source) {
             let size_bytes = match cached {
                 CachedImage::File { path, size_bytes } => {
