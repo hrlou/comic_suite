@@ -78,6 +78,8 @@ pub struct AppConfig {
     pub ui_scale: f32,
     /// Installed system font family for text, or automatic CJK-aware selection.
     pub system_font_family: Option<String>,
+    /// Show the saved current page number on comic thumbnails.
+    pub show_resume_page_on_thumbnails: bool,
     /// Open comics in right-to-left reading order by default.
     pub right_to_left: bool,
     /// Whether horizontal arrow keys follow the comic's reading direction.
@@ -116,6 +118,7 @@ impl Default for AppConfig {
             highlight_color: None,
             ui_scale: 1.0,
             system_font_family: None,
+            show_resume_page_on_thumbnails: true,
             right_to_left: DEFAULT_RIGHT_TO_LEFT,
             arrow_keys_follow_reading_direction: true,
             zoom_sensitivity: DEFAULT_ZOOM_SENSITIVITY,

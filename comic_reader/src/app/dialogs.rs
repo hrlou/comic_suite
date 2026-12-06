@@ -262,6 +262,10 @@ impl CBZViewerApp {
                             }
                         });
                 });
+                ui.checkbox(
+                    &mut self.config.show_resume_page_on_thumbnails,
+                    "Show saved page number on comic thumbnails",
+                );
                 });
 
                 ui.collapsing("Reading", |ui| {

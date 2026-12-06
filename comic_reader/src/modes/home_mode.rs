@@ -222,7 +222,14 @@ impl HomeMode {
                                                 );
                                             }
                                             self.draw_recent_grid_tile(
-                                                ui, &path, ctx, rect, selected,
+                                                ui,
+                                                &path,
+                                                ctx,
+                                                rect,
+                                                selected,
+                                                config.appearance
+                                                    == crate::config::Appearance::Oled,
+                                                config.show_resume_page_on_thumbnails,
                                             )
                                         };
                                         draw_bookmark_toggle(
@@ -306,7 +313,14 @@ impl HomeMode {
                                                 focus = HomeFocus::Recent(index);
                                             }
                                             if self.draw_recent_grid_tile(
-                                                ui, &path, ctx, rect, selected,
+                                                ui,
+                                                &path,
+                                                ctx,
+                                                rect,
+                                                selected,
+                                                config.appearance
+                                                    == crate::config::Appearance::Oled,
+                                                config.show_resume_page_on_thumbnails,
                                             ) {
                                                 focus = HomeFocus::Recent(index);
                                                 action = HomeAction::OpenRecent(path.clone());
@@ -412,6 +426,8 @@ impl HomeMode {
         ctx: &egui::Context,
         rect: egui::Rect,
         selected: bool,
+        oled: bool,
+        show_resume_page: bool,
     ) -> bool {
         let missing = is_missing_local_path(path);
         let cover = if missing {
@@ -524,6 +540,29 @@ impl HomeMode {
             egui::FontId::proportional(14.0),
             ui.visuals().text_color(),
         );
+
+        if show_resume_page
+            && !missing
+            && let Ok(Some(page)) = crate::cache::resume_cache::load(path)
+        {
+            let badge_rect = egui::Rect::from_min_size(
+                image_area.right_bottom() - egui::vec2(34.0, 26.0),
+                egui::vec2(30.0, 22.0),
+            );
+            let (badge_fill, badge_text) = if oled {
+                (egui::Color32::WHITE, egui::Color32::BLACK)
+            } else {
+                (egui::Color32::from_black_alpha(180), egui::Color32::WHITE)
+            };
+            ui.painter().rect_filled(badge_rect, 4.0, badge_fill);
+            ui.painter().text(
+                badge_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                (page + 1).to_string(),
+                egui::FontId::proportional(13.0),
+                badge_text,
+            );
+        }
 
         ui.interact(
             rect,

@@ -347,7 +347,6 @@ impl CBZViewerApp {
             let entries = self.folder_browser.entries.clone();
             let mut requested_directory = None;
             let mut requested_comic = None;
-            ui.label(self.folder_browser.current_dir.display().to_string());
 
             let (zoom, zoom_changed) = update_grid_zoom(ctx);
             let layout = GridLayout::new(scrollable_grid_width(ui), zoom);
@@ -463,6 +462,8 @@ impl CBZViewerApp {
                                 ctx,
                                 rect,
                                 is_selected,
+                                self.config.appearance == crate::config::Appearance::Oled,
+                                self.config.show_resume_page_on_thumbnails,
                             ) {
                                 self.folder_browser.selected_entry = index;
                                 requested_comic = Some(path.clone());
@@ -480,6 +481,7 @@ impl CBZViewerApp {
             );
 
             if let Some(path) = requested_directory {
+                ui.label(self.folder_browser.current_dir.display().to_string());
                 self.navigate_folder_browser_to(path);
             }
             if let Some(path) = requested_comic {
