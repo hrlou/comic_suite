@@ -61,7 +61,7 @@ pub(crate) enum HomeAction {
     BrowseFolders,
     OpenRecent(PathBuf),
     OpenBookmark(PathBuf),
-    OpenPlugin(usize),
+    OpenPlugin(PluginMetadata),
 }
 
 impl HomeMode {
@@ -201,12 +201,12 @@ impl HomeMode {
                         ui.separator();
                         ui.heading("Plugins");
                         ui.horizontal_wrapped(|ui| {
-                            for (index, plugin) in self.plugins.iter().enumerate() {
+                            for plugin in &self.plugins {
                                 if ui
                                     .button(format!("{}\nv{}", plugin.name, plugin.version))
                                     .clicked()
                                 {
-                                    action = HomeAction::OpenPlugin(index);
+                                    action = HomeAction::OpenPlugin(plugin.clone());
                                 }
                             }
                         });

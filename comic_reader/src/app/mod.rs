@@ -356,13 +356,18 @@ impl CBZViewerApp {
                 HomeAction::BrowseFolders => self.mode = ReaderMode::FolderBrowser,
                 HomeAction::OpenRecent(path) => self.new_page = Some(path),
                 HomeAction::OpenBookmark(path) => self.open_bookmark_path(path),
-                HomeAction::OpenPlugin(index) => {
-                    if let Some(plugin_manager) = &self.plugin_manager
-                        && let Some(plugin) = plugin_manager.plugins().get(index).cloned()
-                    {
+                HomeAction::OpenPlugin(plugin) => {
+                    let plugin_manager = self
+                        .plugin_manager
+                        .clone()
+                        .or_else(|| PluginManager::load().ok());
+                    if let Some(plugin_manager) = plugin_manager {
                         self.plugin_search =
                             Some(PluginSearchMode::new(plugin, plugin_manager.clone()));
+                        self.plugin_manager = Some(plugin_manager);
                         self.mode = ReaderMode::PluginSearch;
+                    } else if let Ok(mut logger) = self.ui_logger.lock() {
+                        logger.error("Could not load the selected plugin.".to_owned(), None);
                     }
                 }
             }

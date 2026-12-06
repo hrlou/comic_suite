@@ -134,6 +134,13 @@ impl eframe::App for CBZViewerApp {
             self.display_folder_browser(ui);
         } else if self.mode == ReaderMode::ComicEditor {
             self.display_manifest_editor(ui);
+        } else if self.pending_archive_load.is_some() {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.centered_and_justified(|ui| {
+                    ui.spinner();
+                    ui.label("Loading comic...");
+                });
+            });
         } else if self.mode == ReaderMode::PluginSearch
             || (self.total_pages > 0 && self.mode != ReaderMode::Home)
         {
