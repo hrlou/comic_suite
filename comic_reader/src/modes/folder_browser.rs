@@ -275,6 +275,7 @@ impl CBZViewerApp {
     pub(crate) fn display_folder_browser(&mut self, root_ui: &mut egui::Ui) {
         let ctx = root_ui.ctx().clone();
         let ctx = &ctx;
+        let mut path_submitted = false;
         egui::CentralPanel::default().show(root_ui, |ui| {
             let row_width = ui.available_width();
             let spacing = ui.spacing().item_spacing.x;
@@ -300,6 +301,7 @@ impl CBZViewerApp {
                 );
                 let submit_path = path_response.lost_focus()
                     && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                path_submitted = submit_path;
                 if ui
                     .add_sized([52.0, 28.0], egui::Button::new("Go"))
                     .clicked()
@@ -354,7 +356,7 @@ impl CBZViewerApp {
                 .selected_entry
                 .min(entries.len().saturating_sub(1));
             let previous_selection = selected;
-            if !ctx.egui_wants_keyboard_input() {
+            if !path_submitted && !ctx.egui_wants_keyboard_input() {
                 use crate::controls::{ControlAction, pressed};
                 let (left, right, up, down, enter, back, escape) = (
                     pressed(ctx, ControlAction::Left),
