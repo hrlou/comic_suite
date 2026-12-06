@@ -3,6 +3,7 @@
 use crate::{
     config::AppConfig,
     modes::grid::{GridLayout, move_grid_selection, show_grid_rows_content, update_grid_zoom},
+    plugins::PluginMetadata,
     prelude::*,
 };
 use std::{
@@ -27,6 +28,7 @@ pub(crate) struct HomeMode {
     recent_cover_semaphore: Arc<tokio::sync::Semaphore>,
     cover_generation: Arc<AtomicU64>,
     focus: HomeFocus,
+    plugins: Vec<PluginMetadata>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,6 +49,7 @@ impl Default for HomeMode {
             recent_cover_semaphore: Arc::new(tokio::sync::Semaphore::new(3)),
             cover_generation: Arc::new(AtomicU64::new(0)),
             focus: HomeFocus::OpenComic,
+            plugins: Vec::new(),
         }
     }
 }
@@ -58,9 +61,14 @@ pub(crate) enum HomeAction {
     BrowseFolders,
     OpenRecent(PathBuf),
     OpenBookmark(PathBuf),
+    OpenPlugin(usize),
 }
 
 impl HomeMode {
+    pub(crate) fn set_plugins(&mut self, plugins: Vec<PluginMetadata>) {
+        self.plugins = plugins;
+    }
+
     pub(crate) fn show(
         &mut self,
         root_ui: &mut egui::Ui,
@@ -188,6 +196,22 @@ impl HomeMode {
                 .id_salt("home_collections")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    if !self.plugins.is_empty() {
+                        ui.add_space(12.0);
+                        ui.separator();
+                        ui.heading("Plugins");
+                        ui.horizontal_wrapped(|ui| {
+                            for (index, plugin) in self.plugins.iter().enumerate() {
+                                if ui
+                                    .button(format!("{}\nv{}", plugin.name, plugin.version))
+                                    .clicked()
+                                {
+                                    action = HomeAction::OpenPlugin(index);
+                                }
+                            }
+                        });
+                    }
+
                     if !bookmark_paths.is_empty() {
                         ui.add_space(12.0);
                         ui.separator();

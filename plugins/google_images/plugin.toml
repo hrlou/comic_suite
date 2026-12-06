@@ -1,0 +1,7 @@
+[plugin]
+name = "Google Images"
+version = "0.1.0"
+entry_point = "plugin.lua"
+homepage = "https://images.google.com/"
+# Add an icon.png beside this file and uncomment the next line.
+# icon = "icon.png"

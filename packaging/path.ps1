@@ -30,6 +30,15 @@ if ($MyInvocation.InvocationName -eq '.') {
 }
 
 try {
+    if ($Action -eq 'Install') {
+        $bundledPlugins = Join-Path $InstallDir 'plugins'
+        if (Test-Path -LiteralPath $bundledPlugins) {
+            $pluginDirectory = Join-Path $env:APPDATA 'comic-suite\Comic Suite\plugins'
+            New-Item -ItemType Directory -Force -Path $pluginDirectory | Out-Null
+            Copy-Item -Path (Join-Path $bundledPlugins '*') -Destination $pluginDirectory -Recurse -Force
+        }
+    }
+
     $envKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
     if ($null -eq $envKey) {
         throw 'Cannot open the user environment registry key.'

@@ -116,7 +116,8 @@ impl eframe::App for CBZViewerApp {
                 ReaderMode::ImageView
                 | ReaderMode::ThumbnailGrid
                 | ReaderMode::ComicEditor
-                | ReaderMode::Settings => {}
+                | ReaderMode::Settings
+                | ReaderMode::PluginSearch => {}
             }
             self.last_displayed_mode = self.mode;
         }
@@ -133,7 +134,9 @@ impl eframe::App for CBZViewerApp {
             self.display_folder_browser(ui);
         } else if self.mode == ReaderMode::ComicEditor {
             self.display_manifest_editor(ui);
-        } else if self.total_pages > 0 && self.mode != ReaderMode::Home {
+        } else if self.mode == ReaderMode::PluginSearch
+            || (self.total_pages > 0 && self.mode != ReaderMode::Home)
+        {
             self.show_reader_mode(ui);
         } else {
             self.display_main_empty(ui);

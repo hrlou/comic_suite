@@ -1,0 +1,5 @@
+[plugin]
+name = "Flags Test"
+version = "0.1.0"
+entry_point = "plugin.lua"
+homepage = "https://commons.wikimedia.org/"

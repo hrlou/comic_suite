@@ -15,6 +15,7 @@ mod error;
 mod image_adjustments;
 mod macros;
 mod modes;
+pub mod plugins;
 mod prelude;
 mod ui;
 

@@ -88,6 +88,7 @@ fn installer_resources(
         (root.join("README.md"), "README.md"),
         (root.join("LICENSE.md"), "LICENSE.md"),
         (root.join("docs"), "docs"),
+        (root.join("plugins"), "plugins"),
     ]
     .into_iter()
     .map(|(src, target)| cargo_packager::config::Resource::Mapped {
@@ -148,6 +149,7 @@ mod tests {
             "comic_explorer_thumbnail.dll",
             "comic-suite-thumbnail.ps1",
             "comic-suite-path.ps1",
+            "plugins",
         ] {
             assert!(targets.contains(&std::path::Path::new(expected)));
         }

@@ -12,9 +12,10 @@ mod move_comic;
 mod runtime;
 
 use crate::modes::{
-    FolderBrowserMode, HomeMode, ImageViewMode, ModeAction, ReaderMode, ThumbnailMode,
-    home_mode::HomeAction,
+    FolderBrowserMode, HomeMode, ImageViewMode, ModeAction, PluginSearchAction, PluginSearchMode,
+    ReaderMode, ThumbnailMode, home_mode::HomeAction,
 };
+use crate::plugins::PluginManager;
 use crate::prelude::*;
 
 struct ComicExportProgress {
@@ -89,6 +90,8 @@ pub struct CBZViewerApp {
     pub(crate) show_about: bool,
     pub(crate) config: AppConfig,
     pub(crate) home_mode: HomeMode,
+    plugin_manager: Option<PluginManager>,
+    plugin_search: Option<PluginSearchMode>,
     pub(crate) on_goto_page: bool,
     pub(crate) on_new_comic: bool,
     pub(crate) on_open_comic: bool,
@@ -143,6 +146,8 @@ impl Default for CBZViewerApp {
             show_about: false,
             config: AppConfig::default(),
             home_mode: HomeMode::default(),
+            plugin_manager: None,
+            plugin_search: None,
             on_goto_page: false,
             on_new_comic: false,
             on_open_comic: false,
@@ -289,6 +294,10 @@ impl CBZViewerApp {
                 .as_deref()
                 .map(std::path::Path::new),
         );
+        if let Ok(plugin_manager) = PluginManager::load() {
+            app.home_mode.set_plugins(plugin_manager.plugins().to_vec());
+            app.plugin_manager = Some(plugin_manager);
+        }
         if let Some(path) = path {
             app.new_page = Some(path);
         }
@@ -304,6 +313,34 @@ impl CBZViewerApp {
     pub(crate) fn show_reader_mode(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
+        if self.mode == ReaderMode::PluginSearch {
+            if let Some(plugin_search) = &mut self.plugin_search {
+                match plugin_search.show(ui, ctx) {
+                    PluginSearchAction::None => {}
+                    PluginSearchAction::Back => {
+                        self.plugin_search = None;
+                        self.mode = ReaderMode::Home;
+                    }
+                    PluginSearchAction::Open { plugin, result } => {
+                        match crate::plugins::materialize_result(&plugin, &result) {
+                            Ok(path) => {
+                                self.new_page = Some(path);
+                                self.plugin_search = None;
+                                self.mode = ReaderMode::ImageView;
+                            }
+                            Err(error) => {
+                                if let Ok(mut logger) = self.ui_logger.lock() {
+                                    logger.error(error, None);
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                self.mode = ReaderMode::Home;
+            }
+            return;
+        }
         if self.return_from_inspection_on_back(ctx) {
             self.display_manifest_editor(ui);
             return;
@@ -319,6 +356,15 @@ impl CBZViewerApp {
                 HomeAction::BrowseFolders => self.mode = ReaderMode::FolderBrowser,
                 HomeAction::OpenRecent(path) => self.new_page = Some(path),
                 HomeAction::OpenBookmark(path) => self.open_bookmark_path(path),
+                HomeAction::OpenPlugin(index) => {
+                    if let Some(plugin_manager) = &self.plugin_manager
+                        && let Some(plugin) = plugin_manager.plugins().get(index).cloned()
+                    {
+                        self.plugin_search =
+                            Some(PluginSearchMode::new(plugin, plugin_manager.clone()));
+                        self.mode = ReaderMode::PluginSearch;
+                    }
+                }
             }
             return;
         }
@@ -365,6 +411,7 @@ impl CBZViewerApp {
             ReaderMode::FolderBrowser => ModeAction::None,
             ReaderMode::ComicEditor => ModeAction::None,
             ReaderMode::Settings => ModeAction::None,
+            ReaderMode::PluginSearch => ModeAction::None,
         };
 
         match action {

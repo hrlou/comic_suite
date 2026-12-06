@@ -1,9 +1,91 @@
 # Plugins
 
-Plugins should be Lua (or a better suited scripting language) scripts, that can hijack the functionality of the browser.
-Providing a search bar, and a list of "comics" (being either single images or full comics) based on the search.
-These will mostly be full webcomics, when bookmarked these comics should be able to be stored automatically in a folder inside the %APPDATA% folder of the application
-Plugins should also be stored in there
+Comic Suite plugins are installed per user and are discovered from:
 
-Plugins should appear on the homescreen if installed underneath the first 3 big options as there own menu
-They should provide their own icons, names, and versions
+```text
+%APPDATA%\Roaming\comic-suite\Comic Suite\plugins
+```
+
+Each plugin lives in its own directory:
+
+```text
+plugins/
+  google_images/
+	plugin.toml
+	plugin.lua
+	icon.png       # optional
+```
+
+The metadata file uses this format:
+
+```toml
+[plugin]
+name = "Google Images"
+version = "0.1.0"
+entry_point = "plugin.lua"
+icon = "icon.png"
+homepage = "https://images.google.com/"
+```
+
+Entry points and icons must stay inside the plugin directory. The reader validates
+the metadata and refuses missing or unsafe paths.
+
+## Search contract
+
+The planned Lua host will expose network access through a restricted host API.
+Plugins will not receive arbitrary filesystem or process access. A plugin search
+function returns normalized image or comic records:
+
+```lua
+function search(query)
+	local html = http_get("https://example.test/search?q=" .. html_escape(query))
+	local results = {}
+
+	for title, image_url, comic_url in extract_results(html) do
+		table.insert(results, {
+			title = title,
+			image_url = image_url,
+			comic_url = comic_url,
+			kind = "image", -- "image" or "comic"
+		})
+	end
+
+	return { results = results }
+end
+```
+
+For a multi-page comic, include a `pages` array. The first page may also be
+used as `image_url` for previews:
+
+```lua
+table.insert(results, {
+	title = "Flags",
+	image_url = pages[1],
+	pages = pages,
+	kind = "comic",
+})
+```
+
+The host will display each plugin on the Home screen with its name, version,
+and optional icon. Selecting a plugin will open its search view. Search results
+can represent single images or complete webcomics.
+
+## Bookmarks
+
+Bookmarked plugin results will be copied or downloaded into an application-owned
+directory under:
+
+```text
+%APPDATA%\Roaming\comic-suite\Comic Suite\plugin-bookmarks\<plugin-name>
+```
+
+The saved item will retain its source URL and plugin name so it can be refreshed
+or opened again later. Plugin bookmarks will not silently overwrite ordinary
+reader bookmarks.
+
+## Example
+
+See [docs/examples/plugins/google_images](examples/plugins/google_images) for a
+Google Images plugin example. It demonstrates the search result contract, but
+the Lua runtime and Home-screen search view are still being implemented.
+
