@@ -283,7 +283,9 @@ pub async fn load_image_async(
     let archive_clone = archive.clone();
     let read_filename = filename.clone();
     let buf: Vec<u8> = match tokio::task::spawn_blocking(move || {
-        let mut archive = archive_clone.lock().unwrap();
+        let mut archive = archive_clone
+            .lock()
+            .map_err(|_| comic_archive::error::ArchiveError::Other("Comic archive was poisoned.".to_string()))?;
         archive.backend.read_image_by_name_sync(&read_filename)
     })
     .await
