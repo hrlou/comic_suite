@@ -214,8 +214,19 @@ struct LoadingPageGuard {
 
 impl Drop for LoadingPageGuard {
     fn drop(&mut self) {
-        self.loading_pages.lock().unwrap().remove(&self.page);
+        if let Ok(mut loading_pages) = self.loading_pages.lock() {
+            loading_pages.remove(&self.page);
+        }
         self.ctx.request_repaint();
+    }
+}
+
+fn mark_failed_page(
+    failed_pages: &Arc<Mutex<std::collections::HashMap<usize, Instant>>>,
+    page: usize,
+) {
+    if let Ok(mut failed_pages) = failed_pages.lock() {
+        failed_pages.insert(page, Instant::now() + Duration::from_secs(10));
     }
 }
 
@@ -231,15 +242,19 @@ pub async fn load_image_async(
 ) -> Result<(), AppError> {
     if failed_pages
         .lock()
-        .unwrap()
-        .get(&page)
-        .is_some_and(|retry_after| Instant::now() < *retry_after)
+        .ok()
+        .and_then(|failed_pages| failed_pages.get(&page).copied())
+        .is_some_and(|retry_after| Instant::now() < retry_after)
     {
         return Ok(());
     }
 
     {
-        let mut loading = loading_pages.lock().unwrap();
+        let Ok(mut loading) = loading_pages.lock() else {
+            return Err(AppError::Other(
+                "Image loading state was poisoned.".to_string(),
+            ));
+        };
         if loading.contains(&page) {
             return Ok(());
         }
@@ -251,7 +266,11 @@ pub async fn load_image_async(
         ctx: ctx.clone(),
     };
 
-    if image_lru.lock().unwrap().get(&page).is_some() {
+    let image_cached = match image_lru.lock() {
+        Ok(mut image_lru) => image_lru.get(&page).is_some(),
+        Err(_) => return Err(AppError::Other("Image cache was poisoned.".to_string())),
+    };
+    if image_cached {
         return Ok(());
     }
 
@@ -272,10 +291,7 @@ pub async fn load_image_async(
         Ok(Ok(data)) => data,
         Ok(Err(e)) => {
             warn!("Failed to read page {} ({filename}): {e}", page + 1);
-            failed_pages
-                .lock()
-                .unwrap()
-                .insert(page, Instant::now() + Duration::from_secs(10));
+            mark_failed_page(&failed_pages, page);
             return Err(e.into());
         }
         Err(e) => {
@@ -283,10 +299,7 @@ pub async fn load_image_async(
                 "Failed to start image read for page {} ({filename}): {e}",
                 page + 1
             );
-            failed_pages
-                .lock()
-                .unwrap()
-                .insert(page, Instant::now() + Duration::from_secs(10));
+            mark_failed_page(&failed_pages, page);
             return Err(AppError::Other(e.to_string()));
         }
     };
@@ -311,10 +324,7 @@ pub async fn load_image_async(
         Ok(Ok(())) => debug!("Loaded image page {} into LRU cache", page),
         Ok(Err(error)) => {
             warn!("Failed to decode page {} ({filename}): {error}", page + 1);
-            failed_pages
-                .lock()
-                .unwrap()
-                .insert(page, Instant::now() + Duration::from_secs(10));
+            mark_failed_page(&failed_pages, page);
             return Err(error.into());
         }
         Err(error) => {
@@ -322,14 +332,13 @@ pub async fn load_image_async(
                 "Image decoding task failed for page {} ({filename}): {error}",
                 page + 1
             );
-            failed_pages
-                .lock()
-                .unwrap()
-                .insert(page, Instant::now() + Duration::from_secs(10));
+            mark_failed_page(&failed_pages, page);
             return Err(AppError::Other(error.to_string()));
         }
     }
-    failed_pages.lock().unwrap().remove(&page);
+    if let Ok(mut failed_pages) = failed_pages.lock() {
+        failed_pages.remove(&page);
+    }
 
     Ok(())
 }
