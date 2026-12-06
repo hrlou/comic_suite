@@ -172,7 +172,15 @@ impl CBZViewerApp {
 
                     // Lock the archive, extract what is needed, and drop the guard before await
                     let image_data = {
-                        let mut archive_guard = archive_clone.lock().unwrap();
+                        let Ok(mut archive_guard) = archive_clone.lock() else {
+                            if let Ok(mut logger) = ui_logger.lock() {
+                                logger.error(
+                                    "Comic archive lock was poisoned while saving the page.",
+                                    None,
+                                );
+                            }
+                            return;
+                        };
                         let filename_owned = filename_clone.clone();
                         futures::executor::block_on(
                             archive_guard.read_image_by_name(&filename_owned),
@@ -188,7 +196,15 @@ impl CBZViewerApp {
                                 filenames.as_ref().and_then(|pages| pages.get(second_page))
                             {
                                 let second_data = {
-                                    let mut archive_guard = archive_clone.lock().unwrap();
+                                    let Ok(mut archive_guard) = archive_clone.lock() else {
+                                        if let Ok(mut logger) = ui_logger.lock() {
+                                            logger.error(
+                                                "Comic archive lock was poisoned while saving the spread.",
+                                                None,
+                                            );
+                                        }
+                                        return;
+                                    };
                                     futures::executor::block_on(
                                         archive_guard.read_image_by_name(second_filename),
                                     )

@@ -285,12 +285,19 @@ impl CBZViewerApp {
     }
 
     fn needs_page_load(&self, page: usize, now: Instant) -> bool {
-        self.image_lru.lock().unwrap().peek(&page).is_none()
-            && !self.loading_pages.lock().unwrap().contains(&page)
-            && !self
-                .failed_pages
-                .lock()
-                .unwrap()
+        let Ok(image_lru) = self.image_lru.try_lock() else {
+            return false;
+        };
+        let Ok(loading_pages) = self.loading_pages.try_lock() else {
+            return false;
+        };
+        let Ok(failed_pages) = self.failed_pages.try_lock() else {
+            return false;
+        };
+
+        image_lru.peek(&page).is_none()
+            && !loading_pages.contains(&page)
+            && !failed_pages
                 .get(&page)
                 .is_some_and(|retry_after| now < *retry_after)
     }
