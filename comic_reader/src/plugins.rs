@@ -7,6 +7,7 @@ use std::{
     fs,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
+    process::Command,
 };
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -232,10 +233,33 @@ impl PluginManager {
         let html_escape = lua
             .create_function(|_, value: String| Ok(percent_encode(&value)))
             .map_err(|error| format!("Could not register html_escape: {error}"))?;
+        let gallery_dl_search = lua
+            .create_function(|_, query: String| {
+                let executable = if cfg!(windows) {
+                    "gallery-dl.exe"
+                } else {
+                    "gallery-dl"
+                };
+                let output = Command::new(executable)
+                    .arg("-G")
+                    .arg(&query)
+                    .output()
+                    .map_err(mlua::Error::external)?;
+                if !output.status.success() {
+                    return Err(mlua::Error::external(format!(
+                        "{executable} exited with {}: {}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    )));
+                }
+                String::from_utf8(output.stdout).map_err(mlua::Error::external)
+            })
+            .map_err(|error| format!("Could not register gallery_dl_search: {error}"))?;
         let globals = lua.globals();
         globals
             .set("http_get", http_get)
             .and_then(|_| globals.set("html_escape", html_escape))
+            .and_then(|_| globals.set("gallery_dl_search", gallery_dl_search))
             .map_err(|error| format!("Could not initialize plugin API: {error}"))?;
         lua.load(&script)
             .exec()
@@ -313,7 +337,7 @@ fn percent_encode(value: &str) -> String {
 
 pub fn plugin_directory() -> Result<PathBuf, String> {
     directories::ProjectDirs::from("com", "comic-suite", "Comic Suite")
-        .map(|dirs| dirs.data_dir().join("plugins"))
+        .and_then(|dirs| dirs.data_dir().parent().map(|path| path.join("plugins")))
         .ok_or_else(|| "Unable to determine the plugin directory".to_string())
 }
 

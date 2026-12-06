@@ -53,9 +53,16 @@ impl PluginSearchMode {
     }
 
     pub(crate) fn show(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> PluginSearchAction {
+        let mut action = PluginSearchAction::None;
         if let Some(receiver) = &self.pending {
             match receiver.try_recv() {
                 Ok(Ok(results)) => {
+                    if results.len() == 1 {
+                        action = PluginSearchAction::Open {
+                            plugin: self.plugin.clone(),
+                            result: results[0].clone(),
+                        };
+                    }
                     self.results = results;
                     self.pending = None;
                 }
@@ -71,7 +78,6 @@ impl PluginSearchMode {
             }
         }
 
-        let mut action = PluginSearchAction::None;
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 if ui.button("Back").clicked() {
