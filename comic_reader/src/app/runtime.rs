@@ -307,7 +307,7 @@ impl CBZViewerApp {
             });
             tokio::spawn(async move {
                 let result = worker.await.unwrap_or_else(|error| {
-                    Err(AppError::Other(format!(
+                    Err(AppError::TaskFailed(format!(
                         "Archive loading task failed: {error}"
                     )))
                 });
@@ -327,7 +327,7 @@ impl CBZViewerApp {
         let result = match pending.receiver.try_recv() {
             Ok(result) => result,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(AppError::Other(
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err(AppError::TaskFailed(
                 "Archive loading task stopped unexpectedly".into(),
             )),
         };

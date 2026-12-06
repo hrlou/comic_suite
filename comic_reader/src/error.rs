@@ -26,6 +26,16 @@ pub enum AppError {
     UnsupportedArchive,
     #[error("Network error: {0}")]
     NetworkError(String),
+    #[error("Shared resource was poisoned: {0}")]
+    PoisonedResource(String),
+    #[error("Background task failed: {0}")]
+    TaskFailed(String),
+    #[error("Invalid application state: {0}")]
+    InvalidState(String),
+    #[error("Invalid input: {0}")]
+    InvalidInput(String),
+    #[error("Serialization error: {0}")]
+    Serialization(String),
     #[error("Other error: {0}")]
     Other(String),
 }
@@ -42,6 +52,10 @@ impl From<ArchiveError> for AppError {
             ArchiveError::Other(e) => AppError::Other(e),
             ArchiveError::Zip(e) => AppError::Zip(e),
             ArchiveError::ImageProcessingError(e) => AppError::ImageProcessingError(e),
+            ArchiveError::PoisonedResource(e) => AppError::PoisonedResource(e),
+            ArchiveError::TaskFailed(e) => AppError::TaskFailed(e),
+            ArchiveError::InvalidState(e) => AppError::InvalidState(e),
+            ArchiveError::Serialization(e) => AppError::Serialization(e),
             _ => AppError::Other("Unknown archive error".to_string()),
         }
     }

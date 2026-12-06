@@ -38,6 +38,18 @@ pub enum ArchiveError {
     /// Underlying standard I/O operation failed.
     #[error("Internal IO error: {0}")]
     Io(#[from] std::io::Error),
+    /// A shared archive resource could not be accessed safely.
+    #[error("Shared resource was poisoned: {0}")]
+    PoisonedResource(String),
+    /// A background archive task failed.
+    #[error("Background task failed: {0}")]
+    TaskFailed(String),
+    /// An archive operation received invalid state or input.
+    #[error("Invalid archive state: {0}")]
+    InvalidState(String),
+    /// Archive metadata or manifest serialization failed.
+    #[error("Serialization error: {0}")]
+    Serialization(String),
     /// Backend-specific failure without a more specific variant.
     #[error("Other error: {0}")]
     Other(String),

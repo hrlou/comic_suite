@@ -251,9 +251,7 @@ pub async fn load_image_async(
 
     {
         let Ok(mut loading) = loading_pages.lock() else {
-            return Err(AppError::Other(
-                "Image loading state was poisoned.".to_string(),
-            ));
+            return Err(AppError::PoisonedResource("image loading state".to_string()));
         };
         if loading.contains(&page) {
             return Ok(());
@@ -268,7 +266,7 @@ pub async fn load_image_async(
 
     let image_cached = match image_lru.lock() {
         Ok(mut image_lru) => image_lru.get(&page).is_some(),
-        Err(_) => return Err(AppError::Other("Image cache was poisoned.".to_string())),
+        Err(_) => return Err(AppError::PoisonedResource("image cache".to_string())),
     };
     if image_cached {
         return Ok(());
@@ -285,7 +283,9 @@ pub async fn load_image_async(
     let buf: Vec<u8> = match tokio::task::spawn_blocking(move || {
         let mut archive = archive_clone
             .lock()
-            .map_err(|_| comic_archive::error::ArchiveError::Other("Comic archive was poisoned.".to_string()))?;
+            .map_err(|_| {
+                comic_archive::error::ArchiveError::PoisonedResource("comic archive".to_string())
+            })?;
         archive.backend.read_image_by_name_sync(&read_filename)
     })
     .await
@@ -302,7 +302,7 @@ pub async fn load_image_async(
                 page + 1
             );
             mark_failed_page(&failed_pages, page);
-            return Err(AppError::Other(e.to_string()));
+            return Err(AppError::TaskFailed(e.to_string()));
         }
     };
 
@@ -335,7 +335,7 @@ pub async fn load_image_async(
                 page + 1
             );
             mark_failed_page(&failed_pages, page);
-            return Err(AppError::Other(error.to_string()));
+            return Err(AppError::TaskFailed(error.to_string()));
         }
     }
     if let Ok(mut failed_pages) = failed_pages.lock() {

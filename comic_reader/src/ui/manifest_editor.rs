@@ -327,7 +327,7 @@ impl<'a> ManifestEditor<'a> {
         });
         if open_manifest_text_editor {
             self.state.manifest_text = toml::to_string_pretty(manifest).map_err(|error| {
-                AppError::Other(format!("Could not serialize the comic manifest: {error}"))
+                AppError::Serialization(format!("Could not serialize the comic manifest: {error}"))
             })?;
             self.state.manifest_text_error = None;
             self.state.manifest_text_editor_open = true;
@@ -1096,9 +1096,9 @@ impl<'a> ManifestEditor<'a> {
                         self.state
                             .previews
                             .lock()
-                            .map_err(|_| {
-                                AppError::Other("Page preview cache was poisoned".to_string())
-                            })?
+                                .map_err(|_| {
+                                    AppError::PoisonedResource("page preview cache".to_string())
+                                })?
                             .pop(&source);
                         self.state.dirty = true;
                     }
@@ -1322,7 +1322,7 @@ impl<'a> ManifestEditor<'a> {
                         .previews
                         .lock()
                         .map_err(|_| {
-                            AppError::Other("Page preview cache was poisoned".to_string())
+                            AppError::PoisonedResource("page preview cache".to_string())
                         })?
                         .pop(&source);
                     ui.ctx().request_repaint();
@@ -1485,7 +1485,7 @@ impl<'a> ManifestEditor<'a> {
             self.state
                 .previews
                 .lock()
-                .map_err(|_| AppError::Other("Page preview cache was poisoned".to_string()))?
+                .map_err(|_| AppError::PoisonedResource("page preview cache".to_string()))?
                 .pop(&source);
         }
 
@@ -1574,7 +1574,7 @@ async fn stage_page_rename(
     pending_removed_assets: &mut Vec<String>,
 ) -> Result<String, AppError> {
     if crate::prelude::is_remote_source(source) {
-        return Err(AppError::Other(
+        return Err(AppError::InvalidInput(
             "URL-backed pages cannot be renamed as files.".into(),
         ));
     }
@@ -1584,7 +1584,7 @@ async fn stage_page_rename(
         || name.contains(['/', '\\'])
         || name.trim() != name
     {
-        return Err(AppError::Other(
+        return Err(AppError::InvalidInput(
             "Enter a valid filename without a directory path.".into(),
         ));
     }
@@ -1597,7 +1597,7 @@ async fn stage_page_rename(
         .and_then(|ext| ext.to_str());
     if !matches!((old_extension, new_extension), (Some(old), Some(new)) if old.eq_ignore_ascii_case(new))
     {
-        return Err(AppError::Other(
+        return Err(AppError::InvalidInput(
             "Keep the original image file extension.".into(),
         ));
     }
@@ -1605,13 +1605,13 @@ async fn stage_page_rename(
         .rsplit_once('/')
         .map_or_else(|| name.to_owned(), |(parent, _)| format!("{parent}/{name}"));
     if target.eq_ignore_ascii_case(source) {
-        return Err(AppError::Other("Choose a different filename.".into()));
+        return Err(AppError::InvalidInput("Choose a different filename.".into()));
     }
     let index = manifest
         .pages
         .iter()
         .position(|page| page.filename == source)
-        .ok_or_else(|| AppError::Other("The page is no longer in the comic.".into()))?;
+        .ok_or_else(|| AppError::InvalidState("The page is no longer in the comic.".into()))?;
     if manifest
         .pages
         .iter()
@@ -1623,13 +1623,13 @@ async fn stage_page_rename(
             .any(|existing| existing.eq_ignore_ascii_case(&target))
         || archive.read_archive_asset_sync(&target)?.is_some()
     {
-        return Err(AppError::Other(
+        return Err(AppError::InvalidInput(
             "A file with that name already exists.".into(),
         ));
     }
     let bytes = archive
         .read_archive_asset_sync(source)?
-        .ok_or_else(|| AppError::Other(format!("Could not find page file {source}.")))?;
+        .ok_or_else(|| AppError::InvalidState(format!("Could not find page file {source}.")))?;
     archive.write_archive_asset(&target, &bytes).await?;
     manifest.pages[index].filename = target.clone();
     staged_assets.push(target.clone());
