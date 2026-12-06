@@ -113,6 +113,16 @@ impl CBZViewerApp {
         archive: ImageArchive,
         filenames: Vec<String>,
     ) {
+        self.apply_loaded_file_with_save(path, archive, filenames, AppConfig::save);
+    }
+
+    pub(super) fn apply_loaded_file_with_save(
+        &mut self,
+        path: PathBuf,
+        archive: ImageArchive,
+        filenames: Vec<String>,
+        save_config: impl FnOnce(&AppConfig) -> Result<(), String>,
+    ) {
         let requested_mode = self.mode;
         let plugin_manager = self.plugin_manager.clone();
         let plugin_search = self.plugin_search.take();
@@ -127,6 +137,9 @@ impl CBZViewerApp {
         new_self.plugin_manager = plugin_manager;
         new_self.plugin_search = plugin_search;
         new_self.plugin_result_active = plugin_result_active;
+        new_self.comic_export_progress = self.comic_export_progress.take();
+        new_self.comic_export_queue = std::mem::take(&mut self.comic_export_queue);
+        new_self.comic_export_results = std::mem::take(&mut self.comic_export_results);
         new_self.home_mode.clear_memory_cache();
         new_self.folder_browser = self.folder_browser.clone();
         new_self.show_about = self.show_about;
@@ -188,7 +201,7 @@ impl CBZViewerApp {
             crate::modes::ReaderMode::ImageView
         };
         new_self.config.record_recent_comic(&path);
-        if let Err(error) = new_self.config.save() {
+        if let Err(error) = save_config(&new_self.config) {
             if let Ok(mut logger) = new_self.ui_logger.lock() {
                 logger.warn(
                     format!("Comic opened but recent list could not be saved: {error}"),

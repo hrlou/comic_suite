@@ -19,6 +19,7 @@ use crate::plugins::PluginManager;
 use crate::prelude::*;
 
 struct ComicExportProgress {
+    output_path: PathBuf,
     completed_pages: usize,
     total_pages: usize,
     current_page: Option<usize>,
@@ -27,6 +28,14 @@ struct ComicExportProgress {
     result: Option<Result<(), String>>,
     conversion: Option<ConversionCompletion>,
     conversion_followup_processed: bool,
+}
+
+struct ComicExportJob {
+    archive: Arc<Mutex<ImageArchive>>,
+    filenames: Arc<Vec<String>>,
+    spread_settings: export::SpreadExportSettings,
+    output_path: PathBuf,
+    has_remote_pages: bool,
 }
 
 #[derive(Clone)]
@@ -103,6 +112,8 @@ pub struct CBZViewerApp {
     pending_comic_move: Option<PendingComicMove>,
     move_reload: Option<MoveReload>,
     comic_export_progress: Option<Arc<Mutex<ComicExportProgress>>>,
+    comic_export_queue: std::collections::VecDeque<ComicExportJob>,
+    comic_export_results: Vec<(PathBuf, Result<(), String>)>,
     pub(crate) has_remote_pages: bool,
     pub(crate) total_pages: usize,
     pub(crate) new_page: Option<PathBuf>,
@@ -160,6 +171,8 @@ impl Default for CBZViewerApp {
             pending_comic_move: None,
             move_reload: None,
             comic_export_progress: None,
+            comic_export_queue: std::collections::VecDeque::new(),
+            comic_export_results: Vec::new(),
             has_remote_pages: false,
             total_pages: 0,
             new_page: None,
@@ -203,13 +216,14 @@ impl CBZViewerApp {
         self.archive.is_some()
             && self.filenames.is_some()
             && !self.archive_loading()
-            && self.comic_export_progress.is_none()
             && !self.manifest_editor_state.has_open_dialog()
             && self.mode != ReaderMode::Settings
     }
 
     pub(crate) fn can_move_comic(&self) -> bool {
         self.can_export_comic()
+            && self.comic_export_progress.is_none()
+            && self.comic_export_queue.is_empty()
             && !self.manifest_editor_state.has_unsaved_changes()
             && self
                 .archive_path

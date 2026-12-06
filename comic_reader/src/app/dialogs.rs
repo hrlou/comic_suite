@@ -32,6 +32,7 @@ impl CBZViewerApp {
         let result = progress.result.clone();
         let conversion = progress.conversion.clone();
         let followup_processed = progress.conversion_followup_processed;
+        let output_path = progress.output_path.clone();
         drop(progress);
 
         if result.as_ref().is_some_and(Result::is_ok)
@@ -80,10 +81,22 @@ impl CBZViewerApp {
             }
         }
 
+        if let Some(result) = result.as_ref()
+            && !self.comic_export_queue.is_empty()
+        {
+            self.comic_export_results
+                .push((output_path, result.clone()));
+            self.comic_export_progress = None;
+            self.start_next_comic_export(ctx);
+            ctx.request_repaint();
+            return;
+        }
+
         let mut open = true;
         let mut close_requested = false;
         let is_conversion = conversion.is_some();
         let draw_contents = |ui: &mut Ui| {
+            ui.label(format!("Current: {}", output_path.display()));
             let fraction = if total_pages == 0 {
                 0.0
             } else {
@@ -106,6 +119,29 @@ impl CBZViewerApp {
             }
             if has_remote_pages {
                 ui.label(format!("Network usage: {}", format_bytes(network_bytes)));
+            }
+            if !self.comic_export_queue.is_empty() || !self.comic_export_results.is_empty() {
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height(180.0)
+                    .show(ui, |ui| {
+                        if !self.comic_export_queue.is_empty() {
+                            ui.label("Queued:");
+                            for job in &self.comic_export_queue {
+                                ui.label(job.output_path.display().to_string());
+                            }
+                        }
+                        for (path, result) in &self.comic_export_results {
+                            match result {
+                                Ok(()) => {
+                                    ui.label(format!("Completed: {}", path.display()));
+                                }
+                                Err(error) => {
+                                    ui.label(format!("Failed: {}: {error}", path.display()));
+                                }
+                            }
+                        }
+                    });
             }
             match &result {
                 Some(Ok(())) => {
@@ -141,7 +177,7 @@ impl CBZViewerApp {
         } else {
             "Export Comic"
         })
-        .collapsible(false)
+        .collapsible(true)
         .resizable(false);
         if result.is_some() {
             window.open(&mut open).show(ctx, draw_contents);
@@ -150,6 +186,7 @@ impl CBZViewerApp {
         }
         if result.is_some() && (!open || close_requested) {
             self.comic_export_progress = None;
+            self.comic_export_results.clear();
         }
     }
 

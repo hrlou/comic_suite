@@ -1,7 +1,7 @@
 //! Dispatches user actions from the UI to reader and archive operations.
 
 use super::export::{SpreadExportSettings, export_comic_as_cbz, prepare_page_export};
-use super::{CBZViewerApp, ComicExportProgress, ConversionCompletion};
+use super::{CBZViewerApp, ComicExportJob, ComicExportProgress, ConversionCompletion};
 use crate::prelude::*;
 
 #[cfg(test)]
@@ -9,6 +9,12 @@ mod tests;
 
 impl CBZViewerApp {
     pub(crate) fn start_cbz_conversion(&mut self, ctx: &Context) {
+        if self.comic_export_progress.is_some() || !self.comic_export_queue.is_empty() {
+            if let Ok(mut logger) = self.ui_logger.lock() {
+                logger.warn("Close the export queue before converting a comic", None);
+            }
+            return;
+        }
         let (Some(archive), Some(source_path), Some(filenames)) = (
             self.archive.clone(),
             self.archive_path.clone(),
@@ -22,6 +28,7 @@ impl CBZViewerApp {
         let output_path = default_cbz_output_path(&source_path);
         let delete_source = self.config.delete_source_after_conversion;
         let progress = Arc::new(Mutex::new(ComicExportProgress {
+            output_path: output_path.clone(),
             completed_pages: 0,
             total_pages: filenames.len(),
             current_page: None,
@@ -62,6 +69,79 @@ impl CBZViewerApp {
                 progress.result = Some(result);
             }
             ctx.request_repaint();
+        });
+    }
+
+    fn enqueue_comic_export(&mut self, job: ComicExportJob, ctx: &Context) {
+        let destination_in_use = self
+            .comic_export_queue
+            .iter()
+            .any(|queued| queued.output_path == job.output_path)
+            || self.comic_export_progress.as_ref().is_some_and(|progress| {
+                progress
+                    .lock()
+                    .map_or(true, |progress| progress.output_path == job.output_path)
+            });
+        if destination_in_use {
+            if let Ok(mut logger) = self.ui_logger.lock() {
+                logger.warn(
+                    format!(
+                        "An export to {} is already in the queue",
+                        job.output_path.display()
+                    ),
+                    None,
+                );
+            }
+            return;
+        }
+        self.comic_export_queue.push_back(job);
+        if self.comic_export_progress.is_none() {
+            self.start_next_comic_export(ctx);
+        }
+    }
+
+    pub(super) fn start_next_comic_export(&mut self, ctx: &Context) {
+        let Some(job) = self.comic_export_queue.pop_front() else {
+            return;
+        };
+        let progress = Arc::new(Mutex::new(ComicExportProgress {
+            output_path: job.output_path.clone(),
+            completed_pages: 0,
+            total_pages: job.filenames.len(),
+            current_page: None,
+            network_bytes: 0,
+            has_remote_pages: job.has_remote_pages,
+            result: None,
+            conversion: None,
+            conversion_followup_processed: false,
+        }));
+        self.comic_export_progress = Some(Arc::clone(&progress));
+        let ui_logger = self.ui_logger.clone();
+        let ctx = ctx.clone();
+        tokio::task::spawn_blocking(move || {
+            let result = export_comic_as_cbz(
+                &job.archive,
+                &job.filenames,
+                &job.spread_settings,
+                &job.output_path,
+                &progress,
+                job.has_remote_pages,
+                &ctx,
+            );
+            if let Ok(mut progress) = progress.lock() {
+                progress.current_page = None;
+                progress.result = Some(result.clone());
+            }
+            ctx.request_repaint();
+            if let Ok(mut logger) = ui_logger.lock() {
+                match result {
+                    Ok(()) => logger.info(
+                        format!("Saved comic as {}", job.output_path.display()),
+                        None,
+                    ),
+                    Err(error) => logger.error(format!("Failed to save comic: {error}"), None),
+                }
+            }
         });
     }
 
@@ -308,20 +388,6 @@ impl CBZViewerApp {
                 .set_file_name(&output_name)
                 .save_file()
             {
-                let ui_logger = self.ui_logger.clone();
-                let ctx = ctx.clone();
-                let progress = Arc::new(Mutex::new(ComicExportProgress {
-                    completed_pages: 0,
-                    total_pages: filenames.len(),
-                    current_page: None,
-                    network_bytes: 0,
-                    has_remote_pages: self.has_remote_pages,
-                    result: None,
-                    conversion: None,
-                    conversion_followup_processed: false,
-                }));
-                self.comic_export_progress = Some(Arc::clone(&progress));
-                let has_remote_pages = self.has_remote_pages;
                 let spread_settings = SpreadExportSettings {
                     dual_page_mode: self.image_view_mode.double_page_mode,
                     spread_mode: self.image_view_mode.spread_mode,
@@ -329,39 +395,16 @@ impl CBZViewerApp {
                     aligned_spreads: self.image_view_mode.aligned_spreads.clone(),
                     custom_spreads: self.image_view_mode.custom_spreads.clone(),
                 };
-                tokio::task::spawn_blocking(move || {
-                    let result = export_comic_as_cbz(
-                        &archive,
-                        &filenames,
-                        &spread_settings,
-                        &output_path,
-                        &progress,
-                        has_remote_pages,
-                        &ctx,
-                    );
-
-                    if let Ok(mut progress) = progress.lock() {
-                        progress.current_page = None;
-                        progress.result = Some(result.clone());
-                    }
-                    ctx.request_repaint();
-
-                    match result {
-                        Ok(()) => {
-                            if let Ok(mut logger) = ui_logger.lock() {
-                                logger.info(
-                                    format!("Saved comic as {}", output_path.display()),
-                                    None,
-                                );
-                            }
-                        }
-                        Err(error) => {
-                            if let Ok(mut logger) = ui_logger.lock() {
-                                logger.error(format!("Failed to save comic: {error}"), None);
-                            }
-                        }
-                    }
-                });
+                self.enqueue_comic_export(
+                    ComicExportJob {
+                        archive,
+                        filenames,
+                        spread_settings,
+                        output_path,
+                        has_remote_pages: self.has_remote_pages,
+                    },
+                    ctx,
+                );
             }
         }
     }
