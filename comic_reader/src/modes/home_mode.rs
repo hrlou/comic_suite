@@ -29,6 +29,7 @@ pub(crate) struct HomeMode {
     cover_generation: Arc<AtomicU64>,
     focus: HomeFocus,
     plugins: Vec<PluginMetadata>,
+    active_plugin: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -50,6 +51,7 @@ impl Default for HomeMode {
             cover_generation: Arc::new(AtomicU64::new(0)),
             focus: HomeFocus::OpenComic,
             plugins: Vec::new(),
+            active_plugin: None,
         }
     }
 }
@@ -67,6 +69,10 @@ pub(crate) enum HomeAction {
 impl HomeMode {
     pub(crate) fn set_plugins(&mut self, plugins: Vec<PluginMetadata>) {
         self.plugins = plugins;
+    }
+
+    pub(crate) fn set_active_plugin(&mut self, name: Option<String>) {
+        self.active_plugin = name;
     }
 
     pub(crate) fn show(
@@ -202,10 +208,12 @@ impl HomeMode {
                         ui.heading("Plugins");
                         ui.horizontal_wrapped(|ui| {
                             for plugin in &self.plugins {
-                                if ui
-                                    .button(format!("{}\nv{}", plugin.name, plugin.version))
-                                    .clicked()
-                                {
+                                let button = egui::Button::new(format!(
+                                    "{}\nv{}",
+                                    plugin.name, plugin.version
+                                ))
+                                .selected(self.active_plugin.as_deref() == Some(&plugin.name));
+                                if ui.add(button).clicked() {
                                     action = HomeAction::OpenPlugin(plugin.clone());
                                 }
                             }

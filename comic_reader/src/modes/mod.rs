@@ -31,8 +31,8 @@ pub(crate) enum ReaderMode {
     ComicEditor,
     /// Application settings and keyboard bindings.
     Settings,
-    /// Search an installed content plugin.
-    PluginSearch,
+    /// Active installed content plugin mode.
+    Plugin,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

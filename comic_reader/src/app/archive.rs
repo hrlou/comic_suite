@@ -113,6 +113,10 @@ impl CBZViewerApp {
         archive: ImageArchive,
         filenames: Vec<String>,
     ) {
+        let requested_mode = self.mode;
+        let plugin_manager = self.plugin_manager.clone();
+        let plugin_search = self.plugin_search.take();
+        let plugin_result_active = self.plugin_result_active;
         // Reset self to default values, but keep the logger and context if needed
         let mut new_self = Self::default();
 
@@ -120,6 +124,9 @@ impl CBZViewerApp {
         new_self.ui_logger = Arc::clone(&self.ui_logger);
         new_self.config = self.config.clone();
         new_self.home_mode = self.home_mode.clone();
+        new_self.plugin_manager = plugin_manager;
+        new_self.plugin_search = plugin_search;
+        new_self.plugin_result_active = plugin_result_active;
         new_self.home_mode.clear_memory_cache();
         new_self.folder_browser = self.folder_browser.clone();
         new_self.show_about = self.show_about;
@@ -173,6 +180,10 @@ impl CBZViewerApp {
         new_self.mode = if new_self.open_editor_on_load {
             new_self.open_editor_on_load = false;
             crate::modes::ReaderMode::ComicEditor
+        } else if requested_mode == crate::modes::ReaderMode::ThumbnailGrid
+            && new_self.plugin_result_active
+        {
+            crate::modes::ReaderMode::ThumbnailGrid
         } else {
             crate::modes::ReaderMode::ImageView
         };

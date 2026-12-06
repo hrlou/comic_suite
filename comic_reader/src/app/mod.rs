@@ -92,6 +92,7 @@ pub struct CBZViewerApp {
     pub(crate) home_mode: HomeMode,
     plugin_manager: Option<PluginManager>,
     plugin_search: Option<PluginSearchMode>,
+    plugin_result_active: bool,
     pub(crate) on_goto_page: bool,
     pub(crate) on_new_comic: bool,
     pub(crate) on_open_comic: bool,
@@ -148,6 +149,7 @@ impl Default for CBZViewerApp {
             home_mode: HomeMode::default(),
             plugin_manager: None,
             plugin_search: None,
+            plugin_result_active: false,
             on_goto_page: false,
             on_new_comic: false,
             on_open_comic: false,
@@ -310,23 +312,28 @@ impl CBZViewerApp {
         Ok(app)
     }
 
+    pub(crate) fn plugin_mode_available(&self) -> bool {
+        self.plugin_search.is_some()
+    }
+
     pub(crate) fn show_reader_mode(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let ctx = &ctx;
-        if self.mode == ReaderMode::PluginSearch {
+        if self.mode == ReaderMode::Plugin {
             if let Some(plugin_search) = &mut self.plugin_search {
                 match plugin_search.show(ui, ctx) {
                     PluginSearchAction::None => {}
                     PluginSearchAction::Back => {
                         self.plugin_search = None;
+                        self.plugin_result_active = false;
                         self.mode = ReaderMode::Home;
                     }
                     PluginSearchAction::Open { plugin, result } => {
                         match crate::plugins::materialize_result(&plugin, &result) {
                             Ok(path) => {
                                 self.new_page = Some(path);
-                                self.plugin_search = None;
-                                self.mode = ReaderMode::ImageView;
+                                self.plugin_result_active = true;
+                                self.mode = ReaderMode::ThumbnailGrid;
                             }
                             Err(error) => {
                                 if let Ok(mut logger) = self.ui_logger.lock() {
@@ -362,10 +369,11 @@ impl CBZViewerApp {
                         .clone()
                         .or_else(|| PluginManager::load().ok());
                     if let Some(plugin_manager) = plugin_manager {
+                        self.home_mode.set_active_plugin(Some(plugin.name.clone()));
                         self.plugin_search =
                             Some(PluginSearchMode::new(plugin, plugin_manager.clone()));
                         self.plugin_manager = Some(plugin_manager);
-                        self.mode = ReaderMode::PluginSearch;
+                        self.plugin_result_active = false;
                     } else if let Ok(mut logger) = self.ui_logger.lock() {
                         logger.error("Could not load the selected plugin.".to_owned(), None);
                     }
@@ -416,7 +424,7 @@ impl CBZViewerApp {
             ReaderMode::FolderBrowser => ModeAction::None,
             ReaderMode::ComicEditor => ModeAction::None,
             ReaderMode::Settings => ModeAction::None,
-            ReaderMode::PluginSearch => ModeAction::None,
+            ReaderMode::Plugin => ModeAction::None,
         };
 
         match action {
@@ -424,7 +432,13 @@ impl CBZViewerApp {
             ModeAction::PreviousPage => self.goto_prev_page(),
             ModeAction::NextPage => self.goto_next_page(),
             ModeAction::ShowThumbnails => self.mode = ReaderMode::ThumbnailGrid,
-            ModeAction::ShowFolderBrowser => self.mode = ReaderMode::FolderBrowser,
+            ModeAction::ShowFolderBrowser => {
+                if self.plugin_result_active && self.mode == ReaderMode::ThumbnailGrid {
+                    self.mode = ReaderMode::Plugin;
+                } else {
+                    self.mode = ReaderMode::FolderBrowser;
+                }
+            }
             ModeAction::ShowImage => self.mode = ReaderMode::ImageView,
             ModeAction::SelectPage(page) => {
                 self.goto_page(page);

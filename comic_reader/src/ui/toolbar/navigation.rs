@@ -93,6 +93,22 @@ pub fn ui_navigation(app: &mut CBZViewerApp, ui: &mut Ui) {
     {
         app.mode = ReaderMode::Home;
     }
+    if app.plugin_mode_available()
+        && ui
+            .selectable_label(app.mode == ReaderMode::Plugin, "\u{f1d8}")
+            .on_hover_text("Plugin mode")
+            .clicked()
+    {
+        app.mode = if app.mode == ReaderMode::Plugin {
+            if has_comic {
+                ReaderMode::ImageView
+            } else {
+                ReaderMode::Home
+            }
+        } else {
+            ReaderMode::Plugin
+        };
+    }
 }
 
 pub(crate) fn ui_image_adjustments(app: &mut CBZViewerApp, ui: &mut Ui) -> egui::Response {
